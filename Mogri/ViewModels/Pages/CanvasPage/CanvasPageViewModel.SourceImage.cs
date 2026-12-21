@@ -115,7 +115,7 @@ public partial class CanvasPageViewModel
 
                     if (loadedBitmap != null)
                     {
-                        var stitchedBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, loadedBitmap, BoundingBox, BoundingBoxScale);
+                        var stitchedBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, loadedBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
 
                         loadedBitmap.Dispose();
 
@@ -124,7 +124,12 @@ public partial class CanvasPageViewModel
                             insertSnapshotMarker(snapshotId, "Insert Image", false);
                         }
 
+                        var oldBitmap = SourceBitmap;
                         SourceBitmap = stitchedBitmap;
+                        if (!ReferenceEquals(oldBitmap, stitchedBitmap))
+                        {
+                            oldBitmap?.Dispose();
+                        }
                     }
                 }
                 finally

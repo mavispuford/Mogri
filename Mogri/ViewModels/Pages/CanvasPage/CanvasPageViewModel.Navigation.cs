@@ -81,7 +81,7 @@ public partial class CanvasPageViewModel
 
         using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
 
-        var stitchBitmap = SKBitmap.Decode(stream);
+        using var stitchBitmap = SKBitmap.Decode(stream);
         if (stitchBitmap == null)
         {
             return;
@@ -89,7 +89,7 @@ public partial class CanvasPageViewModel
 
         var targetRect = getCanvasResultTargetRect();
 
-        var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, stitchBitmap, BoundingBox, BoundingBoxScale);
+        var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, stitchBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
         var oldBitmap = SourceBitmap;
 
         if (snapshotId != null)
@@ -99,7 +99,10 @@ public partial class CanvasPageViewModel
 
         PreserveZoomOnNextBitmapChange = true;
         SourceBitmap = finalBitmap;
-        oldBitmap?.Dispose();
+        if (!ReferenceEquals(oldBitmap, finalBitmap))
+        {
+            oldBitmap?.Dispose();
+        }
 
         if (resolveTextLayers)
         {

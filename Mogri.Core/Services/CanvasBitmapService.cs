@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using SkiaSharp;
 
@@ -230,6 +231,16 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
 
     public SKBitmap? StitchBitmapIntoSource(SKBitmap? bitmap, SKBitmap? bitmapToStitchIn, SKRect rect, double rectScale)
     {
+        return StitchBitmapIntoSource(bitmap, bitmapToStitchIn, rect, rectScale, 0d);
+    }
+
+    public SKBitmap? StitchBitmapIntoSource(
+        SKBitmap? bitmap,
+        SKBitmap? bitmapToStitchIn,
+        SKRect rect,
+        double rectScale,
+        double edgeBlendPercent)
+    {
         if (bitmap == null)
         {
             return null;
@@ -253,8 +264,8 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
 
         SKRect adjustedRect;
 
-        if (rect.Width == 0 ||
-            rect.Height == 0 ||
+        if (rect.Width <= 0 ||
+            rect.Height <= 0 ||
             rectScale <= 0d)
         {
             adjustedRect = bitmap.Info.Rect;
@@ -268,8 +279,10 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
                 (float)(rect.Bottom * rectScale));
         }
 
-        var source = new SKRect(0, 0, adjustedRect.Width, adjustedRect.Height);
+        var targetWidth = Math.Max(1, (int)Math.Round(adjustedRect.Width));
+        var targetHeight = Math.Max(1, (int)Math.Round(adjustedRect.Height));
         var dest = new SKRect(adjustedRect.Left, adjustedRect.Top, adjustedRect.Right, adjustedRect.Bottom);
+        var blendInfo = BoundingBoxBlendHelper.CalculateBlendInfo(adjustedRect, bitmap.Width, bitmap.Height, edgeBlendPercent);
 
         using (var canvas = new SKCanvas(resultBitmap))
         {
@@ -280,8 +293,8 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
 
             canvas.DrawBitmap(bitmap, 0, 0, SKSamplingOptions.Default, null);
 
-            var toStitch = bitmapToStitchIn.Width != dest.Width || bitmapToStitchIn.Height != dest.Height
-                ? bitmapToStitchIn.Resize(adjustedRect.Size.ToSizeI(), new SKSamplingOptions(SKCubicResampler.Mitchell))
+            var toStitch = bitmapToStitchIn.Width != targetWidth || bitmapToStitchIn.Height != targetHeight
+                ? bitmapToStitchIn.Resize(new SKSizeI(targetWidth, targetHeight), new SKSamplingOptions(SKCubicResampler.Mitchell))
                 : bitmapToStitchIn;
 
             if (toStitch != null)
@@ -289,11 +302,85 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
                 using var ownedToStitch = !ReferenceEquals(toStitch, bitmapToStitchIn)
                     ? toStitch
                     : null;
-                using var image = SKImage.FromBitmap(toStitch);
-                canvas.DrawImage(image, source, dest, new SKSamplingOptions(SKCubicResampler.Mitchell), paint);
+                var source = new SKRect(0, 0, toStitch.Width, toStitch.Height);
+
+                if (!blendInfo.HasFeather)
+                {
+                    using var image = SKImage.FromBitmap(toStitch);
+                    canvas.DrawImage(image, source, dest, new SKSamplingOptions(SKCubicResampler.Mitchell), paint);
+                }
+                else
+                {
+                    var normalizedPercent = BoundingBoxBlendHelper.NormalizeBlendPercent(edgeBlendPercent);
+                    var maskFeatherRadius = (Math.Min(toStitch.Width, toStitch.Height) / 2f) * (float)(normalizedPercent / 100d);
+
+                    using var maskBitmap = createFeatherMaskBitmap(
+                        toStitch.Width,
+                        toStitch.Height,
+                        maskFeatherRadius,
+                        blendInfo.FeatherLeft,
+                        blendInfo.FeatherTop,
+                        blendInfo.FeatherRight,
+                        blendInfo.FeatherBottom);
+
+                    using var featheredPatch = new SKBitmap(toStitch.Width, toStitch.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+                    using (var patchCanvas = new SKCanvas(featheredPatch))
+                    {
+                        patchCanvas.Clear(SKColors.Transparent);
+                        patchCanvas.DrawBitmap(toStitch, 0, 0, SKSamplingOptions.Default, null);
+
+                        using var maskPaint = new SKPaint
+                        {
+                            BlendMode = SKBlendMode.DstIn,
+                        };
+                        patchCanvas.DrawBitmap(maskBitmap, 0, 0, SKSamplingOptions.Default, maskPaint);
+                    }
+
+                    var isPixelAligned =
+                        Math.Abs(dest.Width - toStitch.Width) < 0.001f &&
+                        Math.Abs(dest.Height - toStitch.Height) < 0.001f &&
+                        Math.Abs(dest.Left - MathF.Round(dest.Left)) < 0.001f &&
+                        Math.Abs(dest.Top - MathF.Round(dest.Top)) < 0.001f;
+                    var sampling = isPixelAligned
+                        ? SKSamplingOptions.Default
+                        : new SKSamplingOptions(SKCubicResampler.Mitchell);
+
+                    using var featheredImage = SKImage.FromBitmap(featheredPatch);
+                    canvas.DrawImage(featheredImage, source, dest, sampling, paint);
+                }
             }
         }
 
         return resultBitmap;
+    }
+
+    private static SKBitmap createFeatherMaskBitmap(
+        int width,
+        int height,
+        float featherRadius,
+        bool featherLeft,
+        bool featherTop,
+        bool featherRight,
+        bool featherBottom)
+    {
+        var rampX = BoundingBoxBlendHelper.BuildAxisRamp(width, featherRadius, featherLeft, featherRight);
+        var rampY = BoundingBoxBlendHelper.BuildAxisRamp(height, featherRadius, featherTop, featherBottom);
+
+        var maskBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var maskPixels = MemoryMarshal.Cast<byte, SKColor>(maskBitmap.GetPixelSpan());
+
+        for (var y = 0; y < height; y++)
+        {
+            var yFactor = rampY[y];
+            var rowOffset = y * width;
+
+            for (var x = 0; x < width; x++)
+            {
+                var alpha = (byte)Math.Round(255f * rampX[x] * yFactor);
+                maskPixels[rowOffset + x] = new SKColor(alpha, alpha, alpha, alpha);
+            }
+        }
+
+        return maskBitmap;
     }
 }

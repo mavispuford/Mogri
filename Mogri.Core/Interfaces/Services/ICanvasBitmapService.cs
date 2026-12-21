@@ -18,4 +18,6 @@ public interface ICanvasBitmapService
     SKBitmap? GetCroppedBitmap(SKBitmap? bitmap, SKRect cropRect, double cropScale, float cropSize);
 
     SKBitmap? StitchBitmapIntoSource(SKBitmap? bitmap, SKBitmap? bitmapToStitchIn, SKRect rect, double rectScale);
+
+    SKBitmap? StitchBitmapIntoSource(SKBitmap? bitmap, SKBitmap? bitmapToStitchIn, SKRect rect, double rectScale, double edgeBlendPercent);
 }

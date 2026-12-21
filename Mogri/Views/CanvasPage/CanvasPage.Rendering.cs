@@ -120,22 +120,95 @@ public partial class CanvasPage
 
         if (ShowBoundingBox)
         {
-            canvas.DrawRect(BoundingBox,
-            new SKPaint()
+            using var outerHaloPaint = new SKPaint
             {
                 Color = SKColors.Black.WithAlpha((byte)15),
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = 6,
-            });
+            };
+            canvas.DrawRect(BoundingBox, outerHaloPaint);
 
-            var boxPaint = new SKPaint()
+            using var boxPaint = new SKPaint
             {
                 Color = SKColors.White,
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = 3,
             };
-
             canvas.DrawRect(BoundingBox, boxPaint);
+
+            if (BoundingBoxEdgeBlend > 0d && BoundingBox.Width > 0f && BoundingBox.Height > 0f)
+            {
+                var hasBitmapScale = Bitmap != null && BoundingBoxScale > 0d;
+                var canvasWidth = hasBitmapScale
+                    ? (float)(Bitmap!.Width / BoundingBoxScale)
+                    : e.Info.Width;
+                var canvasHeight = hasBitmapScale
+                    ? (float)(Bitmap!.Height / BoundingBoxScale)
+                    : e.Info.Height;
+                var edgeTolerance = hasBitmapScale
+                    ? (float)(0.5d / BoundingBoxScale)
+                    : 0.5f;
+
+                var blendInfo = BoundingBoxBlendHelper.CalculateBlendInfo(
+                    BoundingBox,
+                    canvasWidth,
+                    canvasHeight,
+                    BoundingBoxEdgeBlend,
+                    edgeTolerance);
+
+                if (blendInfo.HasFeather)
+                {
+                    if (blendInfo.InnerCoreRect.Width > 1f && blendInfo.InnerCoreRect.Height > 1f)
+                    {
+                        using var dashEffect = SKPathEffect.CreateDash([8f, 6f], 0f);
+                        using var guideHaloPaint = new SKPaint
+                        {
+                            Color = SKColors.Black.WithAlpha(110),
+                            Style = SKPaintStyle.Stroke,
+                            StrokeWidth = 3f,
+                            IsAntialias = true,
+                            PathEffect = dashEffect,
+                        };
+                        canvas.DrawRect(blendInfo.InnerCoreRect, guideHaloPaint);
+
+                        using var guidePaint = new SKPaint
+                        {
+                            Color = SKColors.White.WithAlpha(200),
+                            Style = SKPaintStyle.Stroke,
+                            StrokeWidth = 1.5f,
+                            IsAntialias = true,
+                            PathEffect = dashEffect,
+                        };
+                        canvas.DrawRect(blendInfo.InnerCoreRect, guidePaint);
+                    }
+                    else
+                    {
+                        const float crosshairHalfSize = 6f;
+                        var cx = blendInfo.InnerCoreRect.MidX;
+                        var cy = blendInfo.InnerCoreRect.MidY;
+
+                        using var crosshairHaloPaint = new SKPaint
+                        {
+                            Color = SKColors.Black.WithAlpha(110),
+                            Style = SKPaintStyle.Stroke,
+                            StrokeWidth = 3f,
+                            IsAntialias = true,
+                        };
+                        canvas.DrawLine(cx - crosshairHalfSize, cy, cx + crosshairHalfSize, cy, crosshairHaloPaint);
+                        canvas.DrawLine(cx, cy - crosshairHalfSize, cx, cy + crosshairHalfSize, crosshairHaloPaint);
+
+                        using var crosshairPaint = new SKPaint
+                        {
+                            Color = SKColors.White.WithAlpha(200),
+                            Style = SKPaintStyle.Stroke,
+                            StrokeWidth = 1.5f,
+                            IsAntialias = true,
+                        };
+                        canvas.DrawLine(cx - crosshairHalfSize, cy, cx + crosshairHalfSize, cy, crosshairPaint);
+                        canvas.DrawLine(cx, cy - crosshairHalfSize, cx, cy + crosshairHalfSize, crosshairPaint);
+                    }
+                }
+            }
         }
     }
 

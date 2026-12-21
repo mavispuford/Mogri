@@ -109,6 +109,9 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     public partial float BoundingBoxSize { get; set; }
 
     [ObservableProperty]
+    public partial double BoundingBoxEdgeBlend { get; set; } = 0d;
+
+    [ObservableProperty]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -265,7 +268,8 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
             Type = ToolType.BoundingBox,
             ContextButtons =
             [
-                ContextButtonType.BoundingBoxSize
+                ContextButtonType.BoundingBoxSize,
+                ContextButtonType.EdgeBlend
             ]
         });
 
@@ -305,6 +309,15 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
         {
             _ = ((CanvasPageViewModel)r).autoSaveOrDeleteMaskAsync();
         });
+    }
+
+    partial void OnBoundingBoxEdgeBlendChanged(double value)
+    {
+        var clamped = BoundingBoxBlendHelper.NormalizeBlendPercent(value);
+        if (double.IsNaN(value) || clamped != value)
+        {
+            BoundingBoxEdgeBlend = clamped;
+        }
     }
 
     partial void OnCurrentColorChanged(Color value)

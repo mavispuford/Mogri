@@ -380,6 +380,32 @@
                     </Grid>
                 </Border>
 
+                <Border x:Name="BoundingBoxEdgeBlendButton"
+                        Style="{StaticResource ContextButtonStyle}">
+                    <ContentView>
+                        <ContentView.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="Edge_Blend_Button_Clicked" />
+                        </ContentView.GestureRecognizers>
+
+                        <Grid>
+                            <Image HorizontalOptions="Center" Margin="0,0,0,16" InputTransparent="True">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe435;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="White" />
+                                </Image.Source>
+                            </Image>
+
+                            <Label Text="{Binding BoundingBoxEdgeBlend, StringFormat='{0:F0}%'}"
+                                   HorizontalTextAlignment="Center"
+                                   VerticalTextAlignment="End"
+                                   TextColor="White"
+                                   FontFamily="ComfortaaBold"
+                                   FontSize="11"
+                                   Margin="0,0,0,6"
+                                   InputTransparent="True"/>
+                        </Grid>
+                    </ContentView>
+                </Border>
+
                 <Border x:Name="AddRemoveButton"
                         Style="{StaticResource ContextButtonStyle}">
                     <ContentView>

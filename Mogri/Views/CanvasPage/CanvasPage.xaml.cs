@@ -63,6 +63,12 @@ public partial class CanvasPage : BasePage
         set => SetValue(SegmentationPaddingProperty, value);
     }
 
+    public double BoundingBoxEdgeBlend
+    {
+        get => (double)GetValue(BoundingBoxEdgeBlendProperty);
+        set => SetValue(BoundingBoxEdgeBlendProperty, value);
+    }
+
     public IPaintingToolViewModel CurrentTool
     {
         get => (IPaintingToolViewModel)GetValue(CurrentToolProperty);
@@ -160,6 +166,13 @@ public partial class CanvasPage : BasePage
     public static BindableProperty SegmentationPaddingProperty = BindableProperty.Create(nameof(SegmentationPadding), typeof(int), typeof(CanvasPage), 2, propertyChanged: (bindable, oldValue, newValue) =>
     {
         ((CanvasPage)bindable).AutoHideMaskPaddingSlider();
+    });
+
+    public static BindableProperty BoundingBoxEdgeBlendProperty = BindableProperty.Create(nameof(BoundingBoxEdgeBlend), typeof(double), typeof(CanvasPage), 0d, propertyChanged: (bindable, oldValue, newValue) =>
+    {
+        var page = (CanvasPage)bindable;
+        page.AutoHideEdgeBlendSlider();
+        page.TemporaryCanvasView.InvalidateSurface();
     });
 
     public static BindableProperty CurrentAlphaProperty = BindableProperty.Create(nameof(CurrentAlpha), typeof(double), typeof(CanvasPage), .5d, propertyChanged: (bindable, oldValue, newValue) =>
@@ -415,6 +428,7 @@ public partial class CanvasPage : BasePage
         this.SetBinding(PrepareForSavingCommandProperty, nameof(ICanvasPageViewModel.PrepareForSavingCommand), BindingMode.OneWayToSource);
         this.SetBinding(BoundingBoxScaleProperty, nameof(ICanvasPageViewModel.BoundingBoxScale), BindingMode.OneWayToSource);
         this.SetBinding(BoundingBoxSizeProperty, nameof(ICanvasPageViewModel.BoundingBoxSize), BindingMode.TwoWay);
+        this.SetBinding(BoundingBoxEdgeBlendProperty, nameof(ICanvasPageViewModel.BoundingBoxEdgeBlend), BindingMode.TwoWay);
         this.SetBinding(ShowMaskLayerProperty, nameof(ICanvasPageViewModel.ShowMaskLayer), BindingMode.TwoWay);
         this.SetBinding(DoSegmentationCommandProperty, nameof(ICanvasPageViewModel.DoSegmentationCommand), BindingMode.OneWay);
         this.SetBinding(SegmentationBitmapProperty, nameof(ICanvasPageViewModel.SegmentationBitmap), BindingMode.TwoWay);
