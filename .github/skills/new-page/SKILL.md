@@ -1,5 +1,7 @@
 ---
-description: 'Scaffold a new MAUI page with ViewModel, Interface, and registrations'
+name: new-page
+description: 'Scaffold all files and DI registrations for a new MAUI ContentPage (interface, ViewModel, XAML, code-behind, ViewModelRegistrations, ViewRegistrations). Use when creating a new page, not when editing existing pages.'
+argument-hint: '<PageName and layout/feature details>'
 ---
 
 # Create a New Page

@@ -1,10 +1,12 @@
 ---
-description: 'Add a new image generation backend to Mogri'
+name: add-backend
+description: 'Add a new image generation backend implementing IImageGenerationBackend and register it in DI. Use when integrating a new image generation backend or provider, not when modifying existing backend settings or request handling.'
+argument-hint: '<BackendName and integration details>'
 ---
 
 # Add a New Image Generation Backend
 
-Follow the detailed guide in [Docs/HowToAddBackend.md](../../Docs/HowToAddBackend.md).
+Follow the detailed guide in [Docs/HowToAddBackend.md](../../../Docs/HowToAddBackend.md).
 
 ## Quick Summary
 

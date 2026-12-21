@@ -1,5 +1,7 @@
 ---
-description: 'Create a new service with interface and DI registration'
+name: new-service
+description: 'Create a new service interface, implementation, and DI registration in Mogri or Mogri.Core. Use when creating a new leaf or framework adapter service, not for Coordinators, Clients, or edits to existing services.'
+argument-hint: '<ServiceName, purpose, and requirements>'
 ---
 
 # Create a New Service
