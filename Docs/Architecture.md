@@ -54,7 +54,7 @@ This .NET MAUI application follows the MVVM pattern. It consists mainly of these
 - `IPopupService` is the existing adapter service. `INavigationService`, `IToastService`, `IHapticsService`, `IAnimationService`, and `IMainThreadService` belong in the same category
 - `ViewModels` and `Coordinators` may depend on these adapters
 - Regular leaf `Services` should generally not depend on them. If a platform boundary still requires one, document that exception explicitly
-- Adapter implementations are the approved home for direct `Shell.Current`, `Toast.Make`, `HapticFeedback`, `MainThread`, `Dispatcher`, page animation APIs, `Mopups`, and similar framework calls
+- Adapter implementations are the approved home for direct `Shell.Current`, `Toast.Make`, `HapticFeedback`, `MainThread`, `Dispatcher`, page animation APIs, `CommunityToolkit.Maui` Popup v2, and similar framework calls
 
 ### Clients
 - Located in the `Clients` namespace and folder
@@ -114,7 +114,7 @@ The dependency flow is:
 - `ViewModels` -> `Coordinators`, leaf `Services`, framework adapter services
 - `Coordinators` -> leaf `Services`, `Clients`, `Helpers`, framework adapter services
 - Leaf `Services` -> `Clients`, `Helpers`, platform/runtime libraries
-- Framework adapter services -> MAUI, CommunityToolkit, Mopups, and platform UI/runtime APIs
+- Framework adapter services -> MAUI, CommunityToolkit, and platform UI/runtime APIs
 - `Clients` -> generated API clients, HTTP plumbing, DTO mapping
 - `Helpers` -> static reusable logic with no DI-managed workflow responsibility
 
@@ -139,7 +139,7 @@ The following directions are intentionally disallowed unless a documented except
 ## Key Frameworks & Libraries
 - **CommunityToolkit.Mvvm**: Heavily used for MVVM implementation (Source Generators for Observables and Commands)
 - **SkiaSharp**: Used for high-performance 2D graphics and image manipulation
-- **Mopups**: Manages popup windows and modal interactions
+- **CommunityToolkit.Maui (Popup v2)**: Manages popup windows and modal interactions
 - **Microsoft.ML.OnnxRuntime**: Powers the on-device AI inference capabilities
 
 ## On-Device Inference

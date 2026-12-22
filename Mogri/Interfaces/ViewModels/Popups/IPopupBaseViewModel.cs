@@ -1,14 +1,10 @@
 namespace Mogri.Interfaces.ViewModels.Popups;
 
-public interface IPopupBaseViewModel : IQueryAttributable, IBaseViewModel
+public interface IPopupBaseViewModel : IPopupQueryAttributable, IBaseViewModel
 {
     Task OnAppearingAsync();
 
     Task OnDisappearingAsync();
-
-    Task OnNavigatedFromAsync();
-
-    Task OnNavigatedToAsync();
 
     void OnBackButtonPressed();
 

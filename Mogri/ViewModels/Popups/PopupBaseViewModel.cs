@@ -46,16 +46,6 @@ public partial class PopupBaseViewModel : BaseViewModel, IPopupBaseViewModel
         return Task.CompletedTask;
     }
 
-    public virtual Task OnNavigatedFromAsync()
-    {
-        return Task.CompletedTask;
-    }
-
-    public virtual Task OnNavigatedToAsync()
-    {
-        return Task.CompletedTask;
-    }
-
     protected Task ClosePopupAsync(object? result = null)
     {
         return _popupService.ClosePopupAsync(this, result);

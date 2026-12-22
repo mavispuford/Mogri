@@ -2,7 +2,6 @@ using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Popups;
 using Mogri.Models;
 using Mogri.Views.Popups;
-using Mopups.Pages;
 
 namespace Mogri.Registrations;
 
@@ -25,7 +24,7 @@ public static class PopupRegistrations
     }
 
     private static void registerPopup<TPopup>(IServiceCollection serviceCollection, Func<TPopup> factory)
-        where TPopup : PopupPage
+        where TPopup : BasePopup
     {
         _registrations[typeof(TPopup).Name] = typeof(TPopup);
 
@@ -34,7 +33,7 @@ public static class PopupRegistrations
 
     private static void registerPopup<TViewModel, TPopup>(IServiceCollection serviceCollection, Func<TPopup> factory)
         where TViewModel : IPopupBaseViewModel
-        where TPopup : PopupPage
+        where TPopup : BasePopup
     {
         _registrations[typeof(TPopup).Name] = typeof(TPopup);
 
@@ -52,7 +51,7 @@ public static class PopupRegistrations
     }
 
     private static void registerSingletonPopup<TPopup>(IServiceCollection serviceCollection, Func<TPopup> factory)
-        where TPopup : PopupPage
+        where TPopup : BasePopup
     {
         _registrations[typeof(TPopup).Name] = typeof(TPopup);
 

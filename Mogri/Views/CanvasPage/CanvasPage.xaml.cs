@@ -1,3 +1,4 @@
+using CommunityToolkit.Maui.Extensions;
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
 using Mogri.Helpers;
@@ -469,6 +470,11 @@ public partial class CanvasPage : BasePage
     protected override void OnNavigatedTo(NavigatedToEventArgs args)
     {
         base.OnNavigatedTo(args);
+
+        if (args.WasPreviousPageACommunityToolkitPopupPage())
+        {
+            return;
+        }
 
         _ = Task.Run(async () =>
         {

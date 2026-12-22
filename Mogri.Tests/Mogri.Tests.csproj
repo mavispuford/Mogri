@@ -66,6 +66,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPageViewModel.cs" Link="Shared\Interfaces\Pages\IPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IHistoryPageViewModel.cs" Link="Shared\Interfaces\Pages\IHistoryPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IGenerationSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IGenerationSettingsPageViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupQueryAttributable.cs" Link="Shared\Interfaces\Popups\IPopupQueryAttributable.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupBaseViewModel.cs" Link="Shared\Interfaces\Popups\IPopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IHistoryItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IHistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResultItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResultItemPopupViewModel.cs" />

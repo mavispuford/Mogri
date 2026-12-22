@@ -118,7 +118,6 @@
 	  <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" Condition="!$(TargetFramework.Contains('-android'))" />
 	  <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" Condition="$(TargetFramework.Contains('-android'))" ExcludeAssets="native" />
 	  <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.32.0" />
-	  <PackageReference Include="Mopups" Version="1.3.4" />
 	  <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
 	  <PackageReference Include="Roslynator.Analyzers" Version="5.1.0">
 	    <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
