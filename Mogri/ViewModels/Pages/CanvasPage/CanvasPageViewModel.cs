@@ -103,7 +103,7 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     public partial float BoundingBoxSize { get; set; }
 
     [ObservableProperty]
-    public partial double BoundingBoxEdgeBlend { get; set; } = 0d;
+    public partial double BoundingBoxEdgeBlend { get; set; } = 10d;
 
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
