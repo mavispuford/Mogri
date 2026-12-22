@@ -1,7 +1,3 @@
----
-description: 'General work with the Mogri project context'
----
-
 # Mogri
 
 A .NET MAUI mobile app for image generation and editing. Combines on-device processing (masking/patching via ONNX Runtime) with remote server generation (SD Forge Neo / ComfyUI / Comfy Cloud).
@@ -53,3 +49,16 @@ For full architecture details, see `Docs/Architecture.md`.
 - Avoid conversational comments — comments should explain *why*, not *what*
 - Add XML summary comments to classes, interfaces, and enums
 - Target 0 warnings and 0 errors
+
+## Layer-Specific Rules
+
+When creating or editing files in these areas, read the matching instruction file first (GitHub Copilot applies these automatically via `applyTo` globs; other agents should load only the relevant file on demand):
+
+| Scope | File |
+| :--- | :--- |
+| `**/Clients/**` | `.github/instructions/clients.instructions.md` |
+| `**/Coordinators/**` | `.github/instructions/coordinators.instructions.md` |
+| `**/Services/**` | `.github/instructions/services.instructions.md` |
+| `**/*Tests*/**` | `.github/instructions/tests.instructions.md` |
+| `**/ViewModels/**` | `.github/instructions/viewmodels.instructions.md` |
+| `**/*.xaml` | `.github/instructions/xaml.instructions.md` |
