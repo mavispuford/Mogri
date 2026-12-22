@@ -81,6 +81,7 @@
                     RemainingItemsThreshold="18"
                     RemainingItemsThresholdReachedCommand="{Binding LoadItemsCommand}"
                     ItemSizingStrategy="MeasureFirstItem"
+                    ItemsUpdatingScrollMode="KeepScrollOffset"
                     SelectionMode="{Binding SelectionModeEnabled, Converter={StaticResource BoolToSelectionMode}}"
                     SelectedItems="{Binding SelectedItems, Mode=TwoWay}"
                     SelectionChangedCommand="{Binding SelectionChangedCommand}">
