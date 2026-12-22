@@ -23,6 +23,14 @@ public class BasePopup : PopupPage
 
         CloseWhenBackgroundIsClicked = false;
 
+#if IOS
+        // Mopups calculates SystemPadding via UIScreen.MainScreen.ApplicationFrame, which returns NaN
+        // height/top on iOS 27+ and triggers CALayerInvalidGeometry during layout. Let MAUI's SafeAreaEdges
+        // handle safe-area and keyboard insets instead.
+        HasSystemPadding = false;
+        SafeAreaEdges = SafeAreaEdges.All;
+#endif
+
         if (Application.Current != null &&
             Application.Current.Resources.TryGetValue("Primary", out var lightStatusBarColor) &&
             Application.Current.Resources.TryGetValue("Black", out var darkStatusBarColor))
