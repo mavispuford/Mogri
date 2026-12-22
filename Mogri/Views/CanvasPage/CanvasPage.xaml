@@ -375,7 +375,10 @@
                                HorizontalTextAlignment="Center"
                                VerticalTextAlignment="End"
                                TextColor="White"
-                               Margin="0,0,0,6"/>
+                               FontFamily="ComfortaaBold"
+                               FontSize="11"
+                               Margin="0,0,0,6"
+                               InputTransparent="True"/>
 
                     </Grid>
                 </Border>

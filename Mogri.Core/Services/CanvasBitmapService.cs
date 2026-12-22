@@ -192,38 +192,52 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
             return bitmap;
         }
 
+        var targetSize = Math.Max(1, (int)MathF.Round(cropSize));
         var left = (float)(cropRect.Left * cropScale);
         var top = (float)(cropRect.Top * cropScale);
 
-        var adjustedRect = new SKRect(
-            left,
-            top,
-            left + cropSize,
-            top + cropSize);
+        SKRect source;
+        SKSamplingOptions samplingOptions;
+
+        if (targetSize <= bitmap.Width && targetSize <= bitmap.Height)
+        {
+            var clampedLeft = Math.Clamp(left, 0f, bitmap.Width - targetSize);
+            var clampedTop = Math.Clamp(top, 0f, bitmap.Height - targetSize);
+            source = new SKRect(clampedLeft, clampedTop, clampedLeft + targetSize, clampedTop + targetSize);
+            samplingOptions = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
+        }
+        else
+        {
+            var clampedSide = Math.Min(bitmap.Width, bitmap.Height);
+            var clampedLeft = Math.Clamp(left, 0f, MathF.Max(0f, bitmap.Width - clampedSide));
+            var clampedTop = Math.Clamp(top, 0f, MathF.Max(0f, bitmap.Height - clampedSide));
+            source = new SKRect(clampedLeft, clampedTop, clampedLeft + clampedSide, clampedTop + clampedSide);
+            samplingOptions = new SKSamplingOptions(SKCubicResampler.Mitchell);
+        }
 
         var info = new SKImageInfo
         {
             AlphaType = SKAlphaType.Unpremul,
             ColorSpace = bitmap.ColorSpace,
             ColorType = bitmap.ColorType,
-            Height = (int)cropSize,
-            Width = (int)cropSize,
+            Height = targetSize,
+            Width = targetSize,
         };
 
         var croppedBitmap = new SKBitmap(info);
-
-        var source = new SKRect(adjustedRect.Left, adjustedRect.Top, adjustedRect.Right, adjustedRect.Bottom);
-        var dest = new SKRect(0, 0, adjustedRect.Width, adjustedRect.Height);
+        var dest = new SKRect(0, 0, targetSize, targetSize);
 
         using (var canvas = new SKCanvas(croppedBitmap))
         {
+            canvas.Clear(SKColors.Transparent);
+
             using var paint = new SKPaint
             {
                 IsAntialias = false,
             };
 
             using var image = SKImage.FromBitmap(bitmap);
-            canvas.DrawImage(image, source, dest, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), paint);
+            canvas.DrawImage(image, source, dest, samplingOptions, paint);
         }
 
         return croppedBitmap;
@@ -272,11 +286,26 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
         }
         else
         {
-            adjustedRect = new SKRect(
-                (float)(rect.Left * rectScale),
-                (float)(rect.Top * rectScale),
-                (float)(rect.Right * rectScale),
-                (float)(rect.Bottom * rectScale));
+            var left = (float)(rect.Left * rectScale);
+            var top = (float)(rect.Top * rectScale);
+            var right = (float)(rect.Right * rectScale);
+            var bottom = (float)(rect.Bottom * rectScale);
+            var width = right - left;
+            var height = bottom - top;
+
+            if (width <= bitmap.Width)
+            {
+                left = Math.Clamp(left, 0f, bitmap.Width - width);
+                right = left + width;
+            }
+
+            if (height <= bitmap.Height)
+            {
+                top = Math.Clamp(top, 0f, bitmap.Height - height);
+                bottom = top + height;
+            }
+
+            adjustedRect = new SKRect(left, top, right, bottom);
         }
 
         var targetWidth = Math.Max(1, (int)Math.Round(adjustedRect.Width));

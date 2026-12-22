@@ -92,6 +92,67 @@ public class CanvasBitmapServiceTests
     }
 
     [Fact]
+    public void GetCroppedBitmap_WithNegativeOrigin_ClampsToTopLeftEdge()
+    {
+        // Arrange
+        using var bitmap = CreateBitmap(4, 4, SKColors.Blue);
+        bitmap.SetPixel(0, 0, SKColors.Red);
+        bitmap.SetPixel(1, 0, SKColors.Green);
+        var service = CreateService();
+
+        // Act
+        using var result = service.GetCroppedBitmap(bitmap, new SKRect(-2, -3, 0, -1), 1d, 2f);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(2, result!.Width);
+        Assert.Equal(2, result.Height);
+        Assert.Equal(SKColors.Red, result.GetPixel(0, 0));
+        Assert.Equal(SKColors.Green, result.GetPixel(1, 0));
+        Assert.Equal((byte)255, result.GetPixel(1, 1).Alpha);
+    }
+
+    [Fact]
+    public void GetCroppedBitmap_WithRightBottomOverhang_ClampsInsideBitmapBounds()
+    {
+        // Arrange
+        using var bitmap = CreateBitmap(4, 4, SKColors.Blue);
+        bitmap.SetPixel(2, 2, SKColors.Yellow);
+        bitmap.SetPixel(3, 3, SKColors.Magenta);
+        var service = CreateService();
+
+        // Act
+        using var result = service.GetCroppedBitmap(bitmap, new SKRect(3, 3, 5, 5), 1d, 2f);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(2, result!.Width);
+        Assert.Equal(2, result.Height);
+        Assert.Equal(SKColors.Yellow, result.GetPixel(0, 0));
+        Assert.Equal(SKColors.Magenta, result.GetPixel(1, 1));
+        Assert.Equal((byte)255, result.GetPixel(1, 0).Alpha);
+    }
+
+    [Fact]
+    public void GetCroppedBitmap_WithOversizedCropSize_ScalesClampedRegionWithoutTransparentBorders()
+    {
+        // Arrange
+        using var bitmap = CreateBitmap(4, 4, SKColors.CadetBlue);
+        var service = CreateService();
+
+        // Act
+        using var result = service.GetCroppedBitmap(bitmap, new SKRect(-1, -1, 7, 7), 1d, 8f);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(8, result!.Width);
+        Assert.Equal(8, result.Height);
+        Assert.Equal(SKColors.CadetBlue, result.GetPixel(0, 0));
+        Assert.Equal(SKColors.CadetBlue, result.GetPixel(7, 7));
+        Assert.Equal(SKColors.CadetBlue, result.GetPixel(4, 4));
+    }
+
+    [Fact]
     public void StitchBitmapIntoSource_WithTargetRect_DrawsInsertedBitmapInRect()
     {
         // Arrange
@@ -212,6 +273,50 @@ public class CanvasBitmapServiceTests
         // Interior right/bottom edges blend smoothly to background
         Assert.Equal(SKColors.Black, result.GetPixel(19, 10));
         Assert.Equal(SKColors.Black, result.GetPixel(10, 19));
+        Assert.True(result.GetPixel(17, 10).Red > 0 && result.GetPixel(17, 10).Red < 255);
+    }
+
+    [Fact]
+    public void StitchBitmapIntoSource_WithSlightRightBottomOverhang_ClampsInsideCanvasAndLeavesBorderOpaque()
+    {
+        // Arrange
+        using var sourceBitmap = CreateBitmap(40, 40, SKColors.Black);
+        using var insertBitmap = CreateBitmap(20, 20, SKColors.White);
+        var service = CreateService();
+
+        // Act
+        using var result = service.StitchBitmapIntoSource(sourceBitmap, insertBitmap, new SKRect(20.5f, 20.5f, 40.5f, 40.5f), 1d, 50d);
+
+        // Assert
+        Assert.NotNull(result);
+        // Clamped origin starts at x=20, y=20 matching GetCroppedBitmap clamping
+        Assert.Equal(SKColors.Black, result!.GetPixel(19, 30));
+        Assert.Equal(SKColors.Black, result.GetPixel(20, 30));
+        Assert.True(result.GetPixel(23, 30).Red > 0 && result.GetPixel(23, 30).Red < 255);
+        // Touching right/bottom borders remain opaque white
+        Assert.Equal(SKColors.White, result.GetPixel(39, 30));
+        Assert.Equal(SKColors.White, result.GetPixel(30, 39));
+        Assert.Equal(SKColors.White, result.GetPixel(39, 39));
+    }
+
+    [Fact]
+    public void StitchBitmapIntoSource_WithSlightNegativeOrigin_ClampsToTopLeftAndLeavesBorderOpaque()
+    {
+        // Arrange
+        using var sourceBitmap = CreateBitmap(40, 40, SKColors.Black);
+        using var insertBitmap = CreateBitmap(20, 20, SKColors.White);
+        var service = CreateService();
+
+        // Act
+        using var result = service.StitchBitmapIntoSource(sourceBitmap, insertBitmap, new SKRect(-0.5f, -0.5f, 19.5f, 19.5f), 1d, 50d);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(SKColors.White, result!.GetPixel(0, 0));
+        Assert.Equal(SKColors.White, result.GetPixel(0, 10));
+        Assert.Equal(SKColors.White, result.GetPixel(10, 0));
+        Assert.Equal(SKColors.Black, result.GetPixel(19, 10));
+        Assert.Equal(SKColors.Black, result.GetPixel(20, 10));
         Assert.True(result.GetPixel(17, 10).Red > 0 && result.GetPixel(17, 10).Red < 255);
     }
 

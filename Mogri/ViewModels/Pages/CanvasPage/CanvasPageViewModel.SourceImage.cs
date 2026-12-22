@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Models;
 using SkiaSharp;
 
@@ -22,6 +23,17 @@ public partial class CanvasPageViewModel
         if (value == null)
         {
             return;
+        }
+
+        var resolvedSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(
+            value.Width,
+            value.Height,
+            BoundingBoxSize,
+            preferDefault: false);
+
+        if (resolvedSize > 0 && Math.Abs(resolvedSize - BoundingBoxSize) > 0.01f)
+        {
+            BoundingBoxSize = resolvedSize;
         }
 
         // Capture for lambda safety

@@ -181,6 +181,37 @@ public partial class CanvasPage
                         };
                         canvas.DrawRect(blendInfo.InnerCoreRect, guidePaint);
                     }
+                    else if (blendInfo.InnerCoreRect.Width > 1f || blendInfo.InnerCoreRect.Height > 1f)
+                    {
+                        var isHorizontal = blendInfo.InnerCoreRect.Width > 1f;
+                        var startPoint = isHorizontal
+                            ? new SKPoint(blendInfo.InnerCoreRect.Left, blendInfo.InnerCoreRect.MidY)
+                            : new SKPoint(blendInfo.InnerCoreRect.MidX, blendInfo.InnerCoreRect.Top);
+                        var endPoint = isHorizontal
+                            ? new SKPoint(blendInfo.InnerCoreRect.Right, blendInfo.InnerCoreRect.MidY)
+                            : new SKPoint(blendInfo.InnerCoreRect.MidX, blendInfo.InnerCoreRect.Bottom);
+
+                        using var dashEffect = SKPathEffect.CreateDash([8f, 6f], 0f);
+                        using var guideHaloPaint = new SKPaint
+                        {
+                            Color = SKColors.Black.WithAlpha(110),
+                            Style = SKPaintStyle.Stroke,
+                            StrokeWidth = 3f,
+                            IsAntialias = true,
+                            PathEffect = dashEffect,
+                        };
+                        canvas.DrawLine(startPoint, endPoint, guideHaloPaint);
+
+                        using var guidePaint = new SKPaint
+                        {
+                            Color = SKColors.White.WithAlpha(200),
+                            Style = SKPaintStyle.Stroke,
+                            StrokeWidth = 1.5f,
+                            IsAntialias = true,
+                            PathEffect = dashEffect,
+                        };
+                        canvas.DrawLine(startPoint, endPoint, guidePaint);
+                    }
                     else
                     {
                         const float crosshairHalfSize = 6f;

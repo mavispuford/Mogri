@@ -202,7 +202,7 @@ public partial class CanvasPage : BasePage
 
     public static BindableProperty BoundingBoxScaleProperty = BindableProperty.Create(nameof(BoundingBoxScale), typeof(double), typeof(CanvasPage), 1d, propertyChanged: (bindable, oldValue, newValue) =>
     {
-        ((CanvasPage)bindable).UpdateBoundingBox(true, true);
+        ((CanvasPage)bindable).UpdateBoundingBox(true, false);
     });
 
     public static BindableProperty BoundingBoxSizeProperty = BindableProperty.Create(nameof(BoundingBoxSize), typeof(float), typeof(CanvasPage), 0f, propertyChanged: (bindable, oldValue, newValue) =>
@@ -255,6 +255,8 @@ public partial class CanvasPage : BasePage
 
     // Page-level layout state used by lifecycle and size-changed handlers.
     private bool _hasCreatedBoundingBox;
+    private SKPoint _normalizedBoundingBoxAnchor = new(0.5f, 0.5f);
+    private SKSizeI _lastBoundingBoxBitmapSize;
 
     private void OnCanvasActionsChanged(ObservableCollection<CanvasActionViewModel>? oldValue, ObservableCollection<CanvasActionViewModel>? newValue)
     {
@@ -371,6 +373,19 @@ public partial class CanvasPage : BasePage
 
     private void OnSourceBitmapChanged()
     {
+        var bitmapDimensionsChanged = Bitmap == null
+            || _lastBoundingBoxBitmapSize.Width != Bitmap.Width
+            || _lastBoundingBoxBitmapSize.Height != Bitmap.Height;
+
+        if (bitmapDimensionsChanged)
+        {
+            _normalizedBoundingBoxAnchor = new SKPoint(0.5f, 0.5f);
+            _hasCreatedBoundingBox = false;
+            _lastBoundingBoxBitmapSize = Bitmap != null
+                ? new SKSizeI(Bitmap.Width, Bitmap.Height)
+                : default;
+        }
+
         SegmentationBitmap = null;
 
         UpdateCanvasSizes();
@@ -475,39 +490,79 @@ public partial class CanvasPage : BasePage
 
     private void TemporaryCanvasView_SizeChanged(object? sender, EventArgs e)
     {
-        if (TemporaryCanvasView.Width != -1 &&
-            TemporaryCanvasView.Height != -1)
+        if (TemporaryCanvasView.Width > 0 &&
+            TemporaryCanvasView.Height > 0)
         {
-            UpdateBoundingBox(true, true);
+            if (Bitmap != null)
+            {
+                var arrangedScale = Math.Max(
+                    Bitmap.Width / TemporaryCanvasView.Width,
+                    Bitmap.Height / TemporaryCanvasView.Height);
+
+                if (arrangedScale > 0d && Math.Abs(arrangedScale - BoundingBoxScale) > 1e-6)
+                {
+                    BoundingBoxScale = arrangedScale;
+                    return;
+                }
+            }
+
+            UpdateBoundingBox(true, false);
         }
     }
 
     private void UpdateBoundingBox(bool sizeChanged, bool resetPosition = false)
     {
-        var rectSize = (float)(BoundingBoxSize / BoundingBoxScale);
+        var (boundsWidth, boundsHeight) = getEffectiveBoundingBoxCanvasBounds();
 
-        if ((!_hasCreatedBoundingBox || resetPosition) &&
-            TemporaryCanvasView.Width != -1 &&
-            TemporaryCanvasView.Height != -1)
+        if (boundsWidth <= 0f ||
+            boundsHeight <= 0f ||
+            BoundingBoxScale <= 0d ||
+            BoundingBoxSize <= 0f)
         {
-            BoundingBox = new SKRect(
-                (float)(TemporaryCanvasView.Width / 2) - (rectSize / 2),
-                (float)(TemporaryCanvasView.Height / 2) - (rectSize / 2),
-                (float)(TemporaryCanvasView.Width / 2) + (rectSize / 2),
-                (float)(TemporaryCanvasView.Height / 2) + (rectSize / 2));
+            TemporaryCanvasView.InvalidateSurface();
+            return;
+        }
 
+        if (!_hasCreatedBoundingBox || resetPosition)
+        {
+            _normalizedBoundingBoxAnchor = new SKPoint(0.5f, 0.5f);
             _hasCreatedBoundingBox = true;
         }
-        else if (sizeChanged)
-        {
-            BoundingBox = new SKRect(
-                BoundingBox.MidX - (rectSize / 2),
-                BoundingBox.MidY - (rectSize / 2),
-                BoundingBox.MidX + (rectSize / 2),
-                BoundingBox.MidY + (rectSize / 2));
-        }
+
+        var rectSize = (float)(BoundingBoxSize / BoundingBoxScale);
+        BoundingBox = BoundingBoxGeometryHelper.CalculateClampedBox(
+            _normalizedBoundingBoxAnchor,
+            rectSize,
+            boundsWidth,
+            boundsHeight);
 
         TemporaryCanvasView.InvalidateSurface();
+    }
+
+    private (float Width, float Height) getEffectiveBoundingBoxCanvasBounds()
+    {
+        var viewWidth = (float)TemporaryCanvasView.Width;
+        var viewHeight = (float)TemporaryCanvasView.Height;
+
+        if (Bitmap == null || BoundingBoxScale <= 0d)
+        {
+            return (viewWidth, viewHeight);
+        }
+
+        var scaledWidth = (float)(Bitmap.Width / BoundingBoxScale);
+        var scaledHeight = (float)(Bitmap.Height / BoundingBoxScale);
+
+        return (
+            viewWidth > 0f ? MathF.Min(viewWidth, scaledWidth) : scaledWidth,
+            viewHeight > 0f ? MathF.Min(viewHeight, scaledHeight) : scaledHeight);
+    }
+
+    private void updateBoundingBoxAnchorFromCurrentBox(float viewWidth, float viewHeight)
+    {
+        _normalizedBoundingBoxAnchor = BoundingBoxGeometryHelper.GetNormalizedAnchor(
+            BoundingBox,
+            viewWidth,
+            viewHeight);
     }
 
     private void UpdateCanvasSizes()

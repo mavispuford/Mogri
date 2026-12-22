@@ -56,12 +56,6 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     private readonly IHapticsService _hapticsService;
     private readonly IMainThreadService _mainThreadService;
 
-    private int _imgRectIndex = 0;
-    private List<int> _supportedImgRectSizes = new()
-    {
-        256, 512, 768, 1024, 1280, 2048
-    };
-
     private List<Color> _colorPalette = new();
     private Color _paletteIconDarkColor = Colors.Black;
     private string? _sourceFileName;
@@ -201,8 +195,6 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
             _paletteIconDarkColor = paletteIconDarkColor;
         }
 
-        BoundingBoxSize = _supportedImgRectSizes[_imgRectIndex];
-
         AvailableTools.Add(new PaintingToolViewModel
         {
             Name = "Brush",
@@ -305,6 +297,12 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
             canvas.Clear(SKColors.WhiteSmoke);
         }
 
+        BoundingBoxSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(
+            SourceBitmap.Width,
+            SourceBitmap.Height,
+            0f,
+            preferDefault: true);
+
         WeakReferenceMessenger.Default.Register<AppStoppedMessage>(this, (r, m) =>
         {
             _ = ((CanvasPageViewModel)r).autoSaveOrDeleteMaskAsync();
@@ -356,8 +354,36 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     [RelayCommand]
     private void ChangeBoundingBoxSize()
     {
-        _imgRectIndex = (_imgRectIndex + 1) % _supportedImgRectSizes.Count;
-        BoundingBoxSize = _supportedImgRectSizes[_imgRectIndex];
+        if (SourceBitmap == null)
+        {
+            return;
+        }
+
+        var supportedSizes = BoundingBoxGeometryHelper.GetSupportedSizes(SourceBitmap.Width, SourceBitmap.Height);
+        if (supportedSizes.Count <= 1)
+        {
+            if (supportedSizes.Count == 1)
+            {
+                BoundingBoxSize = supportedSizes[0];
+            }
+
+            _ = showSingleSizeToastAsync();
+            return;
+        }
+
+        BoundingBoxSize = BoundingBoxGeometryHelper.GetNextSize(SourceBitmap.Width, SourceBitmap.Height, BoundingBoxSize);
+    }
+
+    private async Task showSingleSizeToastAsync()
+    {
+        try
+        {
+            await _toastService.ShowAsync($"Bounding box size is fixed at {BoundingBoxSize:F0}px for this canvas.");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Failed to show bounding box size toast: {ex.Message}");
+        }
     }
 
     [RelayCommand]
