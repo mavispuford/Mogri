@@ -11,6 +11,8 @@ public interface ILoraSelectionPageViewModel : IPageViewModel
 
     ILoraViewModel? LoraToAdd { get; set; }
 
+    bool ShowAllLoras { get; set; }
+
     IAsyncRelayCommand CancelCommand { get; }
 
     IAsyncRelayCommand ConfirmCommand { get; }

@@ -40,6 +40,7 @@ public static class ServiceRegistrations
         builder.Services.AddSingleton<IImageGenerationBackend, SdForgeNeoService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyUiService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyCloudService>();
+        builder.Services.AddSingleton<ILoraMetadataCacheService, LoraMetadataCacheService>();
         builder.Services.AddSingleton<IBackendRegistry, BackendRegistry>();
         builder.Services.AddSingleton<IAnimationService, AnimationService>();
         builder.Services.AddSingleton<INavigationService, NavigationService>();

@@ -384,3 +384,5 @@ Directory.Build.Override.props
 .nuget/
 .local/
 /Library/
+
+*.keystore

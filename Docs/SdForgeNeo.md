@@ -70,7 +70,7 @@ Refreshing SD Forge Neo resources queries the following endpoints:
 | `/sdapi/v1/sd-models` | Checkpoints available to Forge. |
 | `/sdapi/v1/samplers` | Sampler names and aliases. |
 | `/sdapi/v1/schedulers` | Scheduler names, when the server exposes the endpoint. |
-| `/sdapi/v1/loras` | LoRA names and aliases, when the server exposes the endpoint. |
+| `/sdapi/v1/loras` | LoRA names, aliases, file paths, and metadata, when the server exposes the endpoint. |
 | `/sdapi/v1/upscalers` | Upscaler names, model names, and reported scales, when the server exposes the endpoint. |
 | `/sdapi/v1/sd-modules` | Auxiliary modules. Mogri exposes modules identified as VAEs and text encoders in the corresponding pickers. |
 
@@ -118,6 +118,10 @@ Selected LoRAs are appended to the prompt using Forge's extra-network syntax:
 ```
 
 Multiple LoRAs are appended in the order configured in Mogri. Prompt styles are combined with the positive and negative prompts before the request is sent.
+
+When loading LoRAs, Mogri inspects the `metadata` and `path` fields already returned by `/sdapi/v1/loras` (falling back to name and alias hints) to classify each LoRA's base model with no extra API calls. It checks standard metadata keys in priority order (including `ss_base_model_version`, `modelspec.architecture`, `modelspec.sai_model_spec`, `base_model`, `model_type`, `ss_sd_model_name`, and unambiguous architecture-specific `ss_network_module` values). If a Forge server omits `metadata` or `path`, or if a LoRA's base model cannot be recognized, it is treated as unknown and remains visible for all model types.
+
+On `LoraSelectionPage`, the picker filters available LoRAs by the currently selected model type (both Krea 2 Turbo and Krea 2 Raw match Krea 2 LoRAs, and unknown LoRAs are always shown at the end of the filtered list labeled `(Unknown)`). A **Show all LoRAs** toggle temporarily bypasses filtering, and switching model types never removes already-selected LoRAs or resets their strengths.
 
 ## Request Lifecycle
 
