@@ -267,6 +267,16 @@ public void GetAllBackends_ReturnsAllRegistered()
 
 ---
 
+## Handling Failing Tests
+
+When a test fails, treat it as a potential bug signal first rather than something to silence:
+
+1. **Investigate the production code** to determine whether the failure exposes a real bug, unintended regression, or broken contract.
+2. **Do not force a test to pass** by weakening assertions, altering expected values blindly, or mocking around real behavior just to get a green run.
+3. **Update the test only when justified** — once you have confirmed the app code behavior is intentional and valid, adjust the test logic/expectations to match that valid outcome.
+
+---
+
 ## Common Pitfalls
 
 | Pitfall | Guidance |

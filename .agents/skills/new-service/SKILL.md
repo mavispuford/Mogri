@@ -16,7 +16,8 @@ Create all files needed for a new service. Ask for the service name and purpose 
 2. **Implementation** at `Mogri/Services/{Name}Service.cs` (or `Mogri.Core/Services/` if platform-independent)
    - Implement the interface
    - Add XML summary
-   - Throw exceptions for error cases — ViewModels handle them
+   - Throw exceptions for error cases — ViewModels or Coordinators handle them
+   - Accept `CancellationToken` on async methods
    - If managing heavy resources (ONNX models, native memory), implement `IDisposable`
 
 ## Registration to Update

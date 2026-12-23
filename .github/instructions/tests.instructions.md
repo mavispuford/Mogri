@@ -16,3 +16,5 @@ applyTo: "**/*Tests*/**"
 - Each test must be independent and safe to run in parallel
 - Mock only direct dependencies of the system under test
 - Use `static` helper methods (e.g., `CreateBackend()`, `CreateViewModel()`) for repetitive object creation instead of shared fields
+- When testing types from `Mogri/` (outside `Mogri.Core/`), link the required source files in `Mogri.Tests/Mogri.Tests.csproj` using `<Compile Include="..\Mogri\...">`
+- When a test fails, investigate the production code first to check for an underlying bug or regression; never weaken assertions, over-mock, or force a test to pass just to get a green run — only adjust the test after confirming the app behavior is intentional and valid
