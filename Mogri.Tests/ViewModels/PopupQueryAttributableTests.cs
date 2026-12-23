@@ -76,4 +76,60 @@ public class PopupQueryAttributableTests
         Assert.Empty(query);
         popupService.Verify(service => service.ClosePopupAsync(It.IsAny<IPopupBaseViewModel>(), It.IsAny<object?>()), Times.Never);
     }
+
+    [Fact]
+    public async Task HistoryItemPopupViewModel_ApplyQueryAttributes_WithMissingItem_ClosesPopup()
+    {
+        // Arrange
+        var closeCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.ClosePopupAsync(It.IsAny<IPopupBaseViewModel>(), It.IsAny<object?>()))
+            .Callback(() => closeCalled.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+
+        var viewModel = new HistoryItemPopupViewModel(
+            popupService.Object,
+            new Mock<IFileService>().Object,
+            new Mock<IHistoryService>().Object,
+            new Mock<IImageService>().Object,
+            new Mock<IImageGenerationCoordinator>().Object,
+            new Mock<IToastService>().Object,
+            new Mock<IMainThreadService>().Object);
+        var query = new Dictionary<string, object>();
+
+        // Act
+        viewModel.ApplyQueryAttributes(query);
+        var completed = await Task.WhenAny(closeCalled.Task, Task.Delay(2000));
+
+        // Assert
+        Assert.Same(closeCalled.Task, completed);
+        popupService.Verify(service => service.ClosePopupAsync(viewModel, null), Times.Once);
+    }
+
+    [Fact]
+    public async Task ResultItemPopupViewModel_ApplyQueryAttributes_WithMissingItem_ClosesPopup()
+    {
+        // Arrange
+        var closeCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.ClosePopupAsync(It.IsAny<IPopupBaseViewModel>(), It.IsAny<object?>()))
+            .Callback(() => closeCalled.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+
+        var viewModel = new ResultItemPopupViewModel(
+            popupService.Object,
+            new Mock<IFileService>().Object,
+            new Mock<IToastService>().Object);
+        var query = new Dictionary<string, object>();
+
+        // Act
+        viewModel.ApplyQueryAttributes(query);
+        var completed = await Task.WhenAny(closeCalled.Task, Task.Delay(2000));
+
+        // Assert
+        Assert.Same(closeCalled.Task, completed);
+        popupService.Verify(service => service.ClosePopupAsync(viewModel, null), Times.Once);
+    }
 }

@@ -352,7 +352,12 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
                         blendInfo.FeatherRight,
                         blendInfo.FeatherBottom);
 
-                    using var featheredPatch = new SKBitmap(toStitch.Width, toStitch.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+                    using var featheredPatch = new SKBitmap(new SKImageInfo(
+                        toStitch.Width,
+                        toStitch.Height,
+                        SKColorType.Rgba8888,
+                        SKAlphaType.Premul,
+                        toStitch.ColorSpace));
                     using (var patchCanvas = new SKCanvas(featheredPatch))
                     {
                         patchCanvas.Clear(SKColors.Transparent);

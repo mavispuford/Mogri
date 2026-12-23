@@ -37,6 +37,7 @@
     <Compile Include="..\Mogri\Enums\CanvasUseMode.cs" Link="Shared\Enums\CanvasUseMode.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ICanvasWorkflowCoordinator.cs" Link="Shared\Interfaces\Coordinators\ICanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasSegmentationCoordinator.cs" Link="Shared\Coordinators\CanvasSegmentationCoordinator.cs" />
+    <Compile Include="..\Mogri\Coordinators\LoadingCoordinator.cs" Link="Shared\Coordinators\LoadingCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" Link="Shared\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IImageGenerationCoordinator.cs" Link="Shared\Interfaces\Coordinators\IImageGenerationCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ILoadingCoordinator.cs" Link="Shared\Interfaces\Coordinators\ILoadingCoordinator.cs" />

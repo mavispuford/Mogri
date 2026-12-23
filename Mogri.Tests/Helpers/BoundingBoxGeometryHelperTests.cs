@@ -201,4 +201,21 @@ public class BoundingBoxGeometryHelperTests
         // Assert
         Assert.Equal(new SKPoint(0.5f, 0.5f), result);
     }
+
+    [Fact]
+    public void CalculateClampedBox_AfterCrossDimensionCanvasChange_CentersWithinShorterBounds()
+    {
+        // Arrange: 768x1024 canvas with 256 box replaced by shorter 768x512 canvas
+        var resolvedSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(768, 512, 256f, preferDefault: false);
+        var resetCenterAnchor = new SKPoint(0.5f, 0.5f);
+
+        // Act
+        var result = BoundingBoxGeometryHelper.CalculateClampedBox(resetCenterAnchor, resolvedSize, 768f, 512f);
+
+        // Assert
+        Assert.Equal(256f, resolvedSize);
+        Assert.Equal(new SKRect(256f, 128f, 512f, 384f), result);
+        Assert.True(result.Left >= 0f && result.Right <= 768f);
+        Assert.True(result.Top >= 0f && result.Bottom <= 512f);
+    }
 }

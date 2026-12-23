@@ -380,6 +380,49 @@ public class CanvasBitmapServiceTests
     }
 
     [Fact]
+    public void StitchBitmapIntoSource_WithDisplayP3CanvasAndSrgbPatch_MatchesZeroBlendInteriorColor()
+    {
+        // Arrange
+        using var displayP3 = SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Srgb, SKColorSpaceXyz.DisplayP3);
+        using var srgb = SKColorSpace.CreateSrgb();
+        using var sourceBitmap = CreateBitmap(40, 40, SKColors.Black, SKAlphaType.Unpremul, displayP3);
+        using var insertBitmap = CreateBitmap(20, 20, new SKColor(255, 0, 0, 255), SKAlphaType.Unpremul, srgb);
+        var service = CreateService();
+        var targetRect = new SKRect(10, 10, 30, 30);
+
+        // Act
+        using var zeroBlendResult = service.StitchBitmapIntoSource(sourceBitmap, insertBitmap, targetRect, 1d, 0d);
+        using var fiftyBlendResult = service.StitchBitmapIntoSource(sourceBitmap, insertBitmap, targetRect, 1d, 50d);
+
+        // Assert
+        Assert.NotNull(zeroBlendResult);
+        Assert.NotNull(fiftyBlendResult);
+        Assert.Equal(zeroBlendResult!.GetPixel(20, 20), fiftyBlendResult!.GetPixel(20, 20));
+        Assert.Equal(SKColors.Black, fiftyBlendResult.GetPixel(10, 10));
+    }
+
+    [Fact]
+    public void StitchBitmapIntoSource_WithDisplayP3CanvasAndDisplayP3Patch_MatchesZeroBlendInteriorColor()
+    {
+        // Arrange
+        using var displayP3 = SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Srgb, SKColorSpaceXyz.DisplayP3);
+        using var sourceBitmap = CreateBitmap(40, 40, SKColors.Black, SKAlphaType.Unpremul, displayP3);
+        using var insertBitmap = CreateBitmap(20, 20, new SKColor(255, 0, 0, 255), SKAlphaType.Unpremul, displayP3);
+        var service = CreateService();
+        var targetRect = new SKRect(10, 10, 30, 30);
+
+        // Act
+        using var zeroBlendResult = service.StitchBitmapIntoSource(sourceBitmap, insertBitmap, targetRect, 1d, 0d);
+        using var fiftyBlendResult = service.StitchBitmapIntoSource(sourceBitmap, insertBitmap, targetRect, 1d, 50d);
+
+        // Assert
+        Assert.NotNull(zeroBlendResult);
+        Assert.NotNull(fiftyBlendResult);
+        Assert.Equal(zeroBlendResult!.GetPixel(20, 20), fiftyBlendResult!.GetPixel(20, 20));
+        Assert.Equal(SKColors.Black, fiftyBlendResult.GetPixel(10, 10));
+    }
+
+    [Fact]
     public void ApplyMaskPadding_WithPositivePadding_DilatesMask()
     {
         // Arrange
@@ -470,9 +513,15 @@ public class CanvasBitmapServiceTests
         return new CanvasBitmapService();
     }
 
-    private static SKBitmap CreateBitmap(int width, int height, SKColor fillColor, SKAlphaType alphaType = SKAlphaType.Unpremul)
+    private static SKBitmap CreateBitmap(
+        int width,
+        int height,
+        SKColor fillColor,
+        SKAlphaType alphaType = SKAlphaType.Unpremul,
+        SKColorSpace? colorSpace = null)
     {
-        var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, alphaType);
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, alphaType, colorSpace);
+        var bitmap = new SKBitmap(info);
 
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(fillColor);

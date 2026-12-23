@@ -465,6 +465,7 @@ public partial class CanvasPage : BasePage
         base.OnAppearing();
         TemporaryCanvasView.SizeChanged += TemporaryCanvasView_SizeChanged;
         ActionsContainer.SizeChanged += ActionsContainer_SizeChanged;
+        syncBoundingBoxToArrangedCanvas();
     }
 
     protected override void OnNavigatedTo(NavigatedToEventArgs args)
@@ -495,6 +496,11 @@ public partial class CanvasPage : BasePage
     }
 
     private void TemporaryCanvasView_SizeChanged(object? sender, EventArgs e)
+    {
+        syncBoundingBoxToArrangedCanvas();
+    }
+
+    private void syncBoundingBoxToArrangedCanvas()
     {
         if (TemporaryCanvasView.Width > 0 &&
             TemporaryCanvasView.Height > 0)
@@ -573,7 +579,7 @@ public partial class CanvasPage : BasePage
 
     private void UpdateCanvasSizes()
     {
-        if (Bitmap == null)
+        if (Bitmap == null || MaskGrid.Width <= 0 || MaskGrid.Height <= 0)
         {
             return;
         }
@@ -581,6 +587,11 @@ public partial class CanvasPage : BasePage
         var scale = Math.Min((float)MaskGrid.Width / Bitmap.Width, (float)MaskGrid.Height / Bitmap.Height);
         var width = scale * Bitmap.Width;
         var height = scale * Bitmap.Height;
+
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
 
         SourceImageCanvasView.WidthRequest = width;
         SourceImageCanvasView.HeightRequest = height;
@@ -609,7 +620,15 @@ public partial class CanvasPage : BasePage
         TemporaryCanvasView.Measure(width, height);
         TemporaryCanvasView.InvalidateSurface();
 
-        BoundingBoxScale = Bitmap.Width / width;
+        var newScale = Bitmap.Width / width;
+        if (Math.Abs(newScale - BoundingBoxScale) > 1e-6)
+        {
+            BoundingBoxScale = newScale;
+        }
+        else
+        {
+            UpdateBoundingBox(true, false);
+        }
     }
 
     private void MaskGrid_SizeChanged(object? sender, EventArgs e)

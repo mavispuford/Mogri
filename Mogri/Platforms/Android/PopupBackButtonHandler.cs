@@ -35,7 +35,7 @@ internal sealed class PopupBackButtonHandler : FragmentManager.FragmentLifecycle
         // Only attach to modal fragments hosting a Toolkit PopupPage so native alert dialogs
         // and non-popup modals retain default Android back dismissal.
         var topModalPage = Shell.Current?.Navigation?.ModalStack.LastOrDefault();
-        if (topModalPage?.GetType().FullName != "CommunityToolkit.Maui.Views.PopupPage")
+        if (!isCommunityToolkitPopupPage(topModalPage))
         {
             return;
         }
@@ -71,6 +71,13 @@ internal sealed class PopupBackButtonHandler : FragmentManager.FragmentLifecycle
         }
 
         base.Dispose(disposing);
+    }
+
+    private static bool isCommunityToolkitPopupPage(Page? page)
+    {
+        var fullName = page?.GetType().FullName;
+        return fullName == "CommunityToolkit.Maui.Views.PopupPage"
+            || (fullName != null && fullName.StartsWith("CommunityToolkit.Maui.Views.PopupPage`", StringComparison.Ordinal));
     }
 
     private sealed class PopupBackPressedCallback : OnBackPressedCallback

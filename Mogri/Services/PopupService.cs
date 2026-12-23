@@ -30,9 +30,11 @@ namespace Mogri.Services
             public EventHandler? ClosedHandler { get; set; }
             public PropertyChangedEventHandler? OverlayChangedHandler { get; set; }
             public Page? HostingPage { get; set; }
-            public bool IsHiddenForDialog { get; set; }
+            public int HiddenForDialogCount { get; set; }
+            public bool IsHiddenForDialog => HiddenForDialogCount > 0;
             public bool CloseRequestedBeforeOpen { get; set; }
             public object? PendingCloseResult { get; set; }
+            public TaskCompletionSource<bool>? PendingCloseCompletion { get; set; }
             public bool AnimateNextOpen { get; set; } = true;
             public bool IsAnimatingTransition { get; set; }
         }
@@ -79,12 +81,34 @@ namespace Mogri.Services
                     }
                 }
 
-                await invokeOnMainThreadAsync(() => applyQueryAttributes(popup, parameters));
-
                 entry = createAndTrackEntry(popup);
 
                 try
                 {
+                    await invokeOnMainThreadAsync(() => applyQueryAttributes(popup, parameters));
+
+                    bool shouldAbortShow;
+                    object? pendingCloseResult;
+                    TaskCompletionSource<bool>? pendingCloseCompletion;
+
+                    lock (_activePopupsLock)
+                    {
+                        shouldAbortShow = !_activePopups.Contains(entry) || entry.CloseRequestedBeforeOpen;
+                        pendingCloseResult = entry.PendingCloseResult;
+                        pendingCloseCompletion = entry.PendingCloseCompletion;
+                        entry.CloseRequestedBeforeOpen = false;
+                        entry.PendingCloseResult = null;
+                    }
+
+                    if (shouldAbortShow)
+                    {
+                        removeAndDetachEntry(entry);
+                        entry.OpenedSource.TrySetResult(false);
+                        pendingCloseCompletion?.TrySetResult(true);
+                        entry.ResultSource.TrySetResult(pendingCloseResult);
+                        return;
+                    }
+
                     await invokeOnMainThreadAsync(() =>
                     {
                         prepareForOpenAnimation(entry);
@@ -94,6 +118,8 @@ namespace Mogri.Services
                 catch
                 {
                     removeAndDetachEntry(entry);
+                    entry.OpenedSource.TrySetResult(false);
+                    entry.PendingCloseCompletion?.TrySetResult(true);
                     throw;
                 }
 
@@ -118,12 +144,34 @@ namespace Mogri.Services
                 throw new InvalidCastException("Unable to create the requested popup");
             }
 
-            await invokeOnMainThreadAsync(() => applyQueryAttributes(popup, parameters));
-
             var entry = createAndTrackEntry(popup);
 
             try
             {
+                await invokeOnMainThreadAsync(() => applyQueryAttributes(popup, parameters));
+
+                bool shouldAbortShow;
+                object? pendingCloseResult;
+                TaskCompletionSource<bool>? pendingCloseCompletion;
+
+                lock (_activePopupsLock)
+                {
+                    shouldAbortShow = !_activePopups.Contains(entry) || entry.CloseRequestedBeforeOpen;
+                    pendingCloseResult = entry.PendingCloseResult;
+                    pendingCloseCompletion = entry.PendingCloseCompletion;
+                    entry.CloseRequestedBeforeOpen = false;
+                    entry.PendingCloseResult = null;
+                }
+
+                if (shouldAbortShow)
+                {
+                    removeAndDetachEntry(entry);
+                    entry.OpenedSource.TrySetResult(false);
+                    pendingCloseCompletion?.TrySetResult(true);
+                    entry.ResultSource.TrySetResult(pendingCloseResult);
+                    return pendingCloseResult;
+                }
+
                 await invokeOnMainThreadAsync(() =>
                 {
                     prepareForOpenAnimation(entry);
@@ -133,8 +181,12 @@ namespace Mogri.Services
             catch
             {
                 removeAndDetachEntry(entry);
+                entry.OpenedSource.TrySetResult(false);
+                entry.PendingCloseCompletion?.TrySetResult(true);
                 throw;
             }
+
+            _ = observeOpenTimeoutAsync(entry);
 
             return await entry.ResultSource.Task;
         }
@@ -222,8 +274,48 @@ namespace Mogri.Services
             foreach (var entry in entries)
             {
                 detachHandlers(entry);
+                entry.HostingPage = null;
                 entry.OpenedSource.TrySetResult(false);
+                entry.PendingCloseCompletion?.TrySetResult(true);
                 entry.ResultSource.TrySetCanceled();
+            }
+
+            var popupsToClose = entries
+                .Where(e => !e.IsHiddenForDialog)
+                .Select(e => e.Popup)
+                .Reverse()
+                .ToList();
+
+            if (popupsToClose.Count > 0)
+            {
+                _ = closeClearedPopupsAsync(popupsToClose);
+            }
+        }
+
+        private static async Task closeClearedPopupsAsync(List<BasePopup> popups)
+        {
+            foreach (var popup in popups)
+            {
+                try
+                {
+                    await invokeOnMainThreadAsync(() =>
+                    {
+                        popup.AbortAnimation(PopupTransitionAnimationName);
+                        return popup.CloseAsync(null);
+                    });
+                }
+                catch (PopupNotFoundException)
+                {
+                    // Already removed from the stack.
+                }
+                catch (PopupBlockedException)
+                {
+                    // Best-effort cleanup during ClearAllPopups.
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Failed to close popup during ClearAllPopups: {ex.Message}");
+                }
             }
         }
 
@@ -331,7 +423,7 @@ namespace Mogri.Services
 
                 if (closeRequested)
                 {
-                    _ = closePopupEntryAsync(entry, pendingCloseResult, animate: false);
+                    _ = closeDeferredPopupAfterOpenAsync(entry, pendingCloseResult);
                     return;
                 }
 
@@ -349,6 +441,7 @@ namespace Mogri.Services
             {
                 removeAndDetachEntry(entry);
                 entry.OpenedSource.TrySetResult(false);
+                entry.PendingCloseCompletion?.TrySetResult(true);
                 entry.ResultSource.TrySetResult(null);
             };
 
@@ -407,19 +500,39 @@ namespace Mogri.Services
 
         private void removeAndDetachEntry(ActivePopupEntry entry)
         {
+            TaskCompletionSource<bool>? pendingCloseCompletion;
+
             lock (_activePopupsLock)
             {
                 _activePopups.Remove(entry);
+                pendingCloseCompletion = entry.PendingCloseCompletion;
             }
 
             detachHandlers(entry);
             entry.HostingPage = null;
+            pendingCloseCompletion?.TrySetResult(true);
+        }
+
+        private async Task closeDeferredPopupAfterOpenAsync(ActivePopupEntry entry, object? result)
+        {
+            try
+            {
+                await closePopupEntryAsync(entry, result, animate: false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Deferred popup close failed: {ex.Message}");
+            }
+            finally
+            {
+                entry.PendingCloseCompletion?.TrySetResult(true);
+            }
         }
 
         private async Task closePopupEntryAsync(ActivePopupEntry entry, object? result, bool animate = true)
         {
-            bool wasHiddenForDialog;
-            bool isStillOpening;
+            bool wasHiddenForDialog = false;
+            Task? deferredCloseTask = null;
 
             lock (_activePopupsLock)
             {
@@ -428,21 +541,31 @@ namespace Mogri.Services
                     return;
                 }
 
-                isStillOpening = !entry.OpenedSource.Task.IsCompleted;
-                if (isStillOpening && !entry.IsHiddenForDialog)
+                if (!entry.OpenedSource.Task.IsCompleted && !entry.IsHiddenForDialog)
                 {
                     entry.CloseRequestedBeforeOpen = true;
                     entry.PendingCloseResult = result;
-                    return;
+                    entry.PendingCloseCompletion ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    deferredCloseTask = entry.PendingCloseCompletion.Task;
                 }
+                else
+                {
+                    wasHiddenForDialog = entry.IsHiddenForDialog;
+                    _activePopups.Remove(entry);
+                }
+            }
 
-                wasHiddenForDialog = entry.IsHiddenForDialog;
-                _activePopups.Remove(entry);
+            if (deferredCloseTask != null)
+            {
+                await deferredCloseTask;
+                return;
             }
 
             detachHandlers(entry);
             entry.HostingPage = null;
             entry.OpenedSource.TrySetResult(false);
+
+            var retrackedAfterBlocked = false;
 
             try
             {
@@ -456,9 +579,29 @@ namespace Mogri.Services
                     await closeToolkitPopupAsync(entry.Popup, result);
                 }
             }
+            catch (PopupBlockedException) when (entry.Popup is LoadingPopup)
+            {
+                lock (_activePopupsLock)
+                {
+                    if (!_activePopups.Contains(entry))
+                    {
+                        _activePopups.Add(entry);
+                    }
+                }
+
+                attachHandlers(entry);
+                entry.HostingPage = findHostingPage(entry.Popup);
+                retrackedAfterBlocked = true;
+                throw;
+            }
             finally
             {
-                entry.ResultSource.TrySetResult(result);
+                entry.PendingCloseCompletion?.TrySetResult(true);
+
+                if (!retrackedAfterBlocked)
+                {
+                    entry.ResultSource.TrySetResult(result);
+                }
             }
         }
 
@@ -616,16 +759,45 @@ namespace Mogri.Services
             }
         }
 
+        private async Task observeOpenTimeoutAsync(ActivePopupEntry entry)
+        {
+            try
+            {
+                await awaitOpenedAsync(entry);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Popup open timeout observation failed: {ex.Message}");
+            }
+        }
+
         private async Task awaitOpenedAsync(ActivePopupEntry entry)
         {
-            var timeoutTask = Task.Delay(OpenTimeoutMs);
+            using var timeoutCts = new CancellationTokenSource();
+            var timeoutTask = Task.Delay(OpenTimeoutMs, timeoutCts.Token);
             var completedTask = await Task.WhenAny(entry.OpenedSource.Task, timeoutTask);
             if (completedTask == timeoutTask)
             {
+                bool closeRequested;
+                object? pendingCloseResult;
+
                 lock (_activePopupsLock)
                 {
                     entry.OpenedSource.TrySetResult(false);
+                    closeRequested = entry.CloseRequestedBeforeOpen;
+                    pendingCloseResult = entry.PendingCloseResult;
+                    entry.CloseRequestedBeforeOpen = false;
+                    entry.PendingCloseResult = null;
                 }
+
+                if (closeRequested)
+                {
+                    await closeDeferredPopupAfterOpenAsync(entry, pendingCloseResult);
+                }
+            }
+            else
+            {
+                timeoutCts.Cancel();
             }
         }
 
@@ -687,7 +859,8 @@ namespace Mogri.Services
         private async Task<T> withLoadingPopupHiddenAsync<T>(Func<Task<T>> action)
         {
             ActivePopupEntry? loadingEntry;
-            var hidLoadingPopup = false;
+            var incrementedHideCount = false;
+            var shouldHideNow = false;
 
             await _loadingPopupLifecycleSemaphore.WaitAsync();
             try
@@ -695,14 +868,15 @@ namespace Mogri.Services
                 lock (_activePopupsLock)
                 {
                     loadingEntry = _activePopups.FirstOrDefault(e => e.Popup is LoadingPopup);
-                    if (loadingEntry != null && !loadingEntry.IsHiddenForDialog)
+                    if (loadingEntry != null)
                     {
-                        loadingEntry.IsHiddenForDialog = true;
-                        hidLoadingPopup = true;
+                        loadingEntry.HiddenForDialogCount++;
+                        incrementedHideCount = true;
+                        shouldHideNow = loadingEntry.HiddenForDialogCount == 1;
                     }
                 }
 
-                if (hidLoadingPopup && loadingEntry != null)
+                if (shouldHideNow && loadingEntry != null)
                 {
                     detachHandlers(loadingEntry);
                     loadingEntry.HostingPage = null;
@@ -733,7 +907,7 @@ namespace Mogri.Services
             }
             finally
             {
-                if (hidLoadingPopup && loadingEntry != null)
+                if (incrementedHideCount && loadingEntry != null)
                 {
                     await _loadingPopupLifecycleSemaphore.WaitAsync();
                     try
@@ -742,10 +916,10 @@ namespace Mogri.Services
 
                         lock (_activePopupsLock)
                         {
-                            shouldRestore = _activePopups.Contains(loadingEntry) && loadingEntry.IsHiddenForDialog;
+                            loadingEntry.HiddenForDialogCount = Math.Max(0, loadingEntry.HiddenForDialogCount - 1);
+                            shouldRestore = _activePopups.Contains(loadingEntry) && loadingEntry.HiddenForDialogCount == 0;
                             if (shouldRestore)
                             {
-                                loadingEntry.IsHiddenForDialog = false;
                                 loadingEntry.OpenedSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                             }
                         }
@@ -763,11 +937,11 @@ namespace Mogri.Services
                                 });
                                 await awaitOpenedAsync(loadingEntry);
                             }
-                            catch
+                            catch (Exception ex)
                             {
                                 removeAndDetachEntry(loadingEntry);
                                 loadingEntry.ResultSource.TrySetResult(null);
-                                throw;
+                                System.Diagnostics.Debug.WriteLine($"Failed to restore LoadingPopup after dialog: {ex.Message}");
                             }
                         }
                     }
@@ -800,11 +974,21 @@ namespace Mogri.Services
             return MainThread.InvokeOnMainThreadAsync(action);
         }
 
+        private static Task<T> invokeOnMainThreadAsync<T>(Func<Task<T>> action)
+        {
+            if (MainThread.IsMainThread)
+            {
+                return action();
+            }
+
+            return MainThread.InvokeOnMainThreadAsync(action);
+        }
+
         public async Task DisplayAlertAsync(string title, string message, string cancel)
         {
             await withLoadingPopupHiddenAsync(async () =>
             {
-                await Shell.Current.Dispatcher.DispatchAsync(() => GetActivePage().DisplayAlertAsync(title, message, cancel));
+                await invokeOnMainThreadAsync(() => GetActivePage().DisplayAlertAsync(title, message, cancel));
                 return (object?)null;
             });
         }
@@ -812,24 +996,24 @@ namespace Mogri.Services
         public Task<bool> DisplayAlertAsync(string title, string message, string accept, string cancel)
         {
             return withLoadingPopupHiddenAsync(() =>
-                Shell.Current.Dispatcher.DispatchAsync(() => GetActivePage().DisplayAlertAsync(title, message, accept, cancel)));
+                invokeOnMainThreadAsync(() => GetActivePage().DisplayAlertAsync(title, message, accept, cancel)));
         }
 
         public Task<string?> DisplayPromptAsync(string title, string message, string accept = "OK", string cancel = "Cancel", string? placeholder = null, int maxLength = -1, Keyboard? keyboard = null, string initialValue = "")
         {
             return withLoadingPopupHiddenAsync(() =>
-                Shell.Current.Dispatcher.DispatchAsync(() => GetActivePage().DisplayPromptAsync(title, message, accept, cancel, placeholder, maxLength, keyboard, initialValue)));
+                invokeOnMainThreadAsync(() => GetActivePage().DisplayPromptAsync(title, message, accept, cancel, placeholder, maxLength, keyboard, initialValue)));
         }
 
         public Task<string> DisplayActionSheetAsync(string title, string cancel, string? destruction, params string[] buttons)
         {
             return withLoadingPopupHiddenAsync(() =>
-                Shell.Current.Dispatcher.DispatchAsync(() => GetActivePage().DisplayActionSheetAsync(title, cancel, destruction, buttons)));
+                invokeOnMainThreadAsync(() => GetActivePage().DisplayActionSheetAsync(title, cancel, destruction, buttons)));
         }
 
         public async Task<FileResult?> PickSinglePhotoAsync()
         {
-            var fileResult = await Shell.Current.Dispatcher.DispatchAsync(() => MediaPicker.PickPhotosAsync(new MediaPickerOptions { SelectionLimit = 1 }));
+            var fileResult = await invokeOnMainThreadAsync(() => MediaPicker.PickPhotosAsync(new MediaPickerOptions { SelectionLimit = 1 }));
 
             var photo = fileResult?.FirstOrDefault();
 
