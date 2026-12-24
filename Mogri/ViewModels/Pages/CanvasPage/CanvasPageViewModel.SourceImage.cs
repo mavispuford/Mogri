@@ -36,12 +36,51 @@ public partial class CanvasPageViewModel
             BoundingBoxSize = resolvedSize;
         }
 
-        // Capture for lambda safety
-        var bitmap = value;
+        // Copy synchronously so background workers never touch the live SourceBitmap if it is replaced/disposed.
+        var paletteBitmap = value.Copy();
+        var segmentationBitmap = value.Copy();
+        var tasks = new List<Task>(2);
 
-        _ = Task.WhenAll(
-            Task.Run(() => updateColorPalette(bitmap)),
-            Task.Run(() => updateSegmentationImageAsync(bitmap)));
+        if (paletteBitmap != null)
+        {
+            tasks.Add(Task.Run(() =>
+            {
+                using (paletteBitmap)
+                {
+                    updateColorPalette(paletteBitmap);
+                }
+            }));
+        }
+
+        if (segmentationBitmap != null)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                using (segmentationBitmap)
+                {
+                    await updateSegmentationImageAsync(segmentationBitmap);
+                }
+            }));
+        }
+
+        if (tasks.Count > 0)
+        {
+            _ = Task.WhenAll(tasks);
+        }
+    }
+
+    private void replaceSourceBitmap(SKBitmap? next)
+    {
+        var previous = SourceBitmap;
+        if (ReferenceEquals(previous, next))
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _segmentationSessionId);
+        replaceSegmentationBitmap(null);
+        SourceBitmap = next;
+        previous?.Dispose();
     }
 
     [RelayCommand]
@@ -94,20 +133,21 @@ public partial class CanvasPageViewModel
                 {
                     IsBusy = true;
 
-                    var loadedBitmap = LoadBitmapFromStream(fileStream);
+                    using var loadedBitmap = LoadBitmapFromStream(fileStream);
 
                     if (loadedBitmap != null && SourceBitmap != null)
                     {
                         var info = new SKImageInfo(SourceBitmap.Width, SourceBitmap.Height);
                         var resizedBitmap = loadedBitmap.Resize(info, new SKSamplingOptions(SKCubicResampler.Mitchell));
 
-                        loadedBitmap.Dispose();
+                        if (resizedBitmap != null)
+                        {
+                            replaceSourceBitmap(resizedBitmap);
+                            _sourceFileName = null;
 
-                        SourceBitmap = resizedBitmap;
-                        _sourceFileName = null;
-
-                        ClearSegmentationMask();
-                        await clearAllActionsAndHistoryAsync();
+                            ClearSegmentationMask();
+                            await clearAllActionsAndHistoryAsync();
+                        }
                     }
                 }
                 finally
@@ -123,24 +163,20 @@ public partial class CanvasPageViewModel
 
                     var snapshotId = await pushSnapshotAsync("Insert Image", false);
 
-                    var loadedBitmap = LoadBitmapFromStream(fileStream);
+                    using var loadedBitmap = LoadBitmapFromStream(fileStream);
 
                     if (loadedBitmap != null)
                     {
                         var stitchedBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, loadedBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
 
-                        loadedBitmap.Dispose();
-
-                        if (snapshotId != null)
+                        if (stitchedBitmap != null)
                         {
-                            insertSnapshotMarker(snapshotId, "Insert Image", false);
-                        }
+                            if (snapshotId != null)
+                            {
+                                insertSnapshotMarker(snapshotId, "Insert Image", false);
+                            }
 
-                        var oldBitmap = SourceBitmap;
-                        SourceBitmap = stitchedBitmap;
-                        if (!ReferenceEquals(oldBitmap, stitchedBitmap))
-                        {
-                            oldBitmap?.Dispose();
+                            replaceSourceBitmap(stitchedBitmap);
                         }
                     }
                 }
@@ -160,20 +196,25 @@ public partial class CanvasPageViewModel
     {
         GettingColorPalette = true;
 
-        var palette = _imageService.ExtractColorPalette(bitmap, 48);
-        if (palette != null)
+        try
         {
-            _colorPalette = palette;
+            var palette = _imageService.ExtractColorPalette(bitmap, 48);
+            if (palette != null)
+            {
+                _colorPalette = palette;
+            }
         }
-
-        GettingColorPalette = false;
+        finally
+        {
+            GettingColorPalette = false;
+        }
     }
 
     private SKBitmap? LoadBitmapFromStream(Stream? stream)
     {
         if (stream == null) return null;
 
-        var codec = SKCodec.Create(stream);
+        using var codec = SKCodec.Create(stream);
         if (codec == null) return null;
 
         var info = new SKImageInfo
@@ -190,19 +231,23 @@ public partial class CanvasPageViewModel
 
     private async Task LoadSourceBitmapUsingStream(Stream? stream, string fileName)
     {
+        SKBitmap? sourceBitmap = null;
+        var ownershipTransferred = false;
+
         try
         {
             IsBusy = true;
 
             // Instead of a simple SKBitmap.Decode() call, we're using a codec and SKImageInfo with Unpremul for the
             // AlphaType so masked images can be reopened after being created
-            var sourceBitmap = LoadBitmapFromStream(stream);
+            sourceBitmap = LoadBitmapFromStream(stream);
 
             // Wrap in dispatch call because ApplyQueryAttributes can call this method and it
             // appears to be called from a non-UI thread.
             await _mainThreadService.InvokeOnMainThreadAsync(() =>
             {
-                SourceBitmap = sourceBitmap;
+                replaceSourceBitmap(sourceBitmap);
+                ownershipTransferred = true;
             });
 
             _sourceFileName = fileName;
@@ -237,6 +282,11 @@ public partial class CanvasPageViewModel
         }
         catch (Exception ex)
         {
+            if (!ownershipTransferred)
+            {
+                sourceBitmap?.Dispose();
+            }
+
             Console.WriteLine(ex.Message);
             await _popupService.DisplayAlertAsync("Error", "Failed to load mask data", "OK");
         }

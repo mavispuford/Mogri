@@ -125,8 +125,16 @@ public partial class CanvasPage
 
                 if (_currentLine != null)
                 {
-                    _currentLine.Order = GetNextCanvasOrder();
-                    CanvasActions?.Add(_currentLine);
+                    if (CanvasActions != null)
+                    {
+                        _currentLine.Order = GetNextCanvasOrder();
+                        CanvasActions.Add(_currentLine);
+                    }
+                    else
+                    {
+                        _currentLine.Dispose();
+                    }
+
                     _currentLine = null;
 
                     MaskCanvasView.InvalidateSurface();
@@ -163,6 +171,7 @@ public partial class CanvasPage
                             DoSegmentationCommand?.Execute([imageLocation]);
                         }
 
+                        _segmentationLine?.Dispose();
                         _segmentationLine = null;
                         break;
                 }

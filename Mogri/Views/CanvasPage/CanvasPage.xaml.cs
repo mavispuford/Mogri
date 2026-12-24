@@ -490,6 +490,10 @@ public partial class CanvasPage : BasePage
     {
         base.OnDisappearing();
         resetTextInteractionState(clearSelection: true, clearTapState: true);
+        _currentLine?.Dispose();
+        _currentLine = null;
+        _segmentationLine?.Dispose();
+        _segmentationLine = null;
         TemporaryCanvasView.SizeChanged -= TemporaryCanvasView_SizeChanged;
         ActionsContainer.SizeChanged -= ActionsContainer_SizeChanged;
         disposeTimers();

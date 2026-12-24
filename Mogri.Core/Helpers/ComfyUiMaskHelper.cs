@@ -60,6 +60,7 @@ public static class ComfyUiMaskHelper
             canvas.DrawBitmap(sourceBitmap, 0, 0, SKSamplingOptions.Default, paint);
         }
 
-        return softenedMask.Encode(SKEncodedImageFormat.Png, 100).ToArray();
+        using var data = softenedMask.Encode(SKEncodedImageFormat.Png, 100);
+        return data?.ToArray();
     }
 }

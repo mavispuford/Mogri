@@ -7,7 +7,7 @@ namespace Mogri.Helpers
         public static SKShader CreateMaskBitmapShaderLines(SKColor paintColor)
         {
             const int tiledBitmapSize = 5;
-            var maskTiledBitmap = new SKBitmap(tiledBitmapSize, tiledBitmapSize);
+            using var maskTiledBitmap = new SKBitmap(tiledBitmapSize, tiledBitmapSize);
 
             // Make the tiled shader pattern for editor visualization purposes
             for (var x = 0; x < tiledBitmapSize; x++)

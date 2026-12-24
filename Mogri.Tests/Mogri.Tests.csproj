@@ -30,6 +30,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Mogri\Helpers\MaskHelper.cs" Link="Shared\Helpers\MaskHelper.cs" />
+    <Compile Include="..\Mogri\Helpers\NoiseShaderHelper.cs" Link="Shared\Helpers\NoiseShaderHelper.cs" />
     <Compile Include="..\Mogri\Helpers\ObservableRangeCollection.cs" Link="Shared\Helpers\ObservableRangeCollection.cs" />
     <Compile Include="..\Mogri\NavigationParams.cs" Link="Shared\NavigationParams.cs" />
     <Compile Include="..\Mogri\Enums\HapticType.cs" Link="Shared\Enums\HapticType.cs" />

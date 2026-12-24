@@ -8,7 +8,7 @@ namespace Mogri.Coordinators;
 /// <summary>
 /// Coordinates segmentation setup, latest-wins cancellation, and interactive mask operations for a canvas session.
 /// </summary>
-public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinator
+public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinator, IDisposable
 {
     private readonly object _setSegmentationImageLock = new();
     private readonly ICanvasBitmapService _canvasBitmapService;
@@ -18,7 +18,9 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
     private int _setSegmentationImageRequestCount;
     private int _setSegmentationImageVersion;
     private int _doingSegmentation;
+    private int _maskGeneration;
     private bool _hasSegmentationImage;
+    private bool _disposed;
     private readonly object _rawMaskLock = new();
     private SKBitmap? _rawSegmentationBitmap;
 
@@ -40,6 +42,11 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         lock (_setSegmentationImageLock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _setSegmentationImageRequestCount++;
             _setSegmentationImageVersion++;
             currentSetSegmentationImageVersion = _setSegmentationImageVersion;
@@ -50,6 +57,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             _hasSegmentationImage = false;
             lock (_rawMaskLock)
             {
+                _maskGeneration++;
                 _rawSegmentationBitmap?.Dispose();
                 _rawSegmentationBitmap = null;
             }
@@ -140,6 +148,12 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             SKBitmap paddedBitmap;
             lock (_rawMaskLock)
             {
+                if (_disposed)
+                {
+                    maskBitmap.Dispose();
+                    return null;
+                }
+
                 if (_rawSegmentationBitmap == null && request.CurrentSegmentationBitmap != null)
                 {
                     _rawSegmentationBitmap = request.CurrentSegmentationBitmap.Copy();
@@ -183,7 +197,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
         SKBitmap? rawCopy;
         lock (_rawMaskLock)
         {
-            if (_rawSegmentationBitmap == null)
+            if (_disposed || _rawSegmentationBitmap == null)
             {
                 return Task.FromResult<SKBitmap?>(null);
             }
@@ -205,8 +219,16 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        int generation;
+        SKBitmap? fallbackSourceCopy = null;
+
         lock (_rawMaskLock)
         {
+            if (_disposed)
+            {
+                return Task.FromResult<CanvasSegmentationMaskUpdateResult?>(null);
+            }
+
             if (_rawSegmentationBitmap == null && request.CurrentSegmentationBitmap == null)
             {
                 if (request.SourceImageInfo == null)
@@ -215,36 +237,85 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                 }
 
                 var fullMask = new SKBitmap(request.SourceImageInfo.Value);
-                using var canvas = new SKCanvas(fullMask);
-                canvas.Clear(_segmentationService.MaskColor);
+                try
+                {
+                    using var canvas = new SKCanvas(fullMask);
+                    canvas.Clear(_segmentationService.MaskColor);
+                }
+                catch
+                {
+                    fullMask.Dispose();
+                    throw;
+                }
 
-                _rawSegmentationBitmap = fullMask.Copy();
+                _maskGeneration++;
+                _rawSegmentationBitmap = fullMask;
                 var paddedFull = _canvasBitmapService.ApplyMaskPadding(_rawSegmentationBitmap, request.Padding)
                     ?? _rawSegmentationBitmap.Copy();
 
                 return Task.FromResult<CanvasSegmentationMaskUpdateResult?>(new CanvasSegmentationMaskUpdateResult(paddedFull));
             }
+
+            generation = _maskGeneration;
+            if (_rawSegmentationBitmap == null)
+            {
+                fallbackSourceCopy = request.CurrentSegmentationBitmap?.Copy();
+            }
         }
 
         return Task.Run<CanvasSegmentationMaskUpdateResult?>(() =>
         {
-            SKBitmap invertedBitmap;
-            SKBitmap padded;
-
-            lock (_rawMaskLock)
+            using (fallbackSourceCopy)
             {
-                var sourceToInvert = _rawSegmentationBitmap ?? request.CurrentSegmentationBitmap;
-                invertedBitmap = _segmentationService.InvertMask(sourceToInvert!);
-                _segmentationService.Reset();
+                SKBitmap padded;
 
-                _rawSegmentationBitmap?.Dispose();
-                _rawSegmentationBitmap = invertedBitmap.Copy();
+                lock (_rawMaskLock)
+                {
+                    if (_disposed || generation != _maskGeneration)
+                    {
+                        return null;
+                    }
 
-                padded = _canvasBitmapService.ApplyMaskPadding(_rawSegmentationBitmap, request.Padding)
-                    ?? _rawSegmentationBitmap.Copy();
+                    var sourceToInvert = _rawSegmentationBitmap ?? fallbackSourceCopy;
+                    if (sourceToInvert == null)
+                    {
+                        return null;
+                    }
+
+                    var invertedBitmap = _segmentationService.InvertMask(sourceToInvert);
+                    _segmentationService.Reset();
+
+                    if (invertedBitmap == null)
+                    {
+                        return null;
+                    }
+
+                    var previousRaw = _rawSegmentationBitmap;
+                    SKBitmap activeRaw;
+                    if (!ReferenceEquals(invertedBitmap, previousRaw) && !ReferenceEquals(invertedBitmap, fallbackSourceCopy))
+                    {
+                        activeRaw = invertedBitmap;
+                        previousRaw?.Dispose();
+                    }
+                    else if (ReferenceEquals(invertedBitmap, fallbackSourceCopy))
+                    {
+                        activeRaw = invertedBitmap.Copy();
+                        previousRaw?.Dispose();
+                    }
+                    else
+                    {
+                        activeRaw = invertedBitmap;
+                    }
+
+                    _rawSegmentationBitmap = activeRaw;
+                    _maskGeneration++;
+
+                    padded = _canvasBitmapService.ApplyMaskPadding(activeRaw, request.Padding)
+                        ?? activeRaw.Copy();
+                }
+
+                return new CanvasSegmentationMaskUpdateResult(padded);
             }
-
-            return new CanvasSegmentationMaskUpdateResult(padded);
         });
     }
 
@@ -258,10 +329,47 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
     {
         lock (_rawMaskLock)
         {
+            _maskGeneration++;
             _rawSegmentationBitmap?.Dispose();
             _rawSegmentationBitmap = null;
         }
         _segmentationService.Reset();
+    }
+
+    public void Dispose()
+    {
+        CancellationTokenSource? ctsToDispose;
+
+        lock (_setSegmentationImageLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _setSegmentationImageVersion++;
+            _hasSegmentationImage = false;
+            ctsToDispose = _setSegmentationImageCancellationTokenSource;
+            _setSegmentationImageCancellationTokenSource = null;
+
+            lock (_rawMaskLock)
+            {
+                _maskGeneration++;
+                _rawSegmentationBitmap?.Dispose();
+                _rawSegmentationBitmap = null;
+            }
+        }
+
+        if (ctsToDispose != null)
+        {
+            if (!ctsToDispose.IsCancellationRequested)
+            {
+                ctsToDispose.Cancel();
+            }
+
+            ctsToDispose.Dispose();
+        }
     }
 
     private void RaiseImageStateChanged(bool isSettingImage, bool hasSegmentationImage)
