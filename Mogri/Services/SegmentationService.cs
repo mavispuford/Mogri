@@ -1,17 +1,21 @@
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using SkiaSharp;
 using System.Diagnostics;
 
 namespace Mogri.Services;
 
+/// <summary>
+/// Provides on-device EdgeSAM image segmentation with serialized ONNX Runtime session access.
+/// </summary>
 public class SegmentationService : ISegmentationService, IDisposable
 {
     private readonly IImageService _imageService;
+    private readonly SemaphoreSlim _sessionLock = new(1, 1);
 
-    private Stopwatch _stopwatch = new();
-    private Task? _initTask;
+    private bool _disposed;
     private InferenceSession? _encoderSession;
     private InferenceSession? _decoderSession;
 
@@ -29,26 +33,29 @@ public class SegmentationService : ISegmentationService, IDisposable
     {
         _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
 
-        _ = InitAsync();
+        _ = InitAsync().ContinueWith(
+            static t => Debug.WriteLine($"[SegmentationService] Background initialization failed: {t.Exception?.GetBaseException()}"),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     public void Dispose()
     {
         Console.WriteLine("[SegmentationService] Disposing...");
+        _sessionLock.Wait();
         try
         {
-            _encoderSession?.Dispose();
-            _decoderSession?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[SegmentationService] Error disposing sessions: {ex}");
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            disposeSessionsLocked();
+            clearEmbeddingsLocked();
         }
         finally
         {
-            _encoderSession = null;
-            _decoderSession = null;
-            _initTask = null;
+            _sessionLock.Release();
         }
     }
 
@@ -58,94 +65,147 @@ public class SegmentationService : ISegmentationService, IDisposable
 
     public SKBitmap InvertMask(SKBitmap currentMask)
     {
-        var result = new SKBitmap(currentMask.Info);
-        var maskColor = MaskColor;
-        
-        unsafe
-        {
-            var srcPtr = (byte*)currentMask.GetPixels().ToPointer();
-            var dstPtr = (byte*)result.GetPixels().ToPointer();
-            int length = currentMask.Width * currentMask.Height * 4;
-            
-            for (int i = 0; i < length; i += 4)
-            {
-                // Check alpha channel (index 3)
-                if (srcPtr[i + 3] == 0)
-                {
-                    dstPtr[i] = maskColor.Red;
-                    dstPtr[i + 1] = maskColor.Green;
-                    dstPtr[i + 2] = maskColor.Blue;
-                    dstPtr[i + 3] = maskColor.Alpha;
-                }
-                else
-                {
-                    dstPtr[i] = 0;
-                    dstPtr[i + 1] = 0;
-                    dstPtr[i + 2] = 0;
-                    dstPtr[i + 3] = 0;
-                }
-            }
-        }
-        
-        return result;
+        return SegmentationMaskHelper.InvertMask(currentMask, MaskColor);
     }
 
     public void UnloadModel()
     {
         Console.WriteLine("[SegmentationService] Unloading models to free memory...");
-        Dispose();
-        GC.Collect();
+        _sessionLock.Wait();
+        try
+        {
+            disposeSessionsLocked();
+        }
+        finally
+        {
+            _sessionLock.Release();
+        }
     }
 
-    Task InitAsync()
-    {
-        if (_initTask == null || _initTask.IsFaulted)
-            _initTask = Task.Run(InitTask);
-
-        return _initTask;
-    }
-
-    async Task InitTask()
+    private void disposeSessionsLocked()
     {
         try
         {
-            var sessionOptions = new SessionOptions();
+            _encoderSession?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[SegmentationService] Error disposing encoder session: {ex}");
+        }
+        finally
+        {
+            _encoderSession = null;
+        }
+
+        try
+        {
+            _decoderSession?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[SegmentationService] Error disposing decoder session: {ex}");
+        }
+        finally
+        {
+            _decoderSession = null;
+        }
+    }
+
+    private void clearEmbeddingsLocked()
+    {
+        _imageEmbeddings = null;
+        _imageWidth = 0;
+        _imageHeight = 0;
+        _resizedWidth = 0;
+        _resizedHeight = 0;
+        _scaleX = 0;
+        _scaleY = 0;
+    }
+
+    private Task InitAsync()
+    {
+        return Task.Run(async () =>
+        {
+            await _sessionLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await EnsureInitializedLockedAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                _sessionLock.Release();
+            }
+        });
+    }
+
+    private async Task EnsureInitializedLockedAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_encoderSession != null && _decoderSession != null)
+        {
+            return;
+        }
+
+        InferenceSession? encoderSession = null;
+        InferenceSession? decoderSession = null;
+
+        try
+        {
+            using var sessionOptions = new SessionOptions();
 
 #if ANDROID
-            sessionOptions.AppendExecutionProvider_Nnapi();
+            try
+            {
+                sessionOptions.AppendExecutionProvider_Nnapi();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SegmentationService] Warning: Failed to append NNAPI provider, falling back to CPU: {ex.Message}");
+            }
 #elif IOS
-            sessionOptions.AppendExecutionProvider_CoreML();
+            try
+            {
+                sessionOptions.AppendExecutionProvider_CoreML();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SegmentationService] Warning: Failed to append CoreML provider, falling back to CPU: {ex.Message}");
+            }
 #endif
 
-            // Clean up legacy MobileSAM cached models if present
             cleanUpLegacyModels();
 
-            // Set up encoder...
             var encoderPath = Path.Combine(FileSystem.CacheDirectory, "edge_sam_3x_encoder.onnx");
-            if (!File.Exists(encoderPath))
-            {
-                Console.WriteLine("[SegmentationService] Extracting encoder to cache...");
-                using var stream = await FileSystem.OpenAppPackageFileAsync("edge_sam_3x_encoder.onnx");
-                using var fileStream = File.Create(encoderPath);
-                await stream.CopyToAsync(fileStream);
-            }
-            _encoderSession = new InferenceSession(encoderPath, sessionOptions);
+            await AtomicFileHelper.EnsureFileExtractedAsync(
+                encoderPath,
+                () => FileSystem.OpenAppPackageFileAsync("edge_sam_3x_encoder.onnx"),
+                cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            encoderSession = new InferenceSession(encoderPath, sessionOptions);
 
-            // Set up decoder...
             var decoderPath = Path.Combine(FileSystem.CacheDirectory, "edge_sam_3x_decoder.onnx");
-            if (!File.Exists(decoderPath))
-            {
-                Console.WriteLine("[SegmentationService] Extracting decoder to cache...");
-                using var stream = await FileSystem.OpenAppPackageFileAsync("edge_sam_3x_decoder.onnx");
-                using var fileStream = File.Create(decoderPath);
-                await stream.CopyToAsync(fileStream);
-            }
-            _decoderSession = new InferenceSession(decoderPath, sessionOptions);
+            await AtomicFileHelper.EnsureFileExtractedAsync(
+                decoderPath,
+                () => FileSystem.OpenAppPackageFileAsync("edge_sam_3x_decoder.onnx"),
+                cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            decoderSession = new InferenceSession(decoderPath, sessionOptions);
+
+            _encoderSession = encoderSession;
+            _decoderSession = decoderSession;
+            encoderSession = null;
+            decoderSession = null;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Error initializing SegmentationService: {ex}");
-            // Consider rethrowing or handling appropriately depending on app requirements
+            throw;
+        }
+        finally
+        {
+            encoderSession?.Dispose();
+            decoderSession?.Dispose();
         }
     }
 
@@ -173,128 +233,142 @@ public class SegmentationService : ISegmentationService, IDisposable
         }
     }
 
-    public async Task<bool> SetImage(SKBitmap bitmap, CancellationToken token)
+    public Task<bool> SetImage(SKBitmap bitmap, CancellationToken token)
     {
         if (bitmap == null)
         {
-            return false;
+            return Task.FromResult(false);
         }
 
-        await InitAsync().ConfigureAwait(false);
-
-        try
+        return Task.Run(async () =>
         {
-            Console.WriteLine($"** SegmentationService.SetImage() STARTED **");
-
-            token.ThrowIfCancellationRequested();
-
-            // STEP - Preprocess SKBitmap image so it matches expected color format/dimensions
-
-            Console.WriteLine($"Original image size: {bitmap.Width}x{bitmap.Height} pixels");
-
-            // Keep derived values local until the request survives the final cancellation check.
-            var (processedBitmap, scaleX, scaleY) = PreprocessImage(bitmap);
-
-            token.ThrowIfCancellationRequested();
-
-            Console.WriteLine($"Resized image size: {processedBitmap.Width}x{processedBitmap.Height} pixels");
-
-            // STEP - Create inputs for image encoder
-
-            var imageDataTensor = ImageToDenseTensor(processedBitmap);
-
-            token.ThrowIfCancellationRequested();
-
-            var encoderInputs = new NamedOnnxValue[] { NamedOnnxValue.CreateFromTensor("image", imageDataTensor) };
-
-            if (_encoderSession == null)
-            {
-                Console.WriteLine("Encoder session is null.");
-                return false;
-            }
-
-            var encoderInputMeta = _encoderSession.InputMetadata;
-            var encoderOutputMeta = _encoderSession.OutputMetadata;
-
-            token.ThrowIfCancellationRequested();
-
-            // STEP - Run image encoder
-
-            _stopwatch.Restart();
-
-            using (var encoderResult = _encoderSession.Run(encoderInputs))
-            {
-                _stopwatch.Stop();
-                Console.WriteLine($"Encoder: {_stopwatch.Elapsed.TotalMilliseconds}ms");
-
-                // Run is synchronous, so this is the first point where a canceled older request can bail out
-                // without overwriting embeddings for a newer image.
-                token.ThrowIfCancellationRequested();
-
-                _imageEmbeddings = encoderResult.First().AsTensor<float>();
-                _imageWidth = bitmap.Width;
-                _imageHeight = bitmap.Height;
-                _resizedWidth = processedBitmap.Width;
-                _resizedHeight = processedBitmap.Height;
-                _scaleX = scaleX;
-                _scaleY = scaleY;
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-        catch (Exception) when (token.IsCancellationRequested)
-        {
-            return false;
-        }
-        catch (Exception)
-        {
-            _imageEmbeddings = null;
-            _imageWidth = 0;
-            _imageHeight = 0;
-            _resizedWidth = 0;
-            _resizedHeight = 0;
-            _scaleX = 0;
-            _scaleY = 0;
-            return false;
-        }
-        finally
-        {
-            Console.WriteLine($"** SegmentationService.SetImage() FINISHED **");
-        }
-
-        return true;
-    }
-
-    public async Task<SKBitmap?> DoSegmentation(SKPoint[] points, bool reset = false)
-    {
-        if (_imageEmbeddings == null ||
-            _imageWidth == 0 ||
-            _imageHeight == 0 ||
-            points.Length == 0)
-        {
-            return null;
-        }
-
-        await InitAsync().ConfigureAwait(false);
-
-        if (_decoderSession == null)
-        {
-            return null;
-        }
-
-        return await Task.Run(() =>
-        {
+            var lockAcquired = false;
             try
             {
-                // STEP - Use image encoder output (image embeddings) as decoder input
-                if (_decoderSession == null) return null;
+                await _sessionLock.WaitAsync(token).ConfigureAwait(false);
+                lockAcquired = true;
 
-                var decoderInputMeta = _decoderSession.InputMetadata;
-                var decoderOutputMeta = _decoderSession.OutputMetadata;
+                if (_disposed)
+                {
+                    return false;
+                }
 
-                // Transform tap coordinates based on scaled input image
+                await EnsureInitializedLockedAsync(token).ConfigureAwait(false);
+
+                Console.WriteLine("** SegmentationService.SetImage() STARTED **");
+
+                token.ThrowIfCancellationRequested();
+
+                Console.WriteLine($"Original image size: {bitmap.Width}x{bitmap.Height} pixels");
+
+                // Keep derived values local until the request survives the final cancellation check.
+                var (processedBitmap, scaleX, scaleY) = PreprocessImage(bitmap);
+                using var ownedProcessedBitmap = !ReferenceEquals(processedBitmap, bitmap)
+                    ? processedBitmap
+                    : null;
+
+                token.ThrowIfCancellationRequested();
+
+                Console.WriteLine($"Resized image size: {processedBitmap.Width}x{processedBitmap.Height} pixels");
+
+                var imageDataTensor = ImageToDenseTensor(processedBitmap);
+
+                token.ThrowIfCancellationRequested();
+
+                var encoderInputs = new NamedOnnxValue[] { NamedOnnxValue.CreateFromTensor("image", imageDataTensor) };
+
+                if (_encoderSession == null)
+                {
+                    Console.WriteLine("Encoder session is null.");
+                    return false;
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                var stopwatch = Stopwatch.StartNew();
+
+                using (var encoderResult = _encoderSession.Run(encoderInputs))
+                {
+                    stopwatch.Stop();
+                    Console.WriteLine($"Encoder: {stopwatch.Elapsed.TotalMilliseconds}ms");
+
+                    // Run is synchronous, so this is the first point where a canceled older request can bail out
+                    // without overwriting embeddings for a newer image.
+                    token.ThrowIfCancellationRequested();
+
+                    // Copy embeddings into managed memory before encoderResult disposes the native OrtValue buffer.
+                    var tensor = encoderResult.First().AsTensor<float>();
+                    var embeddingsData = tensor is DenseTensor<float> denseTensor
+                        ? denseTensor.Buffer.ToArray()
+                        : tensor.ToArray();
+                    _imageEmbeddings = new DenseTensor<float>(embeddingsData, tensor.Dimensions.ToArray());
+                    _imageWidth = bitmap.Width;
+                    _imageHeight = bitmap.Height;
+                    _resizedWidth = processedBitmap.Width;
+                    _resizedHeight = processedBitmap.Height;
+                    _scaleX = scaleX;
+                    _scaleY = scaleY;
+                }
+
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SegmentationService] SetImage failed: {ex}");
+                if (lockAcquired)
+                {
+                    clearEmbeddingsLocked();
+                }
+
+                return false;
+            }
+            finally
+            {
+                if (lockAcquired)
+                {
+                    _sessionLock.Release();
+                }
+
+                Console.WriteLine("** SegmentationService.SetImage() FINISHED **");
+            }
+        }, CancellationToken.None);
+    }
+
+    public Task<SKBitmap?> DoSegmentation(SKPoint[] points, bool reset = false)
+    {
+        if (points == null || points.Length == 0)
+        {
+            return Task.FromResult<SKBitmap?>(null);
+        }
+
+        return Task.Run<SKBitmap?>(async () =>
+        {
+            await _sessionLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_disposed ||
+                    _imageEmbeddings == null ||
+                    _imageWidth == 0 ||
+                    _imageHeight == 0)
+                {
+                    return null;
+                }
+
+                await EnsureInitializedLockedAsync(CancellationToken.None).ConfigureAwait(false);
+
+                if (_decoderSession == null)
+                {
+                    return null;
+                }
+
                 var pointCoordsScaled = new List<float>();
                 var labels = new List<float>();
 
@@ -328,14 +402,12 @@ public class SegmentationService : ISegmentationService, IDisposable
                     NamedOnnxValue.CreateFromTensor("point_labels", pointLabels)
                 };
 
-                // STEP -  Run decoder using inputs
-
-                _stopwatch.Restart();
+                var stopwatch = Stopwatch.StartNew();
 
                 using (var results = _decoderSession.Run(decoderInputs))
                 {
-                    _stopwatch.Stop();
-                    Console.WriteLine($"Decoder: {_stopwatch.Elapsed.TotalMilliseconds}ms");
+                    stopwatch.Stop();
+                    Console.WriteLine($"Decoder: {stopwatch.Elapsed.TotalMilliseconds}ms");
 
                     var scoresTensor = results.First(r => r.Name == "scores").AsTensor<float>();
                     var maskTensor = results.First(r => r.Name == "masks").AsTensor<float>();
@@ -356,9 +428,14 @@ public class SegmentationService : ISegmentationService, IDisposable
                     return GetImageFromMaskTensor(maskTensor, bestIndex);
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Debug.WriteLine($"[SegmentationService] DoSegmentation failed: {ex}");
                 return null;
+            }
+            finally
+            {
+                _sessionLock.Release();
             }
         });
     }
@@ -376,36 +453,52 @@ public class SegmentationService : ISegmentationService, IDisposable
 
         var scaleX = resized.Width / (float)bitmap.Width;
         var scaleY = resized.Height / (float)bitmap.Height;
+        var ownsResized = !ReferenceEquals(resized, bitmap);
 
-        // Convert the color format if necessary
-        resized = ConvertColorFormat(resized); // Convert to RGB if needed
+        try
+        {
+            var converted = ConvertColorFormat(resized);
+            if (ownsResized && !ReferenceEquals(converted, resized))
+            {
+                resized.Dispose();
+            }
 
-        return (resized, scaleX, scaleY);
+            return (converted, scaleX, scaleY);
+        }
+        catch
+        {
+            if (ownsResized)
+            {
+                resized.Dispose();
+            }
+
+            throw;
+        }
     }
 
     private SKBitmap ConvertColorFormat(SKBitmap image)
     {
         const SKColorType targetColorType = SKColorType.Rgba8888;
 
-        var colorType = image.ColorType;
-
-        if (colorType == targetColorType)
+        if (image.ColorType == targetColorType)
         {
             return image;
         }
 
-        // Create a new SKBitmap with the specified color type
         var convertedImage = new SKBitmap(image.Width, image.Height, targetColorType, image.AlphaType);
 
-        // Copy the pixels from the original image to the converted image
-        image.CopyTo(convertedImage, targetColorType);
+        if (!image.CopyTo(convertedImage, targetColorType))
+        {
+            convertedImage.Dispose();
+            throw new InvalidOperationException($"Failed to convert bitmap color format from {image.ColorType} to {targetColorType}.");
+        }
 
         return convertedImage;
     }
 
     private unsafe DenseTensor<float> ImageToDenseTensor(SKBitmap image)
     {
-        _stopwatch.Restart();
+        var stopwatch = Stopwatch.StartNew();
 
         const int targetSize = 1024;
         const int channelSize = targetSize * targetSize;
@@ -446,29 +539,38 @@ public class SegmentationService : ISegmentationService, IDisposable
 
         var imageDataTensor = new DenseTensor<float>(chwArray, new int[] { 1, 3, targetSize, targetSize });
 
-        _stopwatch.Stop();
-        Console.WriteLine($"ImageToDenseTensor: {_stopwatch.Elapsed.TotalMilliseconds}ms");
+        stopwatch.Stop();
+        Console.WriteLine($"ImageToDenseTensor: {stopwatch.Elapsed.TotalMilliseconds}ms");
 
         return imageDataTensor;
     }
 
     private unsafe SKBitmap GetImageFromMaskTensor(Tensor<float> tensor, int maskIndex)
     {
-        _stopwatch.Restart();
+        var stopwatch = Stopwatch.StartNew();
 
         const int lowResSize = 256;
-        var maskArray = tensor.ToArray();
+        var maskSpan = tensor is DenseTensor<float> denseMask
+            ? denseMask.Buffer.Span
+            : tensor.ToArray().AsSpan();
         int maskOffset = maskIndex * lowResSize * lowResSize;
 
         // Create 256x256 Alpha8 bitmap containing the sigmoid probability map
         using var lowResBitmap = new SKBitmap(lowResSize, lowResSize, SKColorType.Alpha8, SKAlphaType.Premul);
         byte* lowResPixels = (byte*)lowResBitmap.GetPixels().ToPointer();
+        int lowResRowBytes = lowResBitmap.RowBytes;
 
-        for (int i = 0; i < lowResSize * lowResSize; i++)
+        for (int y = 0; y < lowResSize; y++)
         {
-            float logit = maskArray[maskOffset + i];
-            float prob = 1.0f / (1.0f + MathF.Exp(-logit));
-            lowResPixels[i] = (byte)(prob * 255.0f);
+            byte* lowResRow = lowResPixels + y * lowResRowBytes;
+            int rowOffset = maskOffset + y * lowResSize;
+
+            for (int x = 0; x < lowResSize; x++)
+            {
+                float logit = maskSpan[rowOffset + x];
+                float prob = 1.0f / (1.0f + MathF.Exp(-logit));
+                lowResRow[x] = (byte)(prob * 255.0f);
+            }
         }
 
         // Upscale the valid (unpadded) region of the low-res mask back to original image dimensions
@@ -517,8 +619,8 @@ public class SegmentationService : ISegmentationService, IDisposable
             }
         }
 
-        _stopwatch.Stop();
-        Console.WriteLine($"GetImageFromMaskTensor: {_stopwatch.Elapsed.TotalMilliseconds}ms");
+        stopwatch.Stop();
+        Console.WriteLine($"GetImageFromMaskTensor: {stopwatch.Elapsed.TotalMilliseconds}ms");
 
         return result;
     }
