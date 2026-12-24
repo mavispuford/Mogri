@@ -38,6 +38,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         CancellationTokenSource? previousSetSegmentationImageCancellationTokenSource;
         CancellationTokenSource currentSetSegmentationImageCancellationTokenSource;
+        CancellationToken currentSetSegmentationImageToken;
         int currentSetSegmentationImageVersion;
 
         lock (_setSegmentationImageLock)
@@ -53,6 +54,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
             previousSetSegmentationImageCancellationTokenSource = _setSegmentationImageCancellationTokenSource;
             currentSetSegmentationImageCancellationTokenSource = new CancellationTokenSource();
+            currentSetSegmentationImageToken = currentSetSegmentationImageCancellationTokenSource.Token;
             _setSegmentationImageCancellationTokenSource = currentSetSegmentationImageCancellationTokenSource;
             _hasSegmentationImage = false;
             lock (_rawMaskLock)
@@ -79,7 +81,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         try
         {
-            hasSegmentationImage = await _segmentationService.SetImage(bitmap, currentSetSegmentationImageCancellationTokenSource.Token);
+            hasSegmentationImage = await _segmentationService.SetImage(bitmap, currentSetSegmentationImageToken);
         }
         catch (OperationCanceledException)
         {

@@ -28,6 +28,8 @@ namespace Mogri.Platforms.Android.Services
         private const string CompletionChannelId = "image_generation_completion";
         private const int ProgressNotificationId = 1001;
         private const int CompletionNotificationId = 1002;
+        private readonly object _instanceLock = new();
+        private bool _isDestroyed;
         private NotificationManager? _notificationManager;
         private NotificationCompat.Builder? _progressNotificationBuilder;
         private NotificationCompat.Builder? _completionNotificationBuilder;
@@ -132,12 +134,24 @@ namespace Mogri.Platforms.Android.Services
 
         public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
         {
-            if (_progressNotificationBuilder != null)
+            Notification? progressNotification = null;
+            lock (_instanceLock)
+            {
+                if (!_isDestroyed && _progressNotificationBuilder != null)
+                {
+                    _progressNotificationBuilder.SetContentTitle("Generating Image…");
+                    _progressNotificationBuilder.SetContentText("0% complete");
+                    _progressNotificationBuilder.SetProgress(100, 0, true);
+                    progressNotification = _progressNotificationBuilder.Build();
+                }
+            }
+
+            if (progressNotification != null)
             {
                 var foregroundServiceType = OperatingSystem.IsAndroidVersionAtLeast(29)
                     ? (int)ForegroundService.TypeDataSync
                     : 0;
-                ServiceCompat.StartForeground(this, ProgressNotificationId, _progressNotificationBuilder.Build(), foregroundServiceType);
+                ServiceCompat.StartForeground(this, ProgressNotificationId, progressNotification, foregroundServiceType);
             }
 
             bool shouldStop;
@@ -202,10 +216,14 @@ namespace Mogri.Platforms.Android.Services
                 }
             }
 
-            _progressNotificationBuilder?.Dispose();
-            _progressNotificationBuilder = null;
-            _completionNotificationBuilder?.Dispose();
-            _completionNotificationBuilder = null;
+            lock (_instanceLock)
+            {
+                _isDestroyed = true;
+                _progressNotificationBuilder?.Dispose();
+                _progressNotificationBuilder = null;
+                _completionNotificationBuilder?.Dispose();
+                _completionNotificationBuilder = null;
+            }
 
             base.OnDestroy();
         }
@@ -217,23 +235,29 @@ namespace Mogri.Platforms.Android.Services
 
         public void UpdateProgress(float progress)
         {
-            if (_progressNotificationBuilder == null || _notificationManager == null) return;
+            lock (_instanceLock)
+            {
+                if (_isDestroyed || _progressNotificationBuilder == null || _notificationManager == null) return;
 
-            var progressPercent = (int)(progress * 100);
-            
-            _progressNotificationBuilder.SetContentText($"{progressPercent}% complete");
-            _progressNotificationBuilder.SetProgress(100, progressPercent, false);
+                var progressPercent = (int)(progress * 100);
 
-            _notificationManager.Notify(ProgressNotificationId, _progressNotificationBuilder.Build());
+                _progressNotificationBuilder.SetContentText($"{progressPercent}% complete");
+                _progressNotificationBuilder.SetProgress(100, progressPercent, false);
+
+                _notificationManager.Notify(ProgressNotificationId, _progressNotificationBuilder.Build());
+            }
         }
 
         public void ShowCompleted(int imageCount)
         {
-            if (_completionNotificationBuilder == null || _notificationManager == null) return;
+            lock (_instanceLock)
+            {
+                if (_isDestroyed || _completionNotificationBuilder == null || _notificationManager == null) return;
 
-            _completionNotificationBuilder.SetContentTitle("Generation Complete");
-            _completionNotificationBuilder.SetContentText($"{imageCount} image{(imageCount == 1 ? "" : "s")} generated");
-            _completionNotificationBuilder.SetTimeoutAfter(0);
+                _completionNotificationBuilder.SetContentTitle("Generation Complete");
+                _completionNotificationBuilder.SetContentText($"{imageCount} image{(imageCount == 1 ? "" : "s")} generated");
+                _completionNotificationBuilder.SetTimeoutAfter(0);
+            }
         }
 
         public static void DismissCompletionNotification(Context context)
@@ -244,34 +268,46 @@ namespace Mogri.Platforms.Android.Services
 
         public void ShowFailed(string message)
         {
-            if (_completionNotificationBuilder == null || _notificationManager == null) return;
+            lock (_instanceLock)
+            {
+                if (_isDestroyed || _completionNotificationBuilder == null || _notificationManager == null) return;
 
-            _completionNotificationBuilder.SetContentTitle("Generation Failed");
-            _completionNotificationBuilder.SetContentText($"Error: {message}");
-            _completionNotificationBuilder.SetTimeoutAfter(10000); // Auto-dismiss after 10 seconds
+                _completionNotificationBuilder.SetContentTitle("Generation Failed");
+                _completionNotificationBuilder.SetContentText($"Error: {message}");
+                _completionNotificationBuilder.SetTimeoutAfter(10000); // Auto-dismiss after 10 seconds
+            }
         }
 
         private void applyCompletionNotification(bool removeNotification, string? title, string? text, long timeoutMs)
         {
-            if (removeNotification || _completionNotificationBuilder == null || title == null || text == null)
+            lock (_instanceLock)
             {
-                return;
-            }
+                if (removeNotification || _isDestroyed || _completionNotificationBuilder == null || title == null || text == null)
+                {
+                    return;
+                }
 
-            _completionNotificationBuilder.SetContentTitle(title);
-            _completionNotificationBuilder.SetContentText(text);
-            _completionNotificationBuilder.SetTimeoutAfter(timeoutMs);
+                _completionNotificationBuilder.SetContentTitle(title);
+                _completionNotificationBuilder.SetContentText(text);
+                _completionNotificationBuilder.SetTimeoutAfter(timeoutMs);
+            }
         }
 
         public void StopForegroundService(bool removeNotification = true)
         {
             // Always remove the foreground state with its tied notification to prevent Android reverting it
             ServiceCompat.StopForeground(this, ServiceCompat.StopForegroundRemove);
-            
+
             // Re-post the completion notification if requested
-            if (!removeNotification && _completionNotificationBuilder != null && _notificationManager != null)
+            if (!removeNotification)
             {
-                _notificationManager.Notify(CompletionNotificationId, _completionNotificationBuilder.Build());
+                lock (_instanceLock)
+                {
+                    if (!_isDestroyed && _completionNotificationBuilder != null && _notificationManager != null)
+                    {
+                        _notificationManager.Notify(CompletionNotificationId, _completionNotificationBuilder.Build());
+                    }
+                }
             }
 
             StopSelf();

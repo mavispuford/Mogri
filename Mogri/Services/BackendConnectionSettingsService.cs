@@ -83,9 +83,10 @@ public class BackendConnectionSettingsService : IBackendConnectionSettingsServic
             return;
         }
 
+        // Write the secret before updating Preferences so a secure storage failure leaves Preferences untouched.
+        await setOrRemoveSecureValueAsync(getAuthHeaderValueStorageKey(key), (settings.AuthHeaderValue ?? string.Empty).Trim()).ConfigureAwait(false);
         setOrRemovePreferenceValue(getServerUrlPreferenceKey(key), (settings.ServerUrl ?? string.Empty).Trim());
         setOrRemovePreferenceValue(getAuthHeaderNamePreferenceKey(key), (settings.AuthHeaderName ?? string.Empty).Trim());
-        await setOrRemoveSecureValueAsync(getAuthHeaderValueStorageKey(key), (settings.AuthHeaderValue ?? string.Empty).Trim()).ConfigureAwait(false);
     }
 
     public async Task<bool> HasConfiguredConnectionAsync(string backendName, CancellationToken cancellationToken = default)

@@ -185,6 +185,19 @@ public class AndroidFileService : IFileService
     {
         await checkForWritePermission();
 
+        if (stream.CanSeek)
+        {
+            if (stream.Position != 0)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+            }
+
+            if (stream.Length == 0)
+            {
+                return string.Empty;
+            }
+        }
+
         var contentResolver = Platform.CurrentActivity?.ContentResolver ?? global::Android.App.Application.Context.ContentResolver;
         var externalContentUri = MediaStore.Images.Media.ExternalContentUri;
 

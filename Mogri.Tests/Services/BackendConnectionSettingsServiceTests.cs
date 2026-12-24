@@ -185,6 +185,37 @@ public class BackendConnectionSettingsServiceTests
     }
 
     [Fact]
+    public async Task SaveSettingsAsync_WhenSecureStorageWriteFails_DoesNotMutatePreferences()
+    {
+        // Arrange
+        var preferences = new FakePreferences();
+        var secureStorage = new FakeSecureStorage();
+        var service = CreateService(preferences, secureStorage);
+        await service.SaveSettingsAsync(Constants.BackendNames.SdForgeNeo, new BackendConnectionSettings
+        {
+            ServerUrl = "http://original.local:7860",
+            AuthHeaderName = "X-Original",
+            AuthHeaderValue = "original-secret"
+        });
+        secureStorage.ThrowOnSet = true;
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveSettingsAsync(Constants.BackendNames.SdForgeNeo, new BackendConnectionSettings
+            {
+                ServerUrl = "http://updated.local:7860",
+                AuthHeaderName = "X-Updated",
+                AuthHeaderValue = "updated-secret"
+            }));
+
+        secureStorage.ThrowOnSet = false;
+        var loaded = await service.GetSettingsAsync(Constants.BackendNames.SdForgeNeo);
+        Assert.Equal("http://original.local:7860", loaded.ServerUrl);
+        Assert.Equal("X-Original", loaded.AuthHeaderName);
+        Assert.Equal("original-secret", loaded.AuthHeaderValue);
+    }
+
+    [Fact]
     public async Task HasConfiguredConnectionAsync_ChecksApiKeyForComfyCloudAndUrlForSelfHosted()
     {
         // Arrange

@@ -109,14 +109,34 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
 
         var syncContext = SynchronizationContext.Current;
 
-        var powerManager = (PowerManager?)Application.Context.GetSystemService(Context.PowerService);
-        _wakeLock = powerManager?.NewWakeLock(WakeLockFlags.Partial, "Mogri::GenerationWakeLock");
-        _wakeLock?.SetReferenceCounted(false);
-        _wakeLock?.Acquire(WakeLockTimeoutMs);
+        try
+        {
+            var powerManager = (PowerManager?)Application.Context.GetSystemService(Context.PowerService);
+            _wakeLock = powerManager?.NewWakeLock(WakeLockFlags.Partial, "Mogri::GenerationWakeLock");
+            _wakeLock?.SetReferenceCounted(false);
+            _wakeLock?.Acquire(WakeLockTimeoutMs);
 
-        startForegroundService();
+            startForegroundService();
 
-        _ = Task.Run(async () => await RunGenerationLoopAsync(request, cts, syncContext));
+            _ = Task.Run(async () => await RunGenerationLoopAsync(request, cts, syncContext));
+        }
+        catch
+        {
+            releaseAndDisposeWakeLock();
+            AndroidGenerationForegroundService.RequestStop(removeNotification: true);
+
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                if (ReferenceEquals(_cts, cts))
+                {
+                    _cts = null;
+                }
+            }
+
+            cts.Dispose();
+            throw;
+        }
 
         return Task.CompletedTask;
     }
@@ -195,31 +215,7 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
         }
         finally
         {
-            CancellationTokenSource? ctsToDispose;
-            lock (_ctsLock)
-            {
-                IsRunning = false;
-                LastResult = result;
-                ctsToDispose = _cts;
-                _cts = null;
-            }
-
-            try
-            {
-                if (_wakeLock?.IsHeld == true)
-                {
-                    _wakeLock.Release();
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to release generation wake lock.");
-            }
-            finally
-            {
-                _wakeLock?.Dispose();
-                _wakeLock = null;
-            }
+            releaseAndDisposeWakeLock();
 
             if (!_isAppInForeground && !wasCancelled && result.Success)
             {
@@ -234,9 +230,38 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
                 AndroidGenerationForegroundService.RequestStop(removeNotification: true);
             }
 
+            CancellationTokenSource? ctsToDispose;
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                LastResult = result;
+                ctsToDispose = _cts;
+                _cts = null;
+            }
+
             ctsToDispose?.Dispose();
 
             RaiseCompleted(syncContext, result);
+        }
+    }
+
+    private void releaseAndDisposeWakeLock()
+    {
+        try
+        {
+            if (_wakeLock?.IsHeld == true)
+            {
+                _wakeLock.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to release generation wake lock.");
+        }
+        finally
+        {
+            _wakeLock?.Dispose();
+            _wakeLock = null;
         }
     }
 

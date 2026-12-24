@@ -126,6 +126,10 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
         }
         finally
         {
+#if IOS
+            EndBackgroundTask();
+#endif
+
             CancellationTokenSource? ctsToDispose;
             lock (_ctsLock)
             {
@@ -137,10 +141,6 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
 
             ctsToDispose?.Dispose();
             RaiseCompleted(syncContext, result);
-
-#if IOS
-            EndBackgroundTask();
-#endif
         }
     }
 

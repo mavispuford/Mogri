@@ -15,7 +15,6 @@ public class SegmentationService : ISegmentationService, IDisposable
     private readonly IImageService _imageService;
     private readonly SemaphoreSlim _sessionLock = new(1, 1);
 
-    private bool _disposed;
     private InferenceSession? _encoderSession;
     private InferenceSession? _decoderSession;
 
@@ -41,15 +40,10 @@ public class SegmentationService : ISegmentationService, IDisposable
     public void Dispose()
     {
         Console.WriteLine("[SegmentationService] Disposing...");
+        // Keep semaphore alive and allow reloading so Android Activity recreation in the same process stays functional.
         _sessionLock.Wait();
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
             disposeSessionsLocked();
             clearEmbeddingsLocked();
         }
@@ -140,8 +134,6 @@ public class SegmentationService : ISegmentationService, IDisposable
 
     private async Task EnsureInitializedLockedAsync(CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
         if (_encoderSession != null && _decoderSession != null)
         {
             return;
@@ -248,11 +240,6 @@ public class SegmentationService : ISegmentationService, IDisposable
                 await _sessionLock.WaitAsync(token).ConfigureAwait(false);
                 lockAcquired = true;
 
-                if (_disposed)
-                {
-                    return false;
-                }
-
                 await EnsureInitializedLockedAsync(token).ConfigureAwait(false);
 
                 Console.WriteLine("** SegmentationService.SetImage() STARTED **");
@@ -354,8 +341,7 @@ public class SegmentationService : ISegmentationService, IDisposable
             await _sessionLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (_disposed ||
-                    _imageEmbeddings == null ||
+                if (_imageEmbeddings == null ||
                     _imageWidth == 0 ||
                     _imageHeight == 0)
                 {

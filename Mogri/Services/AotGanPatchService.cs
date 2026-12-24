@@ -16,7 +16,6 @@ namespace Mogri.Services
         private readonly SemaphoreSlim _sessionLock = new(1, 1);
 
         private InferenceSession? _session;
-        private bool _disposed;
 
         public AotGanPatchService()
         {
@@ -24,8 +23,6 @@ namespace Mogri.Services
 
         private async Task EnsureInitializedLockedAsync()
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
             if (_session != null)
             {
                 return;
@@ -111,15 +108,10 @@ namespace Mogri.Services
         public void Dispose()
         {
             Console.WriteLine("[AotGanPatchService] Disposing...");
+            // Keep semaphore alive and allow reloading so Android Activity recreation in the same process stays functional.
             _sessionLock.Wait();
             try
             {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _disposed = true;
                 disposeSessionLocked();
             }
             finally
@@ -170,8 +162,6 @@ namespace Mogri.Services
                 await _sessionLock.WaitAsync().ConfigureAwait(false);
                 try
                 {
-                    ObjectDisposedException.ThrowIf(_disposed, this);
-
                     // 1. Get Bounding Box since 4K resizing is destructive
                     Console.WriteLine("[AotGanPatchService] Calculating ROI...");
                     var bbox = GetBoundingBox(mask);
