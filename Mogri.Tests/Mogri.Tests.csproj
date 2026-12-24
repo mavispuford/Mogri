@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Mogri.Tests</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -12,17 +12,17 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="LiteDB" Version="5.0.21" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
-    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.120" />
-    <PackageReference Include="Microsoft.Maui.Essentials" Version="10.0.120" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="11.0.20" />
+    <PackageReference Include="Microsoft.Maui.Essentials" Version="11.0.20" />
     <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Moq" Version="4.21.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.154.0" />
-    <PackageReference Include="SkiaSharp.Views.Maui.Controls" Version="4.154.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.Views.Maui.Controls" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -37,12 +37,14 @@
     <Compile Include="..\Mogri\Enums\CanvasUseMode.cs" Link="Shared\Enums\CanvasUseMode.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ICanvasWorkflowCoordinator.cs" Link="Shared\Interfaces\Coordinators\ICanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasSegmentationCoordinator.cs" Link="Shared\Coordinators\CanvasSegmentationCoordinator.cs" />
+    <Compile Include="..\Mogri\Coordinators\LoadingCoordinator.cs" Link="Shared\Coordinators\LoadingCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" Link="Shared\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IImageGenerationCoordinator.cs" Link="Shared\Interfaces\Coordinators\IImageGenerationCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ILoadingCoordinator.cs" Link="Shared\Interfaces\Coordinators\ILoadingCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\IPresetService.cs" Link="Shared\Interfaces\Services\IPresetService.cs" />
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" Link="Shared\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" />
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
+    <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasWorkflowCoordinator.cs" Link="Shared\Coordinators\CanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationImageStateChangedEventArgs.cs" Link="Shared\Models\CanvasSegmentationImageStateChangedEventArgs.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationInvertRequest.cs" Link="Shared\Models\CanvasSegmentationInvertRequest.cs" />
@@ -58,6 +60,8 @@
     <Compile Include="..\Mogri\Models\CanvasPatchWorkflowResult.cs" Link="Shared\Models\CanvasPatchWorkflowResult.cs" />
     <Compile Include="..\Mogri\Models\CanvasWorkflowNavigationResult.cs" Link="Shared\Models\CanvasWorkflowNavigationResult.cs" />
     <Compile Include="..\Mogri\Models\CanvasWorkflowRequest.cs" Link="Shared\Models\CanvasWorkflowRequest.cs" />
+    <Compile Include="..\Mogri\Models\ColorJsonConverter.cs" Link="Shared\Models\ColorJsonConverter.cs" />
+    <Compile Include="..\Mogri\Messages\LoraMetadataUpdatedMessage.cs" Link="Shared\Messages\LoraMetadataUpdatedMessage.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\IHistoryItemViewModel.cs" Link="Shared\Interfaces\IHistoryItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\IResultItemViewModel.cs" Link="Shared\Interfaces\IResultItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IAboutPageViewModel.cs" Link="Shared\Interfaces\Pages\IAboutPageViewModel.cs" />
@@ -65,6 +69,8 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPageViewModel.cs" Link="Shared\Interfaces\Pages\IPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IHistoryPageViewModel.cs" Link="Shared\Interfaces\Pages\IHistoryPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IGenerationSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IGenerationSettingsPageViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\ILoraSelectionPageViewModel.cs" Link="Shared\Interfaces\Pages\ILoraSelectionPageViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupQueryAttributable.cs" Link="Shared\Interfaces\Popups\IPopupQueryAttributable.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupBaseViewModel.cs" Link="Shared\Interfaces\Popups\IPopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IHistoryItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IHistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResultItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResultItemPopupViewModel.cs" />
@@ -73,6 +79,7 @@
     <Compile Include="..\Mogri\ViewModels\Pages\PageViewModel.cs" Link="Shared\ViewModels\Pages\PageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\HistoryPageViewModel.cs" Link="Shared\ViewModels\Pages\HistoryPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\GenerationSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\GenerationSettingsPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Pages\LoraSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\LoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\PopupBaseViewModel.cs" Link="Shared\ViewModels\Popups\PopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\HistoryItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\HistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\ResultItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResultItemPopupViewModel.cs" />

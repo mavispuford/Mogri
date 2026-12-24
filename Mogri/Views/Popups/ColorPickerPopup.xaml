@@ -3,7 +3,6 @@
                   xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
                   xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
                   xmlns:controls="clr-namespace:Mogri.Controls;assembly=Mogri"
-                  xmlns:mopups="clr-namespace:Mopups.Pages;assembly=Mopups"
                   xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels.Popups"
                   xmlns:popups="clr-namespace:Mogri.Views.Popups"
                   x:Class="Mogri.Views.Popups.ColorPickerPopup"

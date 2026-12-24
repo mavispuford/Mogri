@@ -25,7 +25,7 @@
 
     <Grid RowDefinitions="*, auto, auto">
 
-        <Grid RowDefinitions="auto, *" 
+        <Grid RowDefinitions="auto, auto, *" 
               ColumnDefinitions="auto,*"
               RowSpacing="12"
               ColumnSpacing="6"
@@ -43,7 +43,7 @@
                     Grid.Column="1"
                     x:DataType="viewModels:ILoraViewModel"
                     ItemsSource="{Binding AvailableLoras, Source={x:RelativeSource AncestorType={x:Type pages:ILoraSelectionPageViewModel}}}" 
-                    ItemDisplayBinding="{Binding Alias}"
+                    ItemDisplayBinding="{Binding PickerDisplayName}"
                     FontFamily="ComfortaaRegular"
                     FontSize="14"
                     HorizontalOptions="Fill"
@@ -57,7 +57,19 @@
                 </Picker.Behaviors>
             </Picker>
 
-            <ScrollView Grid.Row="1" 
+            <Label Grid.Row="1"
+                   Grid.Column="0"
+                   Text="Show all LoRAs:"
+                   Style="{StaticResource LabelHeader}"
+                   VerticalTextAlignment="Center" />
+
+            <Switch Grid.Row="1"
+                    Grid.Column="1"
+                    IsToggled="{Binding ShowAllLoras}"
+                    HorizontalOptions="End"
+                    VerticalOptions="Center" />
+
+            <ScrollView Grid.Row="2" 
                         Grid.Column="0"
                         Grid.ColumnSpan="2"
                         VerticalOptions="Start">

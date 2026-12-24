@@ -1,5 +1,6 @@
 using CommunityToolkit.Maui.Behaviors;
 using CommunityToolkit.Maui.Core;
+using CommunityToolkit.Maui.Extensions;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
 
@@ -233,6 +234,11 @@ public class BasePage : ContentPage
         {
             base.OnNavigatedFrom(args);
 
+            if (args.IsDestinationPageACommunityToolkitPopupPage())
+            {
+                return;
+            }
+
             if (BindingContext is IPageViewModel pageViewModel)
             {
                 await pageViewModel.OnNavigatedFromAsync();
@@ -249,6 +255,11 @@ public class BasePage : ContentPage
         try
         {
             base.OnNavigatedTo(args);
+
+            if (args.WasPreviousPageACommunityToolkitPopupPage())
+            {
+                return;
+            }
 
             if (BindingContext is IPageViewModel pageViewModel)
             {

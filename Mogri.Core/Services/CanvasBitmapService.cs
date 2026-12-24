@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using SkiaSharp;
 
@@ -191,44 +192,68 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
             return bitmap;
         }
 
+        var targetSize = Math.Max(1, (int)MathF.Round(cropSize));
         var left = (float)(cropRect.Left * cropScale);
         var top = (float)(cropRect.Top * cropScale);
 
-        var adjustedRect = new SKRect(
-            left,
-            top,
-            left + cropSize,
-            top + cropSize);
+        SKRect source;
+        SKSamplingOptions samplingOptions;
+
+        if (targetSize <= bitmap.Width && targetSize <= bitmap.Height)
+        {
+            var clampedLeft = Math.Clamp(left, 0f, bitmap.Width - targetSize);
+            var clampedTop = Math.Clamp(top, 0f, bitmap.Height - targetSize);
+            source = new SKRect(clampedLeft, clampedTop, clampedLeft + targetSize, clampedTop + targetSize);
+            samplingOptions = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
+        }
+        else
+        {
+            var clampedSide = Math.Min(bitmap.Width, bitmap.Height);
+            var clampedLeft = Math.Clamp(left, 0f, MathF.Max(0f, bitmap.Width - clampedSide));
+            var clampedTop = Math.Clamp(top, 0f, MathF.Max(0f, bitmap.Height - clampedSide));
+            source = new SKRect(clampedLeft, clampedTop, clampedLeft + clampedSide, clampedTop + clampedSide);
+            samplingOptions = new SKSamplingOptions(SKCubicResampler.Mitchell);
+        }
 
         var info = new SKImageInfo
         {
             AlphaType = SKAlphaType.Unpremul,
             ColorSpace = bitmap.ColorSpace,
             ColorType = bitmap.ColorType,
-            Height = (int)cropSize,
-            Width = (int)cropSize,
+            Height = targetSize,
+            Width = targetSize,
         };
 
         var croppedBitmap = new SKBitmap(info);
-
-        var source = new SKRect(adjustedRect.Left, adjustedRect.Top, adjustedRect.Right, adjustedRect.Bottom);
-        var dest = new SKRect(0, 0, adjustedRect.Width, adjustedRect.Height);
+        var dest = new SKRect(0, 0, targetSize, targetSize);
 
         using (var canvas = new SKCanvas(croppedBitmap))
         {
+            canvas.Clear(SKColors.Transparent);
+
             using var paint = new SKPaint
             {
                 IsAntialias = false,
             };
 
             using var image = SKImage.FromBitmap(bitmap);
-            canvas.DrawImage(image, source, dest, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), paint);
+            canvas.DrawImage(image, source, dest, samplingOptions, paint);
         }
 
         return croppedBitmap;
     }
 
     public SKBitmap? StitchBitmapIntoSource(SKBitmap? bitmap, SKBitmap? bitmapToStitchIn, SKRect rect, double rectScale)
+    {
+        return StitchBitmapIntoSource(bitmap, bitmapToStitchIn, rect, rectScale, 0d);
+    }
+
+    public SKBitmap? StitchBitmapIntoSource(
+        SKBitmap? bitmap,
+        SKBitmap? bitmapToStitchIn,
+        SKRect rect,
+        double rectScale,
+        double edgeBlendPercent)
     {
         if (bitmap == null)
         {
@@ -253,23 +278,40 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
 
         SKRect adjustedRect;
 
-        if (rect.Width == 0 ||
-            rect.Height == 0 ||
+        if (rect.Width <= 0 ||
+            rect.Height <= 0 ||
             rectScale <= 0d)
         {
             adjustedRect = bitmap.Info.Rect;
         }
         else
         {
-            adjustedRect = new SKRect(
-                (float)(rect.Left * rectScale),
-                (float)(rect.Top * rectScale),
-                (float)(rect.Right * rectScale),
-                (float)(rect.Bottom * rectScale));
+            var left = (float)(rect.Left * rectScale);
+            var top = (float)(rect.Top * rectScale);
+            var right = (float)(rect.Right * rectScale);
+            var bottom = (float)(rect.Bottom * rectScale);
+            var width = right - left;
+            var height = bottom - top;
+
+            if (width <= bitmap.Width)
+            {
+                left = Math.Clamp(left, 0f, bitmap.Width - width);
+                right = left + width;
+            }
+
+            if (height <= bitmap.Height)
+            {
+                top = Math.Clamp(top, 0f, bitmap.Height - height);
+                bottom = top + height;
+            }
+
+            adjustedRect = new SKRect(left, top, right, bottom);
         }
 
-        var source = new SKRect(0, 0, adjustedRect.Width, adjustedRect.Height);
+        var targetWidth = Math.Max(1, (int)Math.Round(adjustedRect.Width));
+        var targetHeight = Math.Max(1, (int)Math.Round(adjustedRect.Height));
         var dest = new SKRect(adjustedRect.Left, adjustedRect.Top, adjustedRect.Right, adjustedRect.Bottom);
+        var blendInfo = BoundingBoxBlendHelper.CalculateBlendInfo(adjustedRect, bitmap.Width, bitmap.Height, edgeBlendPercent);
 
         using (var canvas = new SKCanvas(resultBitmap))
         {
@@ -280,8 +322,8 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
 
             canvas.DrawBitmap(bitmap, 0, 0, SKSamplingOptions.Default, null);
 
-            var toStitch = bitmapToStitchIn.Width != dest.Width || bitmapToStitchIn.Height != dest.Height
-                ? bitmapToStitchIn.Resize(adjustedRect.Size.ToSizeI(), new SKSamplingOptions(SKCubicResampler.Mitchell))
+            var toStitch = bitmapToStitchIn.Width != targetWidth || bitmapToStitchIn.Height != targetHeight
+                ? bitmapToStitchIn.Resize(new SKSizeI(targetWidth, targetHeight), new SKSamplingOptions(SKCubicResampler.Mitchell))
                 : bitmapToStitchIn;
 
             if (toStitch != null)
@@ -289,11 +331,90 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
                 using var ownedToStitch = !ReferenceEquals(toStitch, bitmapToStitchIn)
                     ? toStitch
                     : null;
-                using var image = SKImage.FromBitmap(toStitch);
-                canvas.DrawImage(image, source, dest, new SKSamplingOptions(SKCubicResampler.Mitchell), paint);
+                var source = new SKRect(0, 0, toStitch.Width, toStitch.Height);
+
+                if (!blendInfo.HasFeather)
+                {
+                    using var image = SKImage.FromBitmap(toStitch);
+                    canvas.DrawImage(image, source, dest, new SKSamplingOptions(SKCubicResampler.Mitchell), paint);
+                }
+                else
+                {
+                    var normalizedPercent = BoundingBoxBlendHelper.NormalizeBlendPercent(edgeBlendPercent);
+                    var maskFeatherRadius = (Math.Min(toStitch.Width, toStitch.Height) / 2f) * (float)(normalizedPercent / 100d);
+
+                    using var maskBitmap = createFeatherMaskBitmap(
+                        toStitch.Width,
+                        toStitch.Height,
+                        maskFeatherRadius,
+                        blendInfo.FeatherLeft,
+                        blendInfo.FeatherTop,
+                        blendInfo.FeatherRight,
+                        blendInfo.FeatherBottom);
+
+                    using var featheredPatch = new SKBitmap(new SKImageInfo(
+                        toStitch.Width,
+                        toStitch.Height,
+                        SKColorType.Rgba8888,
+                        SKAlphaType.Premul,
+                        toStitch.ColorSpace));
+                    using (var patchCanvas = new SKCanvas(featheredPatch))
+                    {
+                        patchCanvas.Clear(SKColors.Transparent);
+                        patchCanvas.DrawBitmap(toStitch, 0, 0, SKSamplingOptions.Default, null);
+
+                        using var maskPaint = new SKPaint
+                        {
+                            BlendMode = SKBlendMode.DstIn,
+                        };
+                        patchCanvas.DrawBitmap(maskBitmap, 0, 0, SKSamplingOptions.Default, maskPaint);
+                    }
+
+                    var isPixelAligned =
+                        Math.Abs(dest.Width - toStitch.Width) < 0.001f &&
+                        Math.Abs(dest.Height - toStitch.Height) < 0.001f &&
+                        Math.Abs(dest.Left - MathF.Round(dest.Left)) < 0.001f &&
+                        Math.Abs(dest.Top - MathF.Round(dest.Top)) < 0.001f;
+                    var sampling = isPixelAligned
+                        ? SKSamplingOptions.Default
+                        : new SKSamplingOptions(SKCubicResampler.Mitchell);
+
+                    using var featheredImage = SKImage.FromBitmap(featheredPatch);
+                    canvas.DrawImage(featheredImage, source, dest, sampling, paint);
+                }
             }
         }
 
         return resultBitmap;
+    }
+
+    private static SKBitmap createFeatherMaskBitmap(
+        int width,
+        int height,
+        float featherRadius,
+        bool featherLeft,
+        bool featherTop,
+        bool featherRight,
+        bool featherBottom)
+    {
+        var rampX = BoundingBoxBlendHelper.BuildAxisRamp(width, featherRadius, featherLeft, featherRight);
+        var rampY = BoundingBoxBlendHelper.BuildAxisRamp(height, featherRadius, featherTop, featherBottom);
+
+        var maskBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var maskPixels = MemoryMarshal.Cast<byte, SKColor>(maskBitmap.GetPixelSpan());
+
+        for (var y = 0; y < height; y++)
+        {
+            var yFactor = rampY[y];
+            var rowOffset = y * width;
+
+            for (var x = 0; x < width; x++)
+            {
+                var alpha = (byte)Math.Round(255f * rampX[x] * yFactor);
+                maskPixels[rowOffset + x] = new SKColor(alpha, alpha, alpha, alpha);
+            }
+        }
+
+        return maskBitmap;
     }
 }

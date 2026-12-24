@@ -7,7 +7,7 @@ This guide explains how to add support for a new image generation backend (e.g.,
 Mogri uses a plugin-style architecture:
 1.  **IImageGenerationBackend**: The interface all backends must implement.
 2.  **BackendRegistry**: A service that holds all registered backends.
-3.  **ProxyImageGenerationService**: The main service consumed by the app, which delegates to the user-selected backend.
+3.  **ImageGenerationCoordinator**: The coordinator consumed by the app, which delegates to the user-selected backend.
 
 ## Steps to Add a New Backend
 
@@ -61,7 +61,7 @@ builder.Services.AddSingleton<IImageGenerationBackend, MyNewBackendService>();
 
 Ensure your service does **not** assume it is running on the Main Thread.
 - Use `CancellationToken` for all async operations.
-- Do not make UI calls (like `Device.BeginInvokeOnMainThread` or `Shell.Current.DisplayAlert`) inside the service. Exception handling should propagate up or be handled via return values.
+- Do not make UI calls (like `MainThread.BeginInvokeOnMainThread` or `Shell.Current.DisplayAlertAsync`) inside the service. Exception handling should propagate up or be handled via return values.
 
 ### 4. Test
 

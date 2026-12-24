@@ -1,7 +1,5 @@
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
-using Mogri.Views.Popups;
-using Mopups.Services;
 
 namespace Mogri.Coordinators;
 
@@ -40,10 +38,8 @@ public class LoadingCoordinator : ILoadingCoordinator
 
         try
         {
-            if (MopupService.Instance.PopupStack.FirstOrDefault(p => p is LoadingPopup) is LoadingPopup loadingPopup)
+            if (_popupService.TryUpdateLoadingMessage(loadingMessage ?? string.Empty))
             {
-                loadingPopup.SetLoadingMessage(loadingMessage ?? string.Empty);
-
                 return;
             }
 

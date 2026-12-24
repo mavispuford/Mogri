@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mogri.Enums;
 
 namespace Mogri.Helpers;
 
@@ -83,6 +84,41 @@ public static class ComfyUiResourceHelper
         var requested = requestedName.Trim();
         return availableNames.FirstOrDefault(name =>
             string.Equals(name, requested, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Builds the ComfyUI metadata endpoint URL for the specified LoRA filename.
+    /// </summary>
+    public static string BuildLoraMetadataEndpoint(string loraName)
+    {
+        return "/api/view_metadata/loras?filename=" + Uri.EscapeDataString(loraName ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Parses a LoRA base model from ComfyUI metadata JSON, falling back to path or filename hints.
+    /// </summary>
+    public static LoraBaseModel ParseLoraBaseModel(string? metadataJson, string loraName)
+    {
+        TryParseLoraBaseModel(metadataJson, loraName, out var baseModel);
+        return baseModel;
+    }
+
+    /// <summary>
+    /// Attempts to parse a LoRA base model from ComfyUI metadata JSON, falling back to path or filename hints.
+    /// Returns <see langword="false"/> when <paramref name="metadataJson"/> is blank, malformed, or not a JSON object.
+    /// </summary>
+    public static bool TryParseLoraBaseModel(string? metadataJson, string loraName, out LoraBaseModel baseModel)
+    {
+        if (!LoraBaseModelHelper.TryDetectFromMetadataJson(metadataJson, out var fromMetadata))
+        {
+            baseModel = LoraBaseModelHelper.DetectFromPathOrName(loraName);
+            return false;
+        }
+
+        baseModel = fromMetadata != LoraBaseModel.Unknown
+            ? fromMetadata
+            : LoraBaseModelHelper.DetectFromPathOrName(loraName);
+        return true;
     }
 
     private static void addNames(JsonElement values, ICollection<string> names, ISet<string> seenNames)

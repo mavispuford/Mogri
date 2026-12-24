@@ -3,6 +3,7 @@ using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
 using Android.OS;
+using Mogri.Platforms.Android;
 
 namespace Mogri;
 
@@ -13,6 +14,8 @@ namespace Mogri;
 [IntentFilter(new[] { Intent.ActionSend }, Categories = new[] { Intent.CategoryDefault }, DataMimeType = "image/*")]
 public class MainActivity : MauiAppCompatActivity
 {
+    private PopupBackButtonHandler? _popupBackButtonHandler;
+
     public override void OnConfigurationChanged(Configuration newConfig)
     {
         try
@@ -21,7 +24,7 @@ public class MainActivity : MauiAppCompatActivity
         }
         catch
         {
-            // Dark/light theme changes can throw exceptions when using Popups
+            // Dark/light theme changes can throw exceptions when modal popups are active
         }
     }
 
@@ -29,6 +32,13 @@ public class MainActivity : MauiAppCompatActivity
     {
         try
         {
+            if (_popupBackButtonHandler != null)
+            {
+                SupportFragmentManager.UnregisterFragmentLifecycleCallbacks(_popupBackButtonHandler);
+                _popupBackButtonHandler.Dispose();
+                _popupBackButtonHandler = null;
+            }
+
             base.OnDestroy();
         }
         catch
@@ -40,6 +50,9 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+
+        _popupBackButtonHandler = new PopupBackButtonHandler();
+        SupportFragmentManager.RegisterFragmentLifecycleCallbacks(_popupBackButtonHandler, recursive: false);
 
         var intent = Intent;
 

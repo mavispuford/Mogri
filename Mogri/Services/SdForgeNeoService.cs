@@ -12,6 +12,7 @@ using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Abstractions.Serialization;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Mogri.Services
@@ -883,12 +884,99 @@ namespace Mogri.Services
                                 lora.Alias = aliasStr.GetValue();
                             }
 
+                            if (properties.TryGetValue("path", out var pathNode) && pathNode is UntypedString pathStr)
+                            {
+                                lora.Path = pathStr.GetValue();
+                            }
+
+                            if (properties.TryGetValue("metadata", out var metadataNode))
+                            {
+                                lora.Metadata = parseLoraMetadata(metadataNode);
+                            }
+
                             loras.Add(lora);
                         }
                     }
                 }
             }
             return loras;
+        }
+
+        private static Dictionary<string, object>? parseLoraMetadata(UntypedNode? metadataNode)
+        {
+            if (metadataNode is not UntypedObject metadataObj)
+            {
+                return null;
+            }
+
+            var rawEntries = metadataObj.GetValue();
+            if (rawEntries == null || rawEntries.Count == 0)
+            {
+                return null;
+            }
+
+            var metadata = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in rawEntries)
+            {
+                if (tryConvertUntypedScalar(entry.Value, out var converted) && converted != null)
+                {
+                    metadata[entry.Key] = converted;
+                }
+            }
+
+            return metadata.Count > 0 ? metadata : null;
+        }
+
+        private static bool tryConvertUntypedScalar(UntypedNode? node, out string? value)
+        {
+            switch (node)
+            {
+                case UntypedString str:
+                    value = str.GetValue();
+                    return value != null;
+                case UntypedInteger integer:
+                    value = integer.GetValue().ToString(CultureInfo.InvariantCulture);
+                    return true;
+                case UntypedLong longValue:
+                    value = longValue.GetValue().ToString(CultureInfo.InvariantCulture);
+                    return true;
+                case UntypedFloat floatValue:
+                    value = floatValue.GetValue().ToString(CultureInfo.InvariantCulture);
+                    return true;
+                case UntypedDouble doubleValue:
+                    value = doubleValue.GetValue().ToString(CultureInfo.InvariantCulture);
+                    return true;
+                case UntypedDecimal decimalValue:
+                    value = decimalValue.GetValue().ToString(CultureInfo.InvariantCulture);
+                    return true;
+                case UntypedBoolean boolValue:
+                    value = boolValue.GetValue().ToString();
+                    return true;
+                default:
+                    value = null;
+                    return false;
+            }
+        }
+
+        private static IReadOnlyDictionary<string, string?>? toStringMetadata(Dictionary<string, object>? metadata)
+        {
+            if (metadata == null || metadata.Count == 0)
+            {
+                return null;
+            }
+
+            var result = new Dictionary<string, string?>(metadata.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in metadata)
+            {
+                result[entry.Key] = entry.Value switch
+                {
+                    string str => str,
+                    IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                    _ => entry.Value?.ToString()
+                };
+            }
+
+            return result;
         }
 
         public Task<Dictionary<string, string>> GetSamplersAsync(CancellationToken cancellationToken = default)
@@ -963,10 +1051,12 @@ namespace Mogri.Services
 
             foreach (var lora in _loras)
             {
+                var stringMetadata = toStringMetadata(lora.Metadata);
                 result.Add(new LoraViewModel
                 {
                     Alias = lora.Alias ?? string.Empty,
-                    Name = lora.Name ?? string.Empty
+                    Name = lora.Name ?? string.Empty,
+                    BaseModel = LoraBaseModelHelper.ResolveBaseModel(stringMetadata, lora.Path, lora.Name, lora.Alias)
                 });
             }
 

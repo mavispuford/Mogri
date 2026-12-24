@@ -217,6 +217,134 @@ public class GenerationSettingsPageViewModelTests
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task ConfirmSettings_HidesLoadingBeforeNavigatingBack()
+    {
+        // Arrange
+        var callOrder = new List<string>();
+        var model = CreateModel("sd_xl_base_1.0.safetensors");
+        var settings = new PromptSettings
+        {
+            ModelType = ModelType.SDXL,
+            Model = model
+        };
+
+        var backend = new Mock<IImageGenerationCoordinator>();
+        backend.SetupGet(service => service.Capabilities).Returns(BackendCapabilities.Full);
+        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, string>());
+        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<IUpscalerViewModel>());
+        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<IModelViewModel> { model });
+        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>());
+        backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>());
+        backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>());
+        backend.Setup(service => service.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(model);
+        backend.Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var popupService = new Mock<IPopupService>();
+        var navigationService = new Mock<INavigationService>();
+        navigationService.Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback(() => callOrder.Add("GoBack"))
+            .Returns(Task.CompletedTask);
+
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        loadingCoordinator.Setup(service => service.ShowAsync(It.IsAny<string?>()))
+            .Callback(() => callOrder.Add("Show"))
+            .Returns(Task.CompletedTask);
+        loadingCoordinator.Setup(service => service.HideAsync())
+            .Callback(() => callOrder.Add("Hide"))
+            .Returns(Task.CompletedTask);
+
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync())
+            .ReturnsAsync(new List<string>());
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            navigationService.Object,
+            loadingCoordinator.Object,
+            presetService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, settings }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(["Show", "Hide", "GoBack"], callOrder);
+    }
+
+    [Fact]
+    public async Task ConfirmSettings_WhenSaveThrows_HidesLoadingAndDoesNotNavigateBack()
+    {
+        // Arrange
+        var model = CreateModel("sd_xl_base_1.0.safetensors");
+        var settings = new PromptSettings
+        {
+            ModelType = ModelType.SDXL,
+            Model = model
+        };
+
+        var backend = new Mock<IImageGenerationCoordinator>();
+        backend.SetupGet(service => service.Capabilities).Returns(BackendCapabilities.Full);
+        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, string>());
+        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<IUpscalerViewModel>());
+        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<IModelViewModel> { model });
+        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>());
+        backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>());
+        backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>());
+        backend.Setup(service => service.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(model);
+        backend.Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Save failed"));
+
+        var popupService = new Mock<IPopupService>();
+        var navigationService = new Mock<INavigationService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        loadingCoordinator.Setup(service => service.ShowAsync(It.IsAny<string?>()))
+            .Returns(Task.CompletedTask);
+        loadingCoordinator.Setup(service => service.HideAsync())
+            .Returns(Task.CompletedTask);
+
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync())
+            .ReturnsAsync(new List<string>());
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            navigationService.Object,
+            loadingCoordinator.Object,
+            presetService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, settings }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.ConfirmSettingsCommand.ExecuteAsync(null));
+        loadingCoordinator.Verify(service => service.HideAsync(), Times.Once);
+        navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,

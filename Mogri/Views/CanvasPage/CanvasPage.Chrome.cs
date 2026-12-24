@@ -14,7 +14,8 @@ public partial class CanvasPage
         BrushSize,
         MaskPadding,
         Alpha,
-        Noise
+        Noise,
+        EdgeBlend
     }
 
     private ContextSliderType _activeSliderType = ContextSliderType.None;
@@ -82,6 +83,11 @@ public partial class CanvasPage
     private void Noise_Button_Clicked(object? sender, EventArgs e)
     {
         ToggleSlider(ContextSliderType.Noise, NoiseButton);
+    }
+
+    private void Edge_Blend_Button_Clicked(object? sender, EventArgs e)
+    {
+        ToggleSlider(ContextSliderType.EdgeBlend, BoundingBoxEdgeBlendButton);
     }
 
     private async void ToggleSlider(ContextSliderType type, VisualElement anchorButton)
@@ -170,6 +176,13 @@ public partial class CanvasPage
                     ActiveSlider.Value = CurrentNoise;
                     ActiveSliderLabel.Text = $"Noise: {CurrentNoise:P0}";
                     break;
+
+                case ContextSliderType.EdgeBlend:
+                    ActiveSlider.Minimum = 0;
+                    ActiveSlider.Maximum = 100;
+                    ActiveSlider.Value = BoundingBoxEdgeBlend;
+                    ActiveSliderLabel.Text = $"Edge Blend: {BoundingBoxEdgeBlend:F0}%";
+                    break;
             }
         }
         finally
@@ -206,6 +219,12 @@ public partial class CanvasPage
             case ContextSliderType.Noise:
                 CurrentNoise = e.NewValue;
                 ActiveSliderLabel.Text = $"Noise: {e.NewValue:P0}";
+                break;
+
+            case ContextSliderType.EdgeBlend:
+                var blendVal = Math.Round(e.NewValue);
+                BoundingBoxEdgeBlend = blendVal;
+                ActiveSliderLabel.Text = $"Edge Blend: {blendVal:F0}%";
                 break;
         }
 
@@ -250,6 +269,7 @@ public partial class CanvasPage
     public void AutoHideAlphaSlider() => ResetSliderTimer();
     public void AutoHideNoiseSlider() => ResetSliderTimer();
     public void AutoHideMaskPaddingSlider() => ResetSliderTimer();
+    public void AutoHideEdgeBlendSlider() => ResetSliderTimer();
 
     private void HideSliders()
     {
@@ -314,6 +334,7 @@ public partial class CanvasPage
         AlphaButton.IsVisible = false;
         ColorPaletteButton.IsVisible = false;
         BoundingBoxSizeButton.IsVisible = false;
+        BoundingBoxEdgeBlendButton.IsVisible = false;
         AddRemoveButton.IsVisible = false;
         ResetZoomButton.IsVisible = false;
         NoiseButton.IsVisible = false;
@@ -334,6 +355,9 @@ public partial class CanvasPage
                     break;
                 case ContextButtonType.BoundingBoxSize:
                     BoundingBoxSizeButton.IsVisible = true;
+                    break;
+                case ContextButtonType.EdgeBlend:
+                    BoundingBoxEdgeBlendButton.IsVisible = true;
                     break;
                 case ContextButtonType.AddRemove:
                     AddRemoveButton.IsVisible = true;

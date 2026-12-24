@@ -65,9 +65,15 @@ public interface IHistoryService
 
 public interface IPopupService
 {
+    Task ShowPopupAsync(string name, IDictionary<string, object>? parameters);
+
     Task<object?> ShowPopupForResultAsync(string name, IDictionary<string, object>? parameters);
 
     Task ClosePopupAsync(IPopupBaseViewModel viewModel, object? result);
+
+    Task ClosePopupAsync(string name, object? result);
+
+    bool TryUpdateLoadingMessage(string message);
 
     Task DisplayAlertAsync(string title, string message, string cancel);
 

@@ -1,4 +1,5 @@
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.ViewModels;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
@@ -49,30 +50,13 @@ public partial class CanvasPage
                             BoundingBox.Height > 0 &&
                             BoundingBox.Contains(location))
                         {
-                            var offsetX = -(BoundingBox.Width / 2);
-                            var offsetY = -(BoundingBox.Height / 2);
-
-                            if (location.X + offsetX < 0)
+                            var (dragViewWidth, dragViewHeight) = getEffectiveBoundingBoxCanvasBounds();
+                            var clampedBox = BoundingBoxGeometryHelper.ClampDraggedBox(BoundingBox, location, dragViewWidth, dragViewHeight);
+                            if (!clampedBox.IsEmpty)
                             {
-                                offsetX = -location.X;
+                                BoundingBox = clampedBox;
+                                updateBoundingBoxAnchorFromCurrentBox(dragViewWidth, dragViewHeight);
                             }
-                            else if (location.X + offsetX + BoundingBox.Width > MaskCanvasView.Width)
-                            {
-                                offsetX = (float)MaskCanvasView.Width - location.X - BoundingBox.Width;
-                            }
-
-                            if (location.Y + offsetY < 0)
-                            {
-                                offsetY = -location.Y;
-                            }
-                            else if (location.Y + offsetY + BoundingBox.Height > MaskCanvasView.Height)
-                            {
-                                offsetY = (float)MaskCanvasView.Height - location.Y - BoundingBox.Height;
-                            }
-
-                            location.Offset(offsetX, offsetY);
-
-                            BoundingBox = SKRect.Create(location, BoundingBox.Size);
                         }
 
                         break;

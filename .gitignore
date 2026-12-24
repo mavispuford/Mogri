@@ -379,3 +379,10 @@ Directory.Build.Override.props
 .private-journal/*
 
 .vscode
+
+# Local NuGet / tooling directories generated in sandboxed or redirected-HOME builds
+.nuget/
+.local/
+/Library/
+
+*.keystore

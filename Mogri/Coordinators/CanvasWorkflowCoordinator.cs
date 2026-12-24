@@ -99,13 +99,27 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
                 ? croppedBitmap
                 : null;
 
-            var payload = ImagePayloadHelper.CreateFixedPayload(croppedBitmap, request.BoundingBoxSize, request.BoundingBoxSize, PngContentType);
+            var constrainedSize = MathHelper.ConstrainDimensionValue(request.BoundingBoxSize);
+            var transferBitmap = croppedBitmap != null &&
+                (croppedBitmap.Width > Constants.MaximumWidthHeight || croppedBitmap.Height > Constants.MaximumWidthHeight)
+                ? ImagePayloadHelper.GetResizedBitmap(
+                    croppedBitmap,
+                    (int)constrainedSize,
+                    (int)constrainedSize,
+                    forceExactSize: true,
+                    filterImage: true)
+                : croppedBitmap;
+            using var ownedTransferBitmap = transferBitmap != null && !ReferenceEquals(transferBitmap, croppedBitmap)
+                ? transferBitmap
+                : null;
+
+            var payload = ImagePayloadHelper.CreateFixedPayload(transferBitmap, constrainedSize, constrainedSize, PngContentType);
             if (payload == null)
             {
                 return null;
             }
 
-            return new CanvasWorkflowNavigationResult(CreateWorkflowNavigationParameters(payload, CreateCroppedWorkflowMaskImageData(rawMaskBitmap, request)));
+            return new CanvasWorkflowNavigationResult(CreateWorkflowNavigationParameters(payload, CreateCroppedWorkflowMaskImageData(rawMaskBitmap, request, constrainedSize)));
         });
     }
 
@@ -191,7 +205,7 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
         return ImagePayloadHelper.CreateImageDataString(blackAndWhiteMaskBitmap, PngContentType) ?? string.Empty;
     }
 
-    private string CreateCroppedWorkflowMaskImageData(SKBitmap rawMaskBitmap, CanvasCropWorkflowRequest request)
+    private string CreateCroppedWorkflowMaskImageData(SKBitmap rawMaskBitmap, CanvasCropWorkflowRequest request, double constrainedSize)
     {
         if (!ShouldIncludeWorkflowMask(request) || !ImagePayloadHelper.HasVisiblePixels(rawMaskBitmap))
         {
@@ -209,11 +223,25 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
             ? croppedMask
             : null;
 
-        if (!ImagePayloadHelper.HasVisiblePixels(croppedMask))
+        // Preserve crisp binary mask edges via nearest-neighbor when downscaling > 2048px masks
+        var transferMask = croppedMask != null &&
+            (croppedMask.Width > Constants.MaximumWidthHeight || croppedMask.Height > Constants.MaximumWidthHeight)
+            ? ImagePayloadHelper.GetResizedBitmap(
+                croppedMask,
+                (int)constrainedSize,
+                (int)constrainedSize,
+                forceExactSize: true,
+                filterImage: false)
+            : croppedMask;
+        using var ownedTransferMask = transferMask != null && !ReferenceEquals(transferMask, croppedMask)
+            ? transferMask
+            : null;
+
+        if (!ImagePayloadHelper.HasVisiblePixels(transferMask))
         {
             return string.Empty;
         }
 
-        return ImagePayloadHelper.CreateImageDataString(croppedMask, PngContentType) ?? string.Empty;
+        return ImagePayloadHelper.CreateImageDataString(transferMask, PngContentType) ?? string.Empty;
     }
 }

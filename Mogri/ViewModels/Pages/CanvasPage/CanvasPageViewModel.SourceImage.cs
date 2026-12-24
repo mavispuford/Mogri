@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Models;
 using SkiaSharp;
 
@@ -22,6 +23,17 @@ public partial class CanvasPageViewModel
         if (value == null)
         {
             return;
+        }
+
+        var resolvedSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(
+            value.Width,
+            value.Height,
+            BoundingBoxSize,
+            preferDefault: false);
+
+        if (resolvedSize > 0 && Math.Abs(resolvedSize - BoundingBoxSize) > 0.01f)
+        {
+            BoundingBoxSize = resolvedSize;
         }
 
         // Capture for lambda safety
@@ -115,7 +127,7 @@ public partial class CanvasPageViewModel
 
                     if (loadedBitmap != null)
                     {
-                        var stitchedBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, loadedBitmap, BoundingBox, BoundingBoxScale);
+                        var stitchedBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, loadedBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
 
                         loadedBitmap.Dispose();
 
@@ -124,7 +136,12 @@ public partial class CanvasPageViewModel
                             insertSnapshotMarker(snapshotId, "Insert Image", false);
                         }
 
+                        var oldBitmap = SourceBitmap;
                         SourceBitmap = stitchedBitmap;
+                        if (!ReferenceEquals(oldBitmap, stitchedBitmap))
+                        {
+                            oldBitmap?.Dispose();
+                        }
                     }
                 }
                 finally

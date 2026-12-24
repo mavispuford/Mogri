@@ -43,7 +43,7 @@ jobs:
         }
         echo "app_build_number=${{ github.run_number }}" >> $env:GITHUB_OUTPUT
 
-    - name: Setup .NET 10
+    - name: Setup .NET 11
       uses: actions/setup-dotnet@v4
       with:
         global-json-file: ./global.json
@@ -57,6 +57,9 @@ jobs:
     - name: Install MAUI Workloads
       run: dotnet workload restore Mogri/Mogri.csproj --skip-manifest-update
 
+    - name: Install Android SDK Dependencies
+      run: dotnet build Mogri/Mogri.csproj -t:InstallAndroidDependencies -f net11.0-android -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
+
     - name: Decode Keystore
       env:
         KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -67,7 +70,7 @@ jobs:
 
     - name: Publish Android APK and AAB
       run: >
-        dotnet publish Mogri/Mogri.csproj -f net10.0-android -c Release
+        dotnet publish Mogri/Mogri.csproj -f net11.0-android -c Release
         -p:AndroidKeyStore=true
         -p:AndroidSigningKeyStore="$env:GITHUB_WORKSPACE\mogri.keystore"
         -p:AndroidSigningKeyAlias="${{ secrets.KEY_ALIAS }}"
@@ -79,7 +82,7 @@ jobs:
     - name: Rename Artifacts
       id: artifacts
       run: |
-        $publishDir = "Mogri/bin/Release/net10.0-android/publish"
+        $publishDir = "Mogri/bin/Release/net11.0-android/publish"
         $apk = Get-ChildItem -Path $publishDir -Recurse -Filter "*-Signed.apk" | Select-Object -First 1
         $aab = Get-ChildItem -Path $publishDir -Recurse -Filter "*-Signed.aab" | Select-Object -First 1
         if ($apk) {

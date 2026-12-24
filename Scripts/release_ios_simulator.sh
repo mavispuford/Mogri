@@ -8,7 +8,7 @@ ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 PROJECT_NAME="Mogri"
 PROJECT_PATH="$ROOT_DIR/$PROJECT_NAME/$PROJECT_NAME.csproj"
 BUNDLE_ID="com.mavispuford.mogri"
-FRAMEWORK="net10.0-ios"
+FRAMEWORK="net11.0-ios"
 CONFIGURATION="Release"
 
 # Detect Architecture

@@ -1,7 +1,9 @@
 
+using Mogri.Interfaces.ViewModels.Popups;
+
 namespace Mogri.Views.Popups;
 
-public partial class LoadingPopup : BasePopup, IQueryAttributable
+public partial class LoadingPopup : BasePopup, IPopupQueryAttributable
 {
     public LoadingPopup() : base()
     {
@@ -27,9 +29,9 @@ public partial class LoadingPopup : BasePopup, IQueryAttributable
         query.Clear();
     }
 
-    protected override bool OnBackButtonPressed()
+    public override bool HandleBackButtonPressed()
     {
-        // Don't allow back button for loading page...
+        // Don't allow back button for loading popup
         return true;
     }
 

@@ -1,4 +1,4 @@
-![alt text](Media/ReadmeImages/MogriLogo.png)
+![Mogri Logo](Media/ReadmeImages/MogriLogo.png)
 
 Mogri is a .NET MAUI mobile application for image generation and editing. It combines a finger-friendly mobile UI with a mix of on-device processing (masking/patching, etc.) and a user-provided remote server for heavy-duty generation tasks. While it is not a replacement for professional desktop image editors, Mogri aims to bridge that gap a bit with simple (but powerful) mobile workflows.
 
@@ -31,7 +31,7 @@ There are two main tabs in the app:
 3. Mask the area above the cat and send the updated canvas image back to the `Generate` tab by choosing the Inpainting option.
 4. Generate with a new prompt (e.g., "wearing a top hat"), resulting in the cat now wearing a top hat.
 
-&nbsp;&nbsp;&nbsp; ![alt text](Media/ReadmeImages/CatWithTopHatFastSmall.gif)
+&nbsp;&nbsp;&nbsp; ![Cat wearing a top hat inpainting demo](Media/ReadmeImages/CatWithTopHatFastSmall.gif)
 
 #### Touch-ups
 
@@ -49,6 +49,10 @@ There are two main tabs in the app:
 Add Text and Emoji to the canvas to help with generation
 
 &nbsp; ![Text Demo](Media/ReadmeImages/TextDemo.gif) &nbsp;&nbsp; ![Emoji Demo](Media/ReadmeImages/EmojiDemo.gif)
+
+#### Bounding Box
+
+Use the **Bounding Box** tool on the `Canvas` tab to crop into a specific region for targeted inpainting or patching. The box supports dynamic sizing and anchor-preserving placement, and results are stitched back into the full image with configurable feathered edge blending.
 
 #### History & Vault Mode
 
@@ -73,7 +77,7 @@ The **History** page archives previously generated images and lets you quickly s
 1.  After launching Mogri, navigate to the **Settings** page.
 2.  Select your backend (**SD Forge Neo**/**ComfyUI**/**Comfy Cloud**) from the dropdown.
 3.  Enter your backend server URL (e.g., `http://192.168.1.x:7860`), or if using Comfy Cloud, enter your API Key.
-4.  *(Optional)* Add authentication header info, if necessary
+4.  *(Optional, local servers only)* Add authentication header info, if necessary
 
 ### Supported Models
 
@@ -93,9 +97,11 @@ All models require a compatible checkpoint to be installed and available through
 | Stable Diffusion 1.5 / Stable Diffusion XL | Compatible checkpoint; no additional VAE or text encoder is selected by Mogri |
 | Z-Image Turbo | `ae.safetensors` VAE and `Qwen3` text encoder |
 | FLUX | `ae.safetensors` VAE, `t5xxl`, and `clip_l` text encoders |
-| Krea 2 Turbo / Krea 2 Raw | Krea checkpoint, `ae.safetensors` VAE, and `qwen3vl` text encoder (often listed as `qwen3vl_4b`) |
+| Krea 2 Turbo / Krea 2 Raw | Krea checkpoint, `Qwen2D_VAE.safetensors` (SD Forge Neo) or `qwen_image_vae.safetensors` (ComfyUI), and `qwen3vl` text encoder (often listed as `qwen3vl_4b`) |
 
 Resource names can include backend-specific suffixes.
+
+When adding LoRAs, the picker automatically filters available LoRAs by the selected model type (with unrecognized LoRAs listed at the end labeled `(Unknown)`). Use the **Show all LoRAs** toggle to temporarily bypass filtering.
 
 ### Backend Configuration
 
@@ -113,7 +119,7 @@ For setup instructions, supported workflows, resource discovery, and native upsc
 
 Mogri follows the MVVM pattern with an explicit split between `ViewModels`, `Coordinators`, leaf `Services`, `Clients`, `Helpers`, and a small set of framework adapter services. `ViewModels` stay focused on bound state and commands, `Coordinators` own multi-step workflows, leaf `Services` own reusable capabilities, and adapter services isolate framework concerns such as popup, navigation, toast, haptics, page animation, and main-thread dispatch from shared logic.
 
-Notable libraries include `.NET MAUI Community Toolkit`, `SkiaSharp` for image operations and drawing, `LiteDB`, `Mopups`, `ColorMinePortable`, and `Microsoft.Kiota` for generating the OpenAPI backend clients. Additionally, it leverages `ML.NET` and the `ONNX Runtime` to run on-device machine-learning models for image segmentation and patching.
+Notable libraries include `.NET MAUI Community Toolkit`, `SkiaSharp` for image operations and drawing, `LiteDB`, `ColorMinePortable`, and `Microsoft.Kiota` for generating the OpenAPI backend clients. Additionally, it leverages the `ONNX Runtime` to run on-device machine-learning models (`EdgeSAM` for image segmentation and `AOT-GAN` for patching).
 
 For a detailed breakdown of the application structure and dependency rules, see [Architecture.md](Docs/Architecture.md).
 

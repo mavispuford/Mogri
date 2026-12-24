@@ -382,6 +382,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     {
         await LoadingCoordinator.ShowAsync("Saving...");
 
+        var savedSuccessfully = false;
         try
         {
             mapPropertiesToSettings();
@@ -433,14 +434,18 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             _settings.NormalizeForBackend(CurrentCapabilities);
 
             await _stableDiffusionService.SaveSettingsAsync(_settings);
-
-            var parameters = new Dictionary<string, object> { { NavigationParams.PromptSettings, _settings } };
-
-            await NavigationService.GoBackAsync(parameters);
+            savedSuccessfully = true;
         }
         finally
         {
             await LoadingCoordinator.HideAsync();
+        }
+
+        if (savedSuccessfully)
+        {
+            var parameters = new Dictionary<string, object> { { NavigationParams.PromptSettings, _settings } };
+
+            await NavigationService.GoBackAsync(parameters);
         }
 
     }

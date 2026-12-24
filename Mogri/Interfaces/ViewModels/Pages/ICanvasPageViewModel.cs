@@ -27,6 +27,8 @@ public interface ICanvasPageViewModel : IPageViewModel
 
     float BoundingBoxSize { get; set; }
 
+    double BoundingBoxEdgeBlend { get; set; }
+
     bool IsBusy { get; set; }
 
     ObservableCollection<CanvasActionViewModel> CanvasActions { get; set; }

@@ -9,5 +9,6 @@ public enum ContextButtonType
     AddRemove,
     ResetZoom,
     Noise,
-    MaskPadding
+    MaskPadding,
+    EdgeBlend
 }

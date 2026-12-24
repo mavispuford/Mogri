@@ -1,61 +1,74 @@
-using CommunityToolkit.Maui.Behaviors;
-using CommunityToolkit.Maui.Core;
-using Mogri.Interfaces.ViewModels;
+using CommunityToolkit.Maui.Views;
 using Mogri.Interfaces.ViewModels.Popups;
-using Mopups.Pages;
 
 namespace Mogri.Views.Popups;
 
-public class BasePopup : PopupPage
+public class BasePopup : Popup<object?>
 {
+    public static readonly BindableProperty OverlayColorProperty =
+        BindableProperty.Create(
+            nameof(OverlayColor),
+            typeof(Color),
+            typeof(BasePopup),
+            Color.FromArgb("BB000000"));
+
+    private bool _isOverlayColorBound;
+
+    public Color OverlayColor
+    {
+        get => (Color)GetValue(OverlayColorProperty);
+        set => SetValue(OverlayColorProperty, value);
+    }
+
     public BasePopup() : base()
     {
-        // Global styles don't seem to be working with Popups, so we'll set it up here
-
-        object bgColor = Color.FromArgb("BB000000");
-
-        if (Application.Current != null && Application.Current.Resources.TryGetValue("BlackSeventyThreePercent", out var foundColor))
-        {
-            bgColor = foundColor;
-        }
-
-        BackgroundColor = (Color)bgColor;
-
-        CloseWhenBackgroundIsClicked = false;
+        // Keep the Toolkit wrapper transparent and chrome-free so each popup's
+        // inner Border (or full-screen Grid) controls its own layout and styling.
+        BackgroundColor = Colors.Transparent;
+        Margin = Thickness.Zero;
+        Padding = Thickness.Zero;
+        HorizontalOptions = LayoutOptions.Fill;
+        VerticalOptions = LayoutOptions.Fill;
+        CanBeDismissedByTappingOutsideOfPopup = false;
 
         if (Application.Current != null &&
-            Application.Current.Resources.TryGetValue("Primary", out var lightStatusBarColor) &&
-            Application.Current.Resources.TryGetValue("Black", out var darkStatusBarColor))
+            Application.Current.Resources.TryGetValue("BlackSeventyThreePercent", out var foundColor))
         {
-            // CA1416: StatusBarBehavior is supported on iOS and Android, but the analyzer incorrectly flags
-            // macCatalyst (which this app does not target) as an unsupported reachable platform within the iOS TFM.
-#pragma warning disable CA1416
-            var statusBarBehavior = new StatusBarBehavior()
-            {
-                StatusBarStyle = StatusBarStyle.LightContent,
-                ApplyOn = StatusBarApplyOn.OnPageNavigatedTo
-            };
-
-            statusBarBehavior.SetAppThemeColor(StatusBarBehavior.StatusBarColorProperty, (Color)lightStatusBarColor, (Color)darkStatusBarColor);
-#pragma warning restore CA1416
-
-            Behaviors.Add(statusBarBehavior);
+            OverlayColor = (Color)foundColor;
         }
 
 #if DEBUG
         MemoryToolkit.Maui.LeakMonitorBehavior.SetCascade(this, true);
 #endif
-        MemoryToolkit.Maui.TearDownBehavior.SetCascade(this, true); // Seems to prevent the LoadingPopup from showing
+        MemoryToolkit.Maui.TearDownBehavior.SetCascade(this, true);
 
-        this.SetBinding(BackgroundColorProperty, nameof(IPopupBaseViewModel.PopupBackgroundColor));
+        Opened += onPopupOpened;
+        Closed += onPopupClosed;
     }
 
-    protected override async void OnAppearing()
+    protected override void OnBindingContextChanged()
+    {
+        base.OnBindingContextChanged();
+
+        if (BindingContext is IPopupBaseViewModel)
+        {
+            if (!_isOverlayColorBound)
+            {
+                this.SetBinding(OverlayColorProperty, nameof(IPopupBaseViewModel.PopupBackgroundColor));
+                _isOverlayColorBound = true;
+            }
+        }
+        else if (_isOverlayColorBound)
+        {
+            RemoveBinding(OverlayColorProperty);
+            _isOverlayColorBound = false;
+        }
+    }
+
+    private async void onPopupOpened(object? sender, EventArgs e)
     {
         try
         {
-            base.OnAppearing();
-
             if (BindingContext is IPopupBaseViewModel viewModel)
             {
                 await viewModel.OnAppearingAsync();
@@ -63,16 +76,14 @@ public class BasePopup : PopupPage
         }
         catch
         {
-            // Specific exceptions should be handled in the VM, catching here to prevent app crashes in an async void method.
+            // Specific exceptions should be handled in the VM, catching here to prevent app crashes in an async void handler.
         }
     }
 
-    protected override async void OnDisappearing()
+    private async void onPopupClosed(object? sender, EventArgs e)
     {
         try
         {
-            base.OnDisappearing();
-
             if (BindingContext is IPopupBaseViewModel viewModel)
             {
                 await viewModel.OnDisappearingAsync();
@@ -80,49 +91,11 @@ public class BasePopup : PopupPage
         }
         catch
         {
-            // Specific exceptions should be handled in the VM, catching here to prevent app crashes in an async void method.
+            // Specific exceptions should be handled in the VM, catching here to prevent app crashes in an async void handler.
         }
     }
 
-    protected override async void OnNavigatedFrom(NavigatedFromEventArgs args)
-    {
-        // NOTE - THIS DOES NOT SEEM TO GET CALLED
-
-        try
-        {
-            base.OnNavigatedFrom(args);
-
-            if (BindingContext is IPopupBaseViewModel viewModel)
-            {
-                await viewModel.OnNavigatedFromAsync();
-            }
-        }
-        catch
-        {
-            // Specific exceptions should be handled in the VM, catching here to prevent app crashes in an async void method.
-        }
-    }
-
-    protected override async void OnNavigatedTo(NavigatedToEventArgs args)
-    {
-        // NOTE - THIS DOES NOT SEEM TO GET CALLED
-
-        try
-        {
-            base.OnNavigatedTo(args);
-
-            if (BindingContext is IPopupBaseViewModel viewModel)
-            {
-                await viewModel.OnNavigatedToAsync();
-            }
-        }
-        catch
-        {
-            // Specific exceptions should be handled in the VM, catching here to prevent app crashes in an async void method.
-        }
-    }
-
-    protected override bool OnBackButtonPressed()
+    public virtual bool HandleBackButtonPressed()
     {
         if (BindingContext is IPopupBaseViewModel viewModel)
         {
@@ -130,9 +103,7 @@ public class BasePopup : PopupPage
 
             return true;
         }
-        else
-        {
-            return base.OnBackButtonPressed();
-        }
+
+        return false;
     }
 }

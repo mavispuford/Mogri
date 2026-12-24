@@ -165,6 +165,115 @@ public class CanvasWorkflowCoordinatorTests
     }
 
     [Fact]
+    public async Task CreateCropNavigationAsync_WithLargeBoundingBoxSize_CapsPayloadAndBitmapTo2048()
+    {
+        // Arrange
+        var actionBitmapService = new Mock<ICanvasActionBitmapService>();
+        var bitmapService = new Mock<ICanvasBitmapService>();
+        var fileService = new Mock<IFileService>();
+        var patchService = new Mock<IPatchService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var sourceBitmap = CreateBitmap(SKColors.White);
+
+        actionBitmapService
+            .Setup(service => service.CreateRenderedLayer(It.IsAny<IEnumerable<ICanvasRenderAction>>(), 2, 2))
+            .Returns(CreateMaskBitmap());
+        bitmapService
+            .Setup(service => service.CreateMaskedBitmap(sourceBitmap, It.IsAny<SKBitmap>()))
+            .Returns(CreateBitmap(SKColors.Orange));
+        bitmapService
+            .Setup(service => service.GetCroppedBitmap(It.IsAny<SKBitmap>(), It.IsAny<SKRect>(), 1d, 4096f))
+            .Returns(() =>
+            {
+                var largeBitmap = new SKBitmap(4096, 4096);
+                largeBitmap.Erase(SKColors.Green);
+                return largeBitmap;
+            });
+        bitmapService
+            .Setup(service => service.CreateBlackAndWhiteMask(It.IsAny<SKBitmap>()))
+            .Returns(() =>
+            {
+                var mask = new SKBitmap(4096, 4096);
+                mask.Erase(SKColors.Transparent);
+                mask.SetPixel(2048, 2048, SKColors.Black);
+                return mask;
+            });
+
+        var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
+
+        var request = new CanvasCropWorkflowRequest
+        {
+            SourceBitmap = sourceBitmap,
+            CanvasActions = Array.Empty<ICanvasRenderAction>(),
+            CanvasUseMode = CanvasUseMode.Inpaint,
+            HasMaskActions = true,
+            BoundingBox = new SKRect(0, 0, 4096, 4096),
+            BoundingBoxScale = 1d,
+            BoundingBoxSize = 4096f
+        };
+
+        // Act
+        var result = await coordinator.CreateCropNavigationAsync(request);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(2048d, Assert.IsType<double>(result!.Parameters[NavigationParams.ImageWidth]));
+        Assert.Equal(2048d, Assert.IsType<double>(result.Parameters[NavigationParams.ImageHeight]));
+
+        using var decodedInit = DecodeDataUri(Assert.IsType<string>(result.Parameters[NavigationParams.InitImgString]));
+        using var decodedMask = DecodeDataUri(Assert.IsType<string>(result.Parameters[NavigationParams.MaskImgString]));
+        Assert.Equal(2048, decodedInit.Width);
+        Assert.Equal(2048, decodedInit.Height);
+        Assert.Equal(2048, decodedMask.Width);
+        Assert.Equal(2048, decodedMask.Height);
+    }
+
+    [Fact]
+    public async Task CreateCropNavigationAsync_WithSubMinimumBoundingBoxSize_FloorsProposedDimensionsTo64()
+    {
+        // Arrange
+        var actionBitmapService = new Mock<ICanvasActionBitmapService>();
+        var bitmapService = new Mock<ICanvasBitmapService>();
+        var fileService = new Mock<IFileService>();
+        var patchService = new Mock<IPatchService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var sourceBitmap = CreateBitmap(SKColors.White);
+
+        actionBitmapService
+            .Setup(service => service.CreateRenderedLayer(It.IsAny<IEnumerable<ICanvasRenderAction>>(), 2, 2))
+            .Returns(CreateMaskBitmap());
+        bitmapService
+            .Setup(service => service.GetCroppedBitmap(It.IsAny<SKBitmap>(), It.IsAny<SKRect>(), 1d, 32f))
+            .Returns(() =>
+            {
+                var smallBitmap = new SKBitmap(32, 32);
+                smallBitmap.Erase(SKColors.Green);
+                return smallBitmap;
+            });
+
+        var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
+
+        var request = new CanvasCropWorkflowRequest
+        {
+            SourceBitmap = sourceBitmap,
+            CanvasActions = Array.Empty<ICanvasRenderAction>(),
+            CanvasUseMode = CanvasUseMode.ImageOnly,
+            HasMaskActions = false,
+            BoundingBox = new SKRect(0, 0, 32, 32),
+            BoundingBoxScale = 1d,
+            BoundingBoxSize = 32f
+        };
+
+        // Act
+        var result = await coordinator.CreateCropNavigationAsync(request);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(64d, Assert.IsType<double>(result!.Parameters[NavigationParams.ImageWidth]));
+        Assert.Equal(64d, Assert.IsType<double>(result.Parameters[NavigationParams.ImageHeight]));
+    }
+
+    [Fact]
     public async Task ApplyPaintAndMasksAsync_WithoutMaskActions_ReturnsPreparedBitmapOwnership()
     {
         // Arrange
@@ -268,5 +377,12 @@ public class CanvasWorkflowCoordinatorTests
         bitmap.Erase(SKColors.Transparent);
         bitmap.SetPixel(0, 0, SKColors.White);
         return bitmap;
+    }
+
+    private static SKBitmap DecodeDataUri(string dataUri)
+    {
+        var base64 = dataUri[(dataUri.IndexOf(",", StringComparison.Ordinal) + 1)..];
+        var bytes = Convert.FromBase64String(base64);
+        return SKBitmap.Decode(bytes);
     }
 }

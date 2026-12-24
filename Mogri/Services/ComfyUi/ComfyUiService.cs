@@ -1,12 +1,15 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using CommunityToolkit.Mvvm.Messaging;
 using Mogri.Clients.ComfyUi;
 using Mogri.Clients.ComfyUi.Models;
 using Mogri.Enums;
 using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
+using Mogri.Messages;
 using Mogri.Models;
 using Mogri.Services.ComfyUi;
 using Mogri.ViewModels;
@@ -27,6 +30,7 @@ public class ComfyUiService : IImageGenerationBackend
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IServiceProvider _serviceProvider;
+    private readonly ILoraMetadataCacheService _loraMetadataCacheService;
     private ComfyUiClient? _client;
     private HttpClient? _httpClient;
     private string? _baseUrl;
@@ -41,7 +45,24 @@ public class ComfyUiService : IImageGenerationBackend
     private List<string> _vaes = new();
     private List<string> _textEncoders = new();
     private List<string> _upscalerModels = new();
-    private List<ILoraViewModel> _loras = new();
+    private sealed class CachedLora
+    {
+        public required string Name { get; init; }
+
+        public required string Alias { get; init; }
+
+        public LoraBaseModel BaseModel { get; set; }
+    }
+
+    private const int MaxConcurrentLoraMetadataRequests = 6;
+    private static readonly TimeSpan LoraMetadataRequestTimeout = TimeSpan.FromSeconds(5);
+
+    private readonly object _loraMetadataSync = new();
+    private List<CachedLora> _loras = new();
+    private Dictionary<string, LoraBaseModel> _cachedLoraBaseModels = new(StringComparer.OrdinalIgnoreCase);
+    private string? _cachedLoraServerUrl;
+    private CancellationTokenSource? _loraMetadataCts;
+    private int _loraSnapshotVersion;
 
     private readonly object _softMaskCacheSync = new();
     private readonly SemaphoreSlim _softMaskProcessingGate = new(1, 1);
@@ -50,6 +71,9 @@ public class ComfyUiService : IImageGenerationBackend
     private byte[]? _softMaskCacheBytes;
 
     public virtual string Name => "ComfyUI";
+
+    protected virtual bool SupportsLoraMetadataEndpoint => true;
+
     public bool Initialized { get; private set; }
     
     public BackendCapabilities Capabilities => new()
@@ -67,15 +91,20 @@ public class ComfyUiService : IImageGenerationBackend
         SupportsTextEncoders = true
     };
 
-    public ComfyUiService(IHttpClientFactory httpClientFactory, IServiceProvider serviceProvider)
+    public ComfyUiService(
+        IHttpClientFactory httpClientFactory,
+        IServiceProvider serviceProvider,
+        ILoraMetadataCacheService loraMetadataCacheService)
     {
         _httpClientFactory = httpClientFactory;
         _serviceProvider = serviceProvider;
+        _loraMetadataCacheService = loraMetadataCacheService ?? throw new ArgumentNullException(nameof(loraMetadataCacheService));
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         Initialized = false;
+        resetLoraMetadataState();
 
         try
         {
@@ -110,6 +139,13 @@ public class ComfyUiService : IImageGenerationBackend
                 _httpClient.DefaultRequestHeaders.Add(customAuthName, customAuthValue);
             }
 
+            var loadedLoraCache = await _loraMetadataCacheService.LoadAsync(_baseUrl, cancellationToken);
+            lock (_loraMetadataSync)
+            {
+                _cachedLoraBaseModels = new Dictionary<string, LoraBaseModel>(loadedLoraCache, StringComparer.OrdinalIgnoreCase);
+                _cachedLoraServerUrl = _baseUrl;
+            }
+
             // 2. Create Kiota Client
             // Since we need custom headers/base url, we can use the HttpClientAdapter
             var authProvider = new AnonymousAuthenticationProvider(); // We handle auth in HttpClient or manual headers
@@ -135,6 +171,8 @@ public class ComfyUiService : IImageGenerationBackend
     public async Task RefreshResourcesAsync(CancellationToken cancellationToken = default)
     {
         if (_httpClient == null) return;
+
+        cancelLoraMetadataPrefetch();
 
         try
         {
@@ -274,22 +312,17 @@ public class ComfyUiService : IImageGenerationBackend
             _upscalerModels.AddRange(ComfyUiResourceHelper.ParseUpscalerModelNames(content));
 
             // LoRAs (LoraLoader)
-            _loras.Clear();
-            if (json["LoraLoader"]?["input"]?["required"]?["lora_name"] is JArray loraList)
+            var discoveredLoraNames = new List<string>();
+            if (json["LoraLoader"]?["input"]?["required"]?["lora_name"] is JArray loraList &&
+                loraList.First is JArray loras)
             {
-                if (loraList.First is JArray loras)
+                foreach (var l in loras)
                 {
-                    foreach (var l in loras)
-                    {
-                        var name = l.ToString();
-                        _loras.Add(new LoraViewModel 
-                        { 
-                            Name = name,
-                            Alias = name 
-                        });
-                    }
+                    discoveredLoraNames.Add(l.ToString());
                 }
             }
+
+            scheduleLoraMetadataPrefetch(discoveredLoraNames);
         }
         catch (Exception ex)
         {
@@ -896,8 +929,340 @@ public class ComfyUiService : IImageGenerationBackend
     public Task<List<IModelViewModel>> GetModelsAsync(CancellationToken cancellationToken = default) 
         => Task.FromResult(_models);
 
-    public Task<List<ILoraViewModel>> GetLorasAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_loras);
+    public Task<List<ILoraViewModel>> GetLorasAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_loraMetadataSync)
+        {
+            var snapshot = _loras
+                .Select(l => (ILoraViewModel)new LoraViewModel
+                {
+                    Name = l.Name,
+                    Alias = l.Alias,
+                    BaseModel = l.BaseModel
+                })
+                .ToList();
+
+            return Task.FromResult(snapshot);
+        }
+    }
+
+    private void resetLoraMetadataState()
+    {
+        CancellationTokenSource? previousCts;
+
+        lock (_loraMetadataSync)
+        {
+            _loraSnapshotVersion++;
+            previousCts = _loraMetadataCts;
+            _loraMetadataCts = null;
+            _loras = new List<CachedLora>();
+            _cachedLoraBaseModels.Clear();
+            _cachedLoraServerUrl = null;
+        }
+
+        cancelCtsSafely(previousCts);
+    }
+
+    private void cancelLoraMetadataPrefetch()
+    {
+        CancellationTokenSource? previousCts;
+
+        lock (_loraMetadataSync)
+        {
+            _loraSnapshotVersion++;
+            previousCts = _loraMetadataCts;
+            _loraMetadataCts = null;
+        }
+
+        cancelCtsSafely(previousCts);
+    }
+
+    private static void cancelCtsSafely(CancellationTokenSource? cts)
+    {
+        if (cts == null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Background prefetch already completed and disposed the CTS.
+        }
+    }
+
+    private void scheduleLoraMetadataPrefetch(List<string> discoveredLoraNames)
+    {
+        var refreshedLoras = new List<CachedLora>(discoveredLoraNames.Count);
+        var uncachedLoras = new List<(int Index, string Name)>();
+        var currentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, LoraBaseModel>? prunedCacheSnapshot = null;
+        CancellationTokenSource? previousCts;
+        CancellationTokenSource? newCts = null;
+        CancellationToken snapshotToken = default;
+        HttpClient? httpClient = null;
+        string? serverUrl;
+        int snapshotVersion;
+        bool cachePruned;
+
+        lock (_loraMetadataSync)
+        {
+            for (var i = 0; i < discoveredLoraNames.Count; i++)
+            {
+                var name = discoveredLoraNames[i];
+                currentNames.Add(name);
+
+                LoraBaseModel initialBaseModel;
+                if (_cachedLoraBaseModels.TryGetValue(name, out var cachedBaseModel))
+                {
+                    initialBaseModel = cachedBaseModel;
+                }
+                else
+                {
+                    initialBaseModel = LoraBaseModelHelper.DetectFromPathOrName(name);
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        uncachedLoras.Add((i, name));
+                    }
+                }
+
+                refreshedLoras.Add(new CachedLora
+                {
+                    Name = name,
+                    Alias = name,
+                    BaseModel = initialBaseModel
+                });
+            }
+
+            var removedKeys = _cachedLoraBaseModels.Keys
+                .Where(key => !currentNames.Contains(key))
+                .ToList();
+            cachePruned = removedKeys.Count > 0;
+            foreach (var removedKey in removedKeys)
+            {
+                _cachedLoraBaseModels.Remove(removedKey);
+            }
+
+            _loraSnapshotVersion++;
+            snapshotVersion = _loraSnapshotVersion;
+            previousCts = _loraMetadataCts;
+            _loraMetadataCts = null;
+            _loras = refreshedLoras;
+            serverUrl = _cachedLoraServerUrl ?? _baseUrl;
+
+            if (SupportsLoraMetadataEndpoint && uncachedLoras.Count > 0 && _httpClient != null)
+            {
+                newCts = new CancellationTokenSource();
+                snapshotToken = newCts.Token;
+                _loraMetadataCts = newCts;
+                httpClient = _httpClient;
+            }
+            else if (cachePruned && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                prunedCacheSnapshot = new Dictionary<string, LoraBaseModel>(_cachedLoraBaseModels, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        cancelCtsSafely(previousCts);
+
+        if (newCts != null && httpClient != null)
+        {
+            _ = prefetchLoraMetadataAsync(httpClient, serverUrl, uncachedLoras, snapshotVersion, cachePruned, newCts, snapshotToken);
+        }
+        else if (prunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(serverUrl))
+        {
+            _ = saveLoraMetadataCacheSafelyAsync(serverUrl, prunedCacheSnapshot);
+        }
+    }
+
+    private async Task prefetchLoraMetadataAsync(
+        HttpClient httpClient,
+        string? serverUrl,
+        List<(int Index, string Name)> uncachedLoras,
+        int snapshotVersion,
+        bool cachePruned,
+        CancellationTokenSource snapshotCts,
+        CancellationToken snapshotToken)
+    {
+        var resolvedModels = new LoraBaseModel?[uncachedLoras.Count];
+        var endpointUnsupported = 0;
+
+        try
+        {
+            using var semaphore = new SemaphoreSlim(MaxConcurrentLoraMetadataRequests, MaxConcurrentLoraMetadataRequests);
+            var tasks = new Task[uncachedLoras.Count];
+
+            for (var i = 0; i < uncachedLoras.Count; i++)
+            {
+                var resultIndex = i;
+                var loraName = uncachedLoras[i].Name;
+                tasks[i] = fetchSingleLoraMetadataAsync(
+                    httpClient,
+                    loraName,
+                    resultIndex,
+                    resolvedModels,
+                    semaphore,
+                    snapshotToken,
+                    () => Volatile.Read(ref endpointUnsupported) != 0,
+                    () => Interlocked.Exchange(ref endpointUnsupported, 1));
+            }
+
+            await Task.WhenAll(tasks);
+        }
+        catch
+        {
+            // Keep existing fallback classifications when background prefetching fails unexpectedly.
+        }
+        finally
+        {
+            var anyBaseModelChanged = false;
+            Dictionary<string, LoraBaseModel>? snapshotToPersist = null;
+
+            lock (_loraMetadataSync)
+            {
+                if (snapshotVersion == _loraSnapshotVersion && !snapshotToken.IsCancellationRequested)
+                {
+                    var hasResolvedEntries = false;
+                    for (var i = 0; i < uncachedLoras.Count; i++)
+                    {
+                        if (!resolvedModels[i].HasValue)
+                        {
+                            continue;
+                        }
+
+                        var (loraIndex, loraName) = uncachedLoras[i];
+                        var resolvedBaseModel = resolvedModels[i]!.Value;
+                        _cachedLoraBaseModels[loraName] = resolvedBaseModel;
+                        hasResolvedEntries = true;
+
+                        if (loraIndex < _loras.Count &&
+                            string.Equals(_loras[loraIndex].Name, loraName, StringComparison.OrdinalIgnoreCase) &&
+                            _loras[loraIndex].BaseModel != resolvedBaseModel)
+                        {
+                            _loras[loraIndex].BaseModel = resolvedBaseModel;
+                            anyBaseModelChanged = true;
+                        }
+                    }
+
+                    if ((hasResolvedEntries || cachePruned) && !string.IsNullOrWhiteSpace(serverUrl))
+                    {
+                        snapshotToPersist = new Dictionary<string, LoraBaseModel>(_cachedLoraBaseModels, StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (ReferenceEquals(_loraMetadataCts, snapshotCts))
+                {
+                    _loraMetadataCts = null;
+                }
+            }
+
+            snapshotCts.Dispose();
+
+            if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                await saveLoraMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+            }
+
+            if (anyBaseModelChanged)
+            {
+                try
+                {
+                    WeakReferenceMessenger.Default.Send(new LoraMetadataUpdatedMessage(Name));
+                }
+                catch
+                {
+                    // Messenger subscriber exceptions must not fault background prefetching.
+                }
+            }
+        }
+    }
+
+    private async Task saveLoraMetadataCacheSafelyAsync(
+        string serverUrl,
+        IReadOnlyDictionary<string, LoraBaseModel> snapshot)
+    {
+        try
+        {
+            await _loraMetadataCacheService.SaveAsync(serverUrl, snapshot);
+        }
+        catch
+        {
+            // Cache persistence failures should not disrupt active resource loading.
+        }
+    }
+
+    private static async Task fetchSingleLoraMetadataAsync(
+        HttpClient httpClient,
+        string loraName,
+        int index,
+        LoraBaseModel?[] resolvedModels,
+        SemaphoreSlim semaphore,
+        CancellationToken snapshotToken,
+        Func<bool> isEndpointUnsupported,
+        Action markEndpointUnsupported)
+    {
+        if (string.IsNullOrWhiteSpace(loraName) || isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var acquired = false;
+        try
+        {
+            await semaphore.WaitAsync(snapshotToken);
+            acquired = true;
+
+            if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(snapshotToken);
+            requestCts.CancelAfter(LoraMetadataRequestTimeout);
+
+            var endpoint = ComfyUiResourceHelper.BuildLoraMetadataEndpoint(loraName);
+            using var response = await httpClient.GetAsync(endpoint, requestCts.Token);
+
+            if (isUnsupportedMetadataStatus(response.StatusCode))
+            {
+                markEndpointUnsupported();
+                return;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            var metadataJson = await response.Content.ReadAsStringAsync(requestCts.Token);
+            if (ComfyUiResourceHelper.TryParseLoraBaseModel(metadataJson, loraName, out var baseModel))
+            {
+                resolvedModels[index] = baseModel;
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+        {
+            // Keep existing path/filename fallback on per-file errors or cancellation.
+        }
+        finally
+        {
+            if (acquired)
+            {
+                semaphore.Release();
+            }
+        }
+    }
+
+    private static bool isUnsupportedMetadataStatus(HttpStatusCode statusCode)
+    {
+        return statusCode is HttpStatusCode.Unauthorized
+            or HttpStatusCode.Forbidden
+            or HttpStatusCode.MethodNotAllowed
+            or HttpStatusCode.NotImplemented;
+    }
 
     public Task<List<IUpscalerViewModel>> GetUpscalersAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(_upscalerModels
