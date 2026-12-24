@@ -383,7 +383,8 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
     [RelayCommand]
     private async Task ClearHistory()
     {
-        var result = await _popupService.DisplayAlertAsync("Confirm", "Are you sure you would like to clear all of your history?\n\n**This cannot be undone.**", "CLEAR ALL", "Cancel");
+        var targetName = IsVaultMode ? "vault" : "history";
+        var result = await _popupService.DisplayAlertAsync("Confirm", $"Are you sure you would like to clear all of your {targetName}?\n\n**This cannot be undone.**", "CLEAR ALL", "Cancel");
 
         if (!result)
         {
@@ -717,7 +718,8 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         }
         catch (Exception ex)
         {
-            await _toastService.ShowAsync($"Failed to select items: {ex.Message}");
+            var error = UserErrorMessageHelper.FromException(ex, "Failed to select items. Please try again.");
+            await _toastService.ShowAsync(error.Message);
         }
     }
 
@@ -881,7 +883,8 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         catch (Exception ex)
         {
             var action = isHidden ? "move items to vault" : "restore items to history";
-            await _toastService.ShowAsync($"Failed to {action}: {ex.Message}");
+            var error = UserErrorMessageHelper.FromException(ex, $"Failed to {action}. Please try again.");
+            await _toastService.ShowAsync(error.Message);
         }
     }
 
@@ -925,7 +928,8 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         }
         catch (Exception ex)
         {
-            await _toastService.ShowAsync($"Failed to delete items: {ex.Message}");
+            var error = UserErrorMessageHelper.FromException(ex, "Failed to delete items. Please try again.");
+            await _toastService.ShowAsync(error.Message);
         }
     }
 

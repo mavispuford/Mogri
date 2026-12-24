@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiteDB;
 using Microsoft.Extensions.DependencyInjection;
+using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
@@ -51,7 +52,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to load prompt styles: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load prompt styles. Please try again.");
         }
     }
 
@@ -143,33 +144,17 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
     {
         try
         {
-            var styleName = await _popupService.DisplayPromptAsync("Create Prompt Style", "Enter a name for this prompt style:");
+            var promptStyle = _serviceProvider.GetRequiredService<IPromptStyleViewModel>();
+            promptStyle.EntityId = null;
+            promptStyle.Name = string.Empty;
+            promptStyle.Prompt = string.Empty;
+            promptStyle.NegativePrompt = string.Empty;
 
-            if (string.IsNullOrWhiteSpace(styleName))
-            {
-                return;
-            }
-
-            var entity = new PromptStyleEntity
-            {
-                Name = styleName.Trim(),
-                Prompt = string.Empty,
-                NegativePrompt = string.Empty
-            };
-
-            await _promptStyleService.SaveAsync(entity);
-
-            var promptStyle = mapEntityToPromptStyleViewModel(entity);
-            var wasSaved = await showPromptStyleEditPopup(promptStyle);
-
-            if (!wasSaved)
-            {
-                await loadPromptStyles();
-            }
+            await showPromptStyleEditPopup(promptStyle);
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to create prompt style: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to create prompt style. Please try again.");
         }
     }
 
@@ -218,7 +203,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to delete prompt style: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to delete prompt style. Please try again.");
         }
     }
 

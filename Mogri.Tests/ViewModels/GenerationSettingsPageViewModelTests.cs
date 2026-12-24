@@ -318,9 +318,13 @@ public class GenerationSettingsPageViewModelTests
 
         var popupService = new Mock<IPopupService>();
         popupService
-            .Setup(service => service.DisplayAlertAsync("Error", It.Is<string>(message => message.Contains("Save failed", StringComparison.Ordinal)), "OK"))
+            .Setup(service => service.DisplayAlertAsync(
+                "Error",
+                "Failed to save settings. Please try again.",
+                "Details",
+                "OK"))
             .Callback(() => callOrder.Add("Alert"))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(false);
         var navigationService = new Mock<INavigationService>();
         var loadingCoordinator = new Mock<ILoadingCoordinator>();
         loadingCoordinator.Setup(service => service.ShowAsync(It.IsAny<string?>()))
@@ -353,7 +357,11 @@ public class GenerationSettingsPageViewModelTests
         Assert.Equal(["Show", "Hide", "Alert"], callOrder);
         loadingCoordinator.Verify(service => service.HideAsync(), Times.Once);
         popupService.Verify(
-            service => service.DisplayAlertAsync("Error", It.Is<string>(message => message.Contains("Save failed", StringComparison.Ordinal)), "OK"),
+            service => service.DisplayAlertAsync(
+                "Error",
+                "Failed to save settings. Please try again.",
+                "Details",
+                "OK"),
             Times.Once);
         navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
     }

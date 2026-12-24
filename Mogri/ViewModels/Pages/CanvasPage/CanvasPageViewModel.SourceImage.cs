@@ -198,7 +198,7 @@ public partial class CanvasPageViewModel
 
         try
         {
-            var palette = _imageService.ExtractColorPalette(bitmap, 48);
+            var palette = _imageService.ExtractColorPalette(bitmap, ColorPaletteHelper.DefaultTargetCount);
             if (palette != null)
             {
                 _colorPalette = palette;

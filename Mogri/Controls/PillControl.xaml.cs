@@ -45,11 +45,28 @@ public partial class PillControl : ContentView
     {
         InitializeComponent();
 
-        _ = Task.Run(async () =>
+        Loaded += onLoaded;
+    }
+
+    private async void onLoaded(object? sender, EventArgs e)
+    {
+        Loaded -= onLoaded;
+
+        try
         {
             await Task.Delay(300);
 
-            await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
-        });
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                if (Handler != null)
+                {
+                    await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error animating PillControl: {ex}");
+        }
     }
 }

@@ -34,6 +34,7 @@
     <Compile Include="..\Mogri\Helpers\MaskHelper.cs" Link="Shared\Helpers\MaskHelper.cs" />
     <Compile Include="..\Mogri\Helpers\NoiseShaderHelper.cs" Link="Shared\Helpers\NoiseShaderHelper.cs" />
     <Compile Include="..\Mogri\Helpers\ObservableRangeCollection.cs" Link="Shared\Helpers\ObservableRangeCollection.cs" />
+    <Compile Include="..\Mogri\Helpers\PopupServiceErrorExtensions.cs" Link="Shared\Helpers\PopupServiceErrorExtensions.cs" />
     <Compile Include="..\Mogri\Json\InterfaceJsonConverters.cs" Link="Shared\Json\InterfaceJsonConverters.cs" />
     <Compile Include="..\Mogri\NavigationParams.cs" Link="Shared\NavigationParams.cs" />
     <Compile Include="..\Mogri\Enums\HapticType.cs" Link="Shared\Enums\HapticType.cs" />
@@ -94,10 +95,12 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IImageToImageSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IImageToImageSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\ILoraSelectionPageViewModel.cs" Link="Shared\Interfaces\Pages\ILoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPromptPageViewModel.cs" Link="Shared\Interfaces\Pages\IPromptPageViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPromptStyleSelectionPageViewModel.cs" Link="Shared\Interfaces\Pages\IPromptStyleSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\ICanvasHistoryPopupViewModel.cs" Link="Shared\Interfaces\Popups\ICanvasHistoryPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupQueryAttributable.cs" Link="Shared\Interfaces\Popups\IPopupQueryAttributable.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupBaseViewModel.cs" Link="Shared\Interfaces\Popups\IPopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IHistoryItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IHistoryItemPopupViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPromptStyleEditPopupViewModel.cs" Link="Shared\Interfaces\Popups\IPromptStyleEditPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResultItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResultItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AboutPageViewModel.cs" Link="Shared\ViewModels\Pages\AboutPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AppSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\AppSettingsPageViewModel.cs" />
@@ -108,6 +111,8 @@
     <Compile Include="..\Mogri\ViewModels\Pages\ImageToImageSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\ImageToImageSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\LoraSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\LoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PromptPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Pages\PromptStyleSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptStyleSelectionPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\PromptStyleViewModel.cs" Link="Shared\ViewModels\PromptStyleViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\TextElementViewModel.cs" Link="Shared\ViewModels\TextElementViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\CanvasActions\CanvasActionViewModel.cs" Link="Shared\ViewModels\CanvasActions\CanvasActionViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\CanvasActions\PaintViewModel.cs" Link="Shared\ViewModels\CanvasActions\PaintViewModel.cs" />
@@ -119,6 +124,7 @@
     <Compile Include="..\Mogri\ViewModels\Popups\PopupBaseViewModel.cs" Link="Shared\ViewModels\Popups\PopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\CanvasHistoryPopupViewModel.cs" Link="Shared\ViewModels\Popups\CanvasHistoryPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\HistoryItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\HistoryItemPopupViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" Link="Shared\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\ResultItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResultItemPopupViewModel.cs" />
   </ItemGroup>
 </Project>

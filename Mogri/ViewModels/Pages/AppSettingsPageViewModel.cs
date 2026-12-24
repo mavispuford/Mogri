@@ -158,7 +158,7 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Save Error", $"Failed to save connection settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to save connection settings. Please try again.", "Save Error");
             return;
         }
 
@@ -216,7 +216,7 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Load Error", $"Failed to load connection settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load connection settings. Please try again.", "Load Error");
             return false;
         }
     }

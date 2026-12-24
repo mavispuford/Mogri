@@ -173,7 +173,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
             if (Width != defaultWidth || Height != defaultHeight)
             {
-                var resChangeMessage = $"Would you like keep the resolution at {Width}x{Height} or CHANGE it to {defaultWidth}x{defaultHeight}?";
+                var resChangeMessage = $"Would you like to keep the resolution at {Width}x{Height} or CHANGE it to {defaultWidth}x{defaultHeight}?";
                 var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
 
                 if (resChangeResult)
@@ -332,7 +332,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to initialize settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load generation settings. Please try again.");
         }
 
         mapSettingsToProperties();
@@ -396,7 +396,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
                 _settings.Model != null &&
                 _settings.Model.Key != currentModel.Key)
             {
-                var modelChangeMessage = $"Would you like keep current model ({currentModel.DisplayName}) or CHANGE it to \"{_settings.Model.DisplayName}\"?";
+                var modelChangeMessage = $"Would you like to keep the current model ({currentModel.DisplayName}) or CHANGE it to \"{_settings.Model.DisplayName}\"?";
 
                 modelChangeResult = await _popupService.DisplayAlertAsync("Confirm Model Change", modelChangeMessage, "CHANGE", "Keep");
             }
@@ -448,7 +448,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
         if (saveException != null)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to save settings: {saveException.Message}", "OK");
+            await _popupService.DisplayErrorAsync(saveException, "Failed to save settings. Please try again.");
             return;
         }
 

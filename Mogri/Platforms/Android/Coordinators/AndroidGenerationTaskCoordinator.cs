@@ -185,9 +185,12 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
         }
         catch (Exception ex)
         {
-            failureMessage = ex.Message;
+            var userError = UserErrorMessageHelper.FromException(ex, "Image generation failed.");
+            failureMessage = userError.Message;
             result.Success = false;
-            result.ErrorMessage = ex.Message;
+            result.ErrorTitle = userError.Title;
+            result.ErrorMessage = userError.Message;
+            result.ErrorDetails = userError.TechnicalDetails;
         }
         finally
         {

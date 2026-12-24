@@ -400,7 +400,7 @@ public class ViewModelFrameworkAdapterTests
         await viewModel.DeleteSelectedItemsCommand.ExecuteAsync(null);
 
         // Assert
-        toastService.Verify(service => service.ShowAsync("Failed to delete items: disk full"), Times.Once);
+        toastService.Verify(service => service.ShowAsync("Failed to delete items. Please try again."), Times.Once);
     }
 
     [Fact]

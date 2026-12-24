@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
+using Mogri.Helpers;
 using SkiaSharp;
 
 namespace Mogri.ViewModels;
@@ -128,7 +129,7 @@ public partial class CanvasPageViewModel
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Unable to open history popup: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Unable to open history. Please try again.");
         }
     }
 

@@ -112,11 +112,15 @@ public class MainPageViewModelTests
             navigationServiceOverride: navigationService.Object);
 
         popupService
-            .Setup(p => p.DisplayAlertAsync("Error", It.Is<string>(m => m.Contains("Navigation failed", StringComparison.Ordinal)), "OK"))
-            .Returns(() =>
+            .Setup(p => p.DisplayAlertAsync(
+                "Error",
+                "Unable to open the requested item. Please try again.",
+                "Details",
+                "OK"))
+            .ReturnsAsync(() =>
             {
                 alertShown.TrySetResult(true);
-                return Task.CompletedTask;
+                return false;
             });
 
         var query = new Dictionary<string, object>
@@ -130,7 +134,11 @@ public class MainPageViewModelTests
 
         // Assert
         popupService.Verify(
-            p => p.DisplayAlertAsync("Error", It.Is<string>(m => m.Contains("Navigation failed", StringComparison.Ordinal)), "OK"),
+            p => p.DisplayAlertAsync(
+                "Error",
+                "Unable to open the requested item. Please try again.",
+                "Details",
+                "OK"),
             Times.Once);
         Assert.Empty(query);
     }

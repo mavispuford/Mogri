@@ -119,7 +119,7 @@ For setup instructions, supported workflows, resource discovery, and native upsc
 
 Mogri follows the MVVM pattern with an explicit split between `ViewModels`, `Coordinators`, leaf `Services`, `Clients`, `Helpers`, and a small set of framework adapter services. `ViewModels` stay focused on bound state and commands, `Coordinators` own multi-step workflows, leaf `Services` own reusable capabilities, and adapter services isolate framework concerns such as popup, navigation, toast, haptics, page animation, and main-thread dispatch from shared logic.
 
-Notable libraries include `.NET MAUI Community Toolkit`, `SkiaSharp` for image operations and drawing, `LiteDB`, `ColorMinePortable`, and `Microsoft.Kiota` for generating the OpenAPI backend clients. Additionally, it leverages the `ONNX Runtime` to run on-device machine-learning models (`EdgeSAM` for image segmentation and `AOT-GAN` for patching).
+Notable libraries include `.NET MAUI Community Toolkit`, `SkiaSharp` for image operations and drawing, `LiteDB`, and `Microsoft.Kiota` for generating the OpenAPI backend clients. Additionally, it leverages the `ONNX Runtime` to run on-device machine-learning models (`EdgeSAM` for image segmentation and `AOT-GAN` for patching).
 
 For a detailed breakdown of the application structure and dependency rules, see [Architecture.md](Docs/Architecture.md).
 

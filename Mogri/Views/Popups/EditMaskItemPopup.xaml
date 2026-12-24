@@ -105,8 +105,9 @@
          <Border IsVisible="{Binding IsDragging}" 
                  InputTransparent="True"
                  HorizontalOptions="Center" 
-                 VerticalOptions="Center" 
-                 BackgroundColor="{StaticResource CadetFortyPercent}"
+                 VerticalOptions="Start" 
+                 Margin="0,24,0,0"
+                 BackgroundColor="{StaticResource CadetEightyPercent}"
                  Stroke="Transparent"
                  StrokeShape="RoundRectangle 10"
                  Padding="20,10">

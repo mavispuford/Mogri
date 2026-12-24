@@ -69,7 +69,7 @@
             </HorizontalStackLayout>
         </VerticalStackLayout>
 
-        <ImageButton Grid.Row="2" ToolTipProperties.Text="Close" HorizontalOptions="Center" Command="{Binding BackButtonCommand}" WidthRequest="40" Aspect="Center">
+        <ImageButton Grid.Row="1" ToolTipProperties.Text="Close" HorizontalOptions="Center" Command="{Binding BackButtonCommand}" WidthRequest="40" Aspect="Center">
                 <ImageButton.Source>
                     <FontImageSource Glyph="&#xe5cd;" FontFamily="{StaticResource IconFontRegular}" Size="30" Color="{StaticResource Primary}" />
                 </ImageButton.Source>

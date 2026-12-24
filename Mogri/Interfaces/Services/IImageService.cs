@@ -1,3 +1,4 @@
+using Mogri.Helpers;
 using SkiaSharp;
 
 namespace Mogri.Interfaces.Services;
@@ -12,5 +13,5 @@ public interface IImageService
     SKBitmap? GetResizedSKBitmap(SKBitmap? bitmap, int width, int height, bool forceExactSize = false, bool filterImage = false, bool onlyIfLarger = false);
     string? GetThumbnailString(Stream? stream, string contentType, int width = 256, int height = 256);
     string? GetThumbnailString(SKBitmap? bitmap, string contentType, int width = 256, int height = 256);
-    List<Color>? ExtractColorPalette(SKBitmap? bitmap, int targetNumber = 30);
+    List<Color>? ExtractColorPalette(SKBitmap? bitmap, int targetNumber = ColorPaletteHelper.DefaultTargetCount);
 }

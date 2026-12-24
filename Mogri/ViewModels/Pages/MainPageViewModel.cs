@@ -271,17 +271,10 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         catch (Exception ex)
         {
-            var message = "Unable to connect to the configured server. Please double check your app settings/connectivity and try again.";
-
-            if (ex is not TaskCanceledException && !string.IsNullOrEmpty(ex.Message))
-            {
-                message += $"\n\nMessage: {ex.Message}";
-            }
-
-            await _popupService.DisplayAlertAsync(
-                "Connection problem",
-                message,
-                "OK");
+            await _popupService.DisplayErrorAsync(
+                ex,
+                "Unable to connect to the configured server. Check your App Settings and network connection, then try again.",
+                "Connection Error");
 
             ServerConnected = false;
             return false;
@@ -464,7 +457,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         catch (Exception e)
         {
-            await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {e.Message}", "OK");
+            await _popupService.DisplayErrorAsync(e, "Unable to start image generation. Please try again.");
             IsGenerating = false;
             setKeepScreenOn(false);
         }
@@ -509,22 +502,13 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                     }
                 }
             }
-            else
+            else if (result.ErrorMessage != "Generation cancelled.")
             {
-                if (result.ErrorMessage?.Contains("network error", StringComparison.OrdinalIgnoreCase) == true ||
-                    result.ErrorMessage?.Contains("SocketException", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    await _popupService.DisplayAlertAsync("Connection Error", $"A network error occurred: {result.ErrorMessage}", "OK");
-                }
-                else if (result.ErrorMessage?.Contains("web error", StringComparison.OrdinalIgnoreCase) == true ||
-                         result.ErrorMessage?.Contains("WebException", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    await _popupService.DisplayAlertAsync("Web Error", $"A web error occurred: {result.ErrorMessage}", "OK");
-                }
-                else if (result.ErrorMessage != "Generation cancelled.")
-                {
-                    await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {result.ErrorMessage}", "OK");
-                }
+                var userError = !string.IsNullOrWhiteSpace(result.ErrorTitle) && !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? new UserErrorMessage(result.ErrorTitle, result.ErrorMessage, result.ErrorDetails)
+                    : UserErrorMessageHelper.FromErrorMessage(result.ErrorMessage, "Image generation failed.");
+
+                await _popupService.DisplayErrorAsync(userError);
             }
 
             // Any remaining results that weren't set have failed
@@ -792,7 +776,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 if (requestedWidth.Value != _settings.Width ||
                     requestedHeight.Value != _settings.Height)
                 {
-                    var resChangeMessage = $"Would you like keep the resolution at {_settings.Width}x{_settings.Height} or CHANGE it to {requestedWidth.Value}x{requestedHeight.Value}?";
+                    var resChangeMessage = $"Would you like to keep the resolution at {_settings.Width}x{_settings.Height} or CHANGE it to {requestedWidth.Value}x{requestedHeight.Value}?";
                     var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
 
                     if (resChangeResult)
@@ -825,7 +809,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
             try
             {
-                await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {ex.Message}", "OK");
+                await _popupService.DisplayErrorAsync(ex, "Unable to open the requested item. Please try again.");
             }
             catch (Exception alertEx)
             {

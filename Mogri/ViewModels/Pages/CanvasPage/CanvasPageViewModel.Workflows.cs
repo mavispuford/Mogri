@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 using SkiaSharp;
@@ -356,7 +357,7 @@ public partial class CanvasPageViewModel
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Patching failed: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Patching failed. Please try again.");
         }
         finally
         {

@@ -96,7 +96,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to load Loras: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load LoRAs. Please try again.");
         }
     }
 

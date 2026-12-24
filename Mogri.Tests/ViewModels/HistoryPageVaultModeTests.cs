@@ -338,6 +338,62 @@ public class HistoryPageVaultModeTests
         context.ToastService.Verify(service => service.ShowAsync("1 item(s) restored to history"), Times.Once);
     }
 
+    [Fact]
+    public async Task ClearHistoryCommand_InVaultMode_ReferencesVaultInConfirmationAlert()
+    {
+        // Arrange
+        var context = CreateContext();
+        context.ViewModel.IsVaultMode = true;
+        context.PopupService
+            .Setup(service => service.DisplayAlertAsync(
+                "Confirm",
+                "Are you sure you would like to clear all of your vault?\n\n**This cannot be undone.**",
+                "CLEAR ALL",
+                "Cancel"))
+            .ReturnsAsync(false);
+
+        // Act
+        await context.ViewModel.ClearHistoryCommand.ExecuteAsync(null);
+
+        // Assert
+        context.PopupService.Verify(
+            service => service.DisplayAlertAsync(
+                "Confirm",
+                "Are you sure you would like to clear all of your vault?\n\n**This cannot be undone.**",
+                "CLEAR ALL",
+                "Cancel"),
+            Times.Once);
+        context.HistoryService.Verify(service => service.DeleteItemsAsync(It.IsAny<IEnumerable<HistoryEntity>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ClearHistoryCommand_InHistoryMode_ReferencesHistoryInConfirmationAlert()
+    {
+        // Arrange
+        var context = CreateContext();
+        context.ViewModel.IsVaultMode = false;
+        context.PopupService
+            .Setup(service => service.DisplayAlertAsync(
+                "Confirm",
+                "Are you sure you would like to clear all of your history?\n\n**This cannot be undone.**",
+                "CLEAR ALL",
+                "Cancel"))
+            .ReturnsAsync(false);
+
+        // Act
+        await context.ViewModel.ClearHistoryCommand.ExecuteAsync(null);
+
+        // Assert
+        context.PopupService.Verify(
+            service => service.DisplayAlertAsync(
+                "Confirm",
+                "Are you sure you would like to clear all of your history?\n\n**This cannot be undone.**",
+                "CLEAR ALL",
+                "Cancel"),
+            Times.Once);
+        context.HistoryService.Verify(service => service.DeleteItemsAsync(It.IsAny<IEnumerable<HistoryEntity>>()), Times.Never);
+    }
+
     private static TestContext CreateContext(TaskCompletionSource<bool>? mainThreadInvocation = null)
     {
         var fileService = new Mock<IFileService>();

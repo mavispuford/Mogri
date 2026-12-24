@@ -155,7 +155,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to load settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load prompt settings. Please try again.");
         }
     }
 
