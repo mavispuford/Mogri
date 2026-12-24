@@ -6,7 +6,6 @@ using Microsoft.Maui.Platform;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using MemoryToolkit.Maui;
-using Mogri.Interfaces.Services;
 #if MAUI_DEVFLOW
 using Microsoft.Maui.DevFlow.Agent;
 #endif
@@ -108,19 +107,7 @@ public static class MauiProgram
         });
 #endif
 
-        var app = builder.Build();
-
-        try
-        {
-            var promptStyleService = app.Services.GetRequiredService<IPromptStyleService>();
-            promptStyleService.SeedDefaultsIfEmptyAsync().GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[PROMPT STYLE SEED] Failed to seed default prompt styles: {ex}");
-        }
-
-        return app;
+        return builder.Build();
     }
 
 }

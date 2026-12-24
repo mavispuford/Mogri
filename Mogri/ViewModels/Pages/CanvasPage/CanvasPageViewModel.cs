@@ -291,15 +291,17 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
 
         CurrentTool = AvailableTools.FirstOrDefault()!;
 
-        SourceBitmap = new SKBitmap(768, 1024);
-        using (var canvas = new SKCanvas(SourceBitmap))
+        var initialBitmap = new SKBitmap(768, 1024);
+        using (var canvas = new SKCanvas(initialBitmap))
         {
             canvas.Clear(SKColors.WhiteSmoke);
         }
 
+        SourceBitmap = initialBitmap;
+
         BoundingBoxSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(
-            SourceBitmap.Width,
-            SourceBitmap.Height,
+            initialBitmap.Width,
+            initialBitmap.Height,
             0f,
             preferDefault: true);
 

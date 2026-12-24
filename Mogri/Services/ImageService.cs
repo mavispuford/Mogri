@@ -272,6 +272,10 @@ public class ImageService : IImageService
             return null;
         }
 
+        using var ownedSmallBitmap = !ReferenceEquals(smallBitmap, bitmap)
+            ? smallBitmap
+            : null;
+
         var width = smallBitmap.Width;
         var height = smallBitmap.Height;
 

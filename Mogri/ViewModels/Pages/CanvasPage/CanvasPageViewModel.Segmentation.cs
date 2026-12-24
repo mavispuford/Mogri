@@ -29,19 +29,31 @@ public partial class CanvasPageViewModel
         }
     }
 
+    private void replaceSegmentationBitmap(SKBitmap? next)
+    {
+        var previous = SegmentationBitmap;
+        if (ReferenceEquals(previous, next))
+        {
+            return;
+        }
+
+        SegmentationBitmap = next;
+        previous?.Dispose();
+    }
+
     private async Task processPaddingUpdatesAsync()
     {
-        var sessionId = _segmentationSessionId;
+        var sessionId = Volatile.Read(ref _segmentationSessionId);
 
         try
         {
-            while (sessionId == _segmentationSessionId)
+            while (sessionId == Volatile.Read(ref _segmentationSessionId))
             {
                 int currentTarget = _targetPadding;
 
                 var updatedBitmap = await _canvasSegmentationCoordinator.ApplyPaddingAsync(currentTarget);
 
-                if (sessionId != _segmentationSessionId)
+                if (sessionId != Volatile.Read(ref _segmentationSessionId))
                 {
                     updatedBitmap?.Dispose();
                     break;
@@ -49,8 +61,7 @@ public partial class CanvasPageViewModel
 
                 if (updatedBitmap != null)
                 {
-                    SegmentationBitmap?.Dispose();
-                    SegmentationBitmap = updatedBitmap;
+                    replaceSegmentationBitmap(updatedBitmap);
                 }
 
                 if (_targetPadding == currentTarget)
@@ -67,7 +78,7 @@ public partial class CanvasPageViewModel
 
     private async Task updateSegmentationImageAsync(SKBitmap bitmap)
     {
-        _segmentationSessionId++;
+        Interlocked.Increment(ref _segmentationSessionId);
         await _canvasSegmentationCoordinator.SetImageAsync(bitmap);
     }
 
@@ -104,7 +115,7 @@ public partial class CanvasPageViewModel
         try
         {
             IsBusy = true;
-            _segmentationSessionId++;
+            Interlocked.Increment(ref _segmentationSessionId);
 
             var segmentationResult = await _canvasSegmentationCoordinator.DoSegmentationAsync(new CanvasSegmentationRequest
             {
@@ -116,8 +127,7 @@ public partial class CanvasPageViewModel
 
             if (segmentationResult != null)
             {
-                SegmentationBitmap?.Dispose();
-                SegmentationBitmap = segmentationResult.SegmentationBitmap;
+                replaceSegmentationBitmap(segmentationResult.SegmentationBitmap);
             }
         }
         catch (Exception ex)
@@ -142,7 +152,7 @@ public partial class CanvasPageViewModel
         try
         {
             IsBusy = true;
-            _segmentationSessionId++;
+            Interlocked.Increment(ref _segmentationSessionId);
 
             var invertResult = await _canvasSegmentationCoordinator.InvertMaskAsync(new CanvasSegmentationInvertRequest
             {
@@ -153,9 +163,7 @@ public partial class CanvasPageViewModel
 
             if (invertResult != null)
             {
-                var oldBitmap = SegmentationBitmap;
-                SegmentationBitmap = invertResult.SegmentationBitmap;
-                oldBitmap?.Dispose();
+                replaceSegmentationBitmap(invertResult.SegmentationBitmap);
             }
         }
         catch (Exception ex)
@@ -215,9 +223,8 @@ public partial class CanvasPageViewModel
     [RelayCommand]
     private void ClearSegmentationMask()
     {
-        _segmentationSessionId++;
-        SegmentationBitmap?.Dispose();
-        SegmentationBitmap = null;
+        Interlocked.Increment(ref _segmentationSessionId);
+        replaceSegmentationBitmap(null);
         _canvasSegmentationCoordinator.Reset();
     }
 

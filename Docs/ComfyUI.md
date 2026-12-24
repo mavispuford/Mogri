@@ -13,7 +13,7 @@ This page describes the ComfyUI-specific setup, supported features, resource dis
 
 For the network configuration details on the ComfyUI side, see the [ComfyUI LAN guide](https://comfyui-wiki.com/en/faq/how-to-access-comfyui-on-lan).
 
-Mogri can also send an optional custom authentication header to a local ComfyUI server. Comfy Cloud uses the API key configured for the Comfy Cloud backend.
+Mogri can also send an optional custom authentication header to a local ComfyUI server. Comfy Cloud uses the API key configured for the Comfy Cloud backend. Connection settings are saved per backend, and sensitive credentials (custom auth header values and Comfy Cloud API keys) are stored in platform secure storage and isolated to their respective backend.
 
 ## Supported Workflows
 

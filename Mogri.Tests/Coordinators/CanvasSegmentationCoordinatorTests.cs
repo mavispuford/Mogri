@@ -208,6 +208,157 @@ public class CanvasSegmentationCoordinatorTests
         canvasBitmapService.Verify(service => service.ApplyMaskPadding(It.IsAny<SKBitmap>(), 3), Times.Once);
     }
 
+    [Fact]
+    public async Task InvertMaskAsync_WithExistingMask_InvertsAndReturnsPaddedMask()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var initialMask = CreateBitmap(SKColors.Red);
+        using var invertedMask = CreateBitmap(SKColors.Blue);
+
+        segmentationService
+            .Setup(service => service.InvertMask(It.IsAny<SKBitmap>()))
+            .Returns(() => invertedMask.Copy());
+
+        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var request = new CanvasSegmentationInvertRequest
+        {
+            CurrentSegmentationBitmap = initialMask,
+            Padding = 0
+        };
+
+        // Act
+        var result = await coordinator.InvertMaskAsync(request);
+
+        // Assert
+        Assert.NotNull(result);
+        using var resultBitmap = result!.SegmentationBitmap;
+        Assert.Equal(SKColors.Blue, resultBitmap.GetPixel(0, 0));
+        segmentationService.Verify(service => service.Reset(), Times.Once);
+    }
+
+    [Fact]
+    public async Task InvertMaskAsync_WhenServiceReturnsNull_ReturnsNull()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var currentMask = CreateBitmap(SKColors.Red);
+
+        segmentationService
+            .Setup(service => service.InvertMask(It.IsAny<SKBitmap>()))
+            .Returns((SKBitmap)null!);
+
+        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var request = new CanvasSegmentationInvertRequest
+        {
+            CurrentSegmentationBitmap = currentMask,
+            Padding = 0
+        };
+
+        // Act
+        var result = await coordinator.InvertMaskAsync(request);
+
+        // Assert
+        Assert.Null(result);
+        segmentationService.Verify(service => service.Reset(), Times.Once);
+    }
+
+    [Fact]
+    public async Task InvertMaskAsync_WhenResetRacesWithInvert_DoesNotThrow()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var currentMask = CreateBitmap(SKColors.Red);
+        using var invertedMask = CreateBitmap(SKColors.Blue);
+
+        segmentationService
+            .Setup(service => service.InvertMask(It.IsAny<SKBitmap>()))
+            .Returns(() => invertedMask.Copy());
+
+        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var request = new CanvasSegmentationInvertRequest
+        {
+            CurrentSegmentationBitmap = currentMask,
+            Padding = 0
+        };
+
+        // Act
+        CanvasSegmentationMaskUpdateResult? result = null;
+        var exception = await Record.ExceptionAsync(async () =>
+        {
+            var invertTask = coordinator.InvertMaskAsync(request);
+            coordinator.Reset();
+            result = await invertTask;
+        });
+
+        // Assert
+        Assert.Null(exception);
+        result?.SegmentationBitmap.Dispose();
+    }
+
+    [Fact]
+    public async Task Dispose_CancelsActiveSetImageAndClearsCachedMask()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var bitmap = CreateBitmap(SKColors.Red);
+        using var deltaMask = CreateMaskBitmap();
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capturedToken = CancellationToken.None;
+
+        segmentationService
+            .Setup(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns<SKBitmap, CancellationToken>(async (_, token) =>
+            {
+                capturedToken = token;
+                started.TrySetResult(true);
+                await release.Task;
+                return true;
+            });
+
+        segmentationService
+            .Setup(service => service.DoSegmentation(It.IsAny<SKPoint[]>(), false))
+            .ReturnsAsync(deltaMask.Copy());
+
+        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var setImageTask = coordinator.SetImageAsync(bitmap);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        coordinator.Dispose();
+        release.TrySetResult(true);
+        await setImageTask;
+        var paddedAfterDispose = await coordinator.ApplyPaddingAsync(2);
+
+        // Assert
+        Assert.True(capturedToken.IsCancellationRequested);
+        Assert.Null(paddedAfterDispose);
+    }
+
+    [Fact]
+    public async Task InvertMaskAsync_AfterDispose_ReturnsNull()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        coordinator.Dispose();
+
+        // Act
+        var result = await coordinator.InvertMaskAsync(new CanvasSegmentationInvertRequest
+        {
+            SourceImageInfo = new SKImageInfo(2, 2)
+        });
+
+        // Assert
+        Assert.Null(result);
+    }
+
     private static SKBitmap CreateBitmap(SKColor color)
     {
         var bitmap = new SKBitmap(2, 2);

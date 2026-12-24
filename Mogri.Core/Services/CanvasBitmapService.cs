@@ -53,8 +53,11 @@ public sealed class CanvasBitmapService : ICanvasBitmapService
         {
             canvas.Clear(SKColors.Transparent);
 
-            using var paint = new SKPaint();
-            paint.ColorFilter = SKColorFilter.CreateBlendMode(SKColors.White, SKBlendMode.SrcIn);
+            using var colorFilter = SKColorFilter.CreateBlendMode(SKColors.White, SKBlendMode.SrcIn);
+            using var paint = new SKPaint
+            {
+                ColorFilter = colorFilter
+            };
             canvas.DrawBitmap(segmentationBitmap, 0, 0, SKSamplingOptions.Default, paint);
         }
 

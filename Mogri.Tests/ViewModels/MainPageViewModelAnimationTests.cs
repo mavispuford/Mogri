@@ -27,6 +27,7 @@ public class MainPageViewModelAnimationTests
         var hapticsService = new Mock<IHapticsService>();
         var navigationService = CreateNavigationService();
         var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
 
         imageGenerationCoordinator.SetupGet(coordinator => coordinator.Initialized).Returns(true);
         generationTaskCoordinator.SetupGet(coordinator => coordinator.IsRunning).Returns(false);
@@ -47,7 +48,8 @@ public class MainPageViewModelAnimationTests
             toastService.Object,
             hapticsService.Object,
             navigationService.Object,
-            loadingCoordinator.Object);
+            loadingCoordinator.Object,
+            connectionSettingsService.Object);
 
         // Act
         await viewModel.OnNavigatedToAsync();

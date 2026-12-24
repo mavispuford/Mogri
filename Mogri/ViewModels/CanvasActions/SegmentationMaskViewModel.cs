@@ -7,15 +7,30 @@ using System.Text.Json.Serialization;
 
 namespace Mogri.ViewModels;
 
+/// <summary>
+/// Canvas action view model representing a bitmap-backed segmentation mask layer.
+/// </summary>
 public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBitmapMaskAction
 {
     [ObservableProperty]
     [property: JsonIgnore]
     public partial SKBitmap? Bitmap { get; set; }
 
+    partial void OnBitmapChanged(SKBitmap? oldValue, SKBitmap? newValue)
+    {
+        if (!ReferenceEquals(oldValue, newValue))
+        {
+            oldValue?.Dispose();
+        }
+    }
+
     public byte[]? BitmapBytes
     {
-        get => Bitmap?.Encode(SKEncodedImageFormat.Png, 100).ToArray();
+        get
+        {
+            using var data = Bitmap?.Encode(SKEncodedImageFormat.Png, 100);
+            return data?.ToArray();
+        }
         set
         {
             if (value != null)
@@ -75,5 +90,13 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
         };
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            Bitmap = null;
+        }
 
+        base.Dispose(disposing);
+    }
 }

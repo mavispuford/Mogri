@@ -99,8 +99,11 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
 
     private static void DrawBitmapMask(SKCanvas canvas, SKBitmap bitmap, int width, int height)
     {
-        using var paint = new SKPaint();
-        paint.ColorFilter = SKColorFilter.CreateBlendMode(SKColors.White, SKBlendMode.SrcIn);
+        using var colorFilter = SKColorFilter.CreateBlendMode(SKColors.White, SKBlendMode.SrcIn);
+        using var paint = new SKPaint
+        {
+            ColorFilter = colorFilter
+        };
 
         canvas.DrawBitmap(bitmap, new SKRect(0, 0, width, height), SKSamplingOptions.Default, paint);
     }

@@ -58,11 +58,9 @@ public partial class CanvasPageViewModel
         }
 
         var snapshotId = await pushSnapshotAsync("To Canvas", false);
-        var oldBitmap = SourceBitmap;
 
         PreserveZoomOnNextBitmapChange = true;
-        SourceBitmap = resultBitmap;
-        oldBitmap?.Dispose();
+        replaceSourceBitmap(resultBitmap);
 
         if (resolveTextLayers)
         {
@@ -90,7 +88,6 @@ public partial class CanvasPageViewModel
         var targetRect = getCanvasResultTargetRect();
 
         var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, stitchBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
-        var oldBitmap = SourceBitmap;
 
         if (snapshotId != null)
         {
@@ -98,11 +95,7 @@ public partial class CanvasPageViewModel
         }
 
         PreserveZoomOnNextBitmapChange = true;
-        SourceBitmap = finalBitmap;
-        if (!ReferenceEquals(oldBitmap, finalBitmap))
-        {
-            oldBitmap?.Dispose();
-        }
+        replaceSourceBitmap(finalBitmap);
 
         if (resolveTextLayers)
         {

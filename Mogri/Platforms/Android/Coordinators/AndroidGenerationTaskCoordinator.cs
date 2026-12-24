@@ -3,6 +3,7 @@ using Android.Content.PM;
 using Android.OS;
 using AndroidX.Core.Content;
 using CommunityToolkit.Mvvm.Messaging;
+using Microsoft.Extensions.Logging;
 using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
@@ -18,13 +19,17 @@ namespace Mogri.Platforms.Android.Coordinators;
 /// </summary>
 public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
 {
+    private static readonly long WakeLockTimeoutMs = (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+
     private readonly IImageGenerationCoordinator _imageGenerationService;
     private readonly IFileService _fileService;
     private readonly IImageService _imageService;
+    private readonly ILogger<AndroidGenerationTaskCoordinator> _logger;
+    private readonly object _ctsLock = new();
     private CancellationTokenSource? _cts;
     private PowerManager.WakeLock? _wakeLock;
     private DateTime _lastNotificationUpdate = DateTime.MinValue;
-    private bool _isAppInForeground = true;
+    private volatile bool _isAppInForeground = true;
     private float _currentProgress;
 
     public bool IsRunning { get; private set; }
@@ -36,45 +41,35 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
     public AndroidGenerationTaskCoordinator(
         IImageGenerationCoordinator imageGenerationService,
         IFileService fileService,
-        IImageService imageService)
+        IImageService imageService,
+        ILogger<AndroidGenerationTaskCoordinator> logger)
     {
         _imageGenerationService = imageGenerationService;
         _fileService = fileService;
         _imageService = imageService;
+        _logger = logger;
 
         WeakReferenceMessenger.Default.Register<AppLifecycleMessage>(this, (r, m) =>
         {
             _isAppInForeground = m.Value;
-            if (IsRunning)
-            {
-                if (_isAppInForeground)
-                {
-                    AndroidGenerationForegroundService.Instance?.StopForegroundService(true);
-                }
-                else
-                {
-                    StartForegroundServiceIfRunning();
-                }
-            }
         });
     }
 
-    private async void StartForegroundServiceIfRunning()
+    private void startForegroundService()
     {
-        if (!IsRunning)
+        var hasNotificationPermission = !OperatingSystem.IsAndroidVersionAtLeast(33) ||
+            ContextCompat.CheckSelfPermission(Application.Context, "android.permission.POST_NOTIFICATIONS") == Permission.Granted;
+
+        if (!hasNotificationPermission)
         {
             return;
         }
 
-        var hasNotificationPermission = true;
-        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu)
-        {
-            hasNotificationPermission = ContextCompat.CheckSelfPermission(Application.Context, "android.permission.POST_NOTIFICATIONS") == Permission.Granted;
-        }
+        AndroidGenerationForegroundService.BeginGenerationSession();
 
-        if (hasNotificationPermission)
+        try
         {
-            var intent = new Intent(Application.Context, typeof(AndroidGenerationForegroundService));
+            using var intent = new Intent(Application.Context, typeof(AndroidGenerationForegroundService));
             if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
             {
                 Application.Context.StartForegroundService(intent);
@@ -83,67 +78,79 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
             {
                 Application.Context.StartService(intent);
             }
-
-            var retries = 0;
-            while (AndroidGenerationForegroundService.Instance == null && retries < 10)
-            {
-                await Task.Delay(100);
-                retries++;
-            }
-
-            if (AndroidGenerationForegroundService.Instance != null)
-            {
-                if (_isAppInForeground || !IsRunning)
-                {
-                    AndroidGenerationForegroundService.Instance.StopForegroundService(true);
-                }
-                else
-                {
-                    AndroidGenerationForegroundService.Instance.UpdateProgress(_currentProgress);
-                }
-            }
+        }
+        catch (Exception ex) when (OperatingSystem.IsAndroidVersionAtLeast(31) && ex is global::Android.App.ForegroundServiceStartNotAllowedException)
+        {
+            _logger.LogWarning(ex, "Android blocked starting the generation foreground service.");
+            AndroidGenerationForegroundService.RequestStop(removeNotification: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to start generation foreground service.");
+            AndroidGenerationForegroundService.RequestStop(removeNotification: true);
         }
     }
 
     public Task StartAsync(GenerationTaskRequest request)
     {
-        if (IsRunning)
+        CancellationTokenSource cts;
+        lock (_ctsLock)
         {
-            return Task.CompletedTask;
+            if (IsRunning)
+            {
+                return Task.CompletedTask;
+            }
+
+            IsRunning = true;
+            _currentProgress = 0f;
+            cts = new CancellationTokenSource();
+            _cts = cts;
         }
 
-        IsRunning = true;
-        _currentProgress = 0f;
-        _cts = new CancellationTokenSource();
         var syncContext = SynchronizationContext.Current;
 
-        var powerManager = (PowerManager?)Application.Context.GetSystemService(Context.PowerService);
-        _wakeLock = powerManager?.NewWakeLock(WakeLockFlags.Partial, "Mogri::GenerationWakeLock");
-        _wakeLock?.Acquire();
-
-        if (!_isAppInForeground)
+        try
         {
-            StartForegroundServiceIfRunning();
-        }
+            var powerManager = (PowerManager?)Application.Context.GetSystemService(Context.PowerService);
+            _wakeLock = powerManager?.NewWakeLock(WakeLockFlags.Partial, "Mogri::GenerationWakeLock");
+            _wakeLock?.SetReferenceCounted(false);
+            _wakeLock?.Acquire(WakeLockTimeoutMs);
 
-        _ = Task.Run(async () => await RunGenerationLoopAsync(request, syncContext));
+            startForegroundService();
+
+            _ = Task.Run(async () => await RunGenerationLoopAsync(request, cts, syncContext));
+        }
+        catch
+        {
+            releaseAndDisposeWakeLock();
+            AndroidGenerationForegroundService.RequestStop(removeNotification: true);
+
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                if (ReferenceEquals(_cts, cts))
+                {
+                    _cts = null;
+                }
+            }
+
+            cts.Dispose();
+            throw;
+        }
 
         return Task.CompletedTask;
     }
 
-    private async Task RunGenerationLoopAsync(GenerationTaskRequest request, SynchronizationContext? syncContext)
+    private async Task RunGenerationLoopAsync(GenerationTaskRequest request, CancellationTokenSource cts, SynchronizationContext? syncContext)
     {
         var result = new GenerationTaskResult { Success = true };
         var imageNumber = 1;
+        var wasCancelled = false;
+        string? failureMessage = null;
 
         try
         {
-            if (_cts == null)
-            {
-                return;
-            }
-
-            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, _cts.Token))
+            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, cts.Token))
             {
                 if (response.ResponseObject is ProgressResponse progressResponse)
                 {
@@ -193,46 +200,68 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
                     UpdateNotificationProgress(_currentProgress);
                 }
             }
-
-            var service = AndroidGenerationForegroundService.Instance;
-            if (service != null)
-            {
-                service.ShowCompleted(result.Images.Count);
-            }
         }
         catch (System.OperationCanceledException)
         {
+            wasCancelled = true;
             result.Success = false;
             result.ErrorMessage = "Generation cancelled.";
         }
         catch (Exception ex)
         {
+            failureMessage = ex.Message;
             result.Success = false;
             result.ErrorMessage = ex.Message;
-
-            var service = AndroidGenerationForegroundService.Instance;
-            if (service != null)
-            {
-                service.ShowFailed(ex.Message);
-            }
         }
         finally
         {
-            IsRunning = false;
-            LastResult = result;
+            releaseAndDisposeWakeLock();
 
+            if (!_isAppInForeground && !wasCancelled && result.Success)
+            {
+                AndroidGenerationForegroundService.RequestStopWithCompleted(result.Images.Count);
+            }
+            else if (!_isAppInForeground && !wasCancelled)
+            {
+                AndroidGenerationForegroundService.RequestStopWithFailed(failureMessage ?? result.ErrorMessage ?? "Unknown error");
+            }
+            else
+            {
+                AndroidGenerationForegroundService.RequestStop(removeNotification: true);
+            }
+
+            CancellationTokenSource? ctsToDispose;
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                LastResult = result;
+                ctsToDispose = _cts;
+                _cts = null;
+            }
+
+            ctsToDispose?.Dispose();
+
+            RaiseCompleted(syncContext, result);
+        }
+    }
+
+    private void releaseAndDisposeWakeLock()
+    {
+        try
+        {
             if (_wakeLock?.IsHeld == true)
             {
                 _wakeLock.Release();
             }
-
-            var removeNotification = result.ErrorMessage == "Generation cancelled.";
-            AndroidGenerationForegroundService.Instance?.StopForegroundService(removeNotification);
-
-            _cts?.Dispose();
-            _cts = null;
-
-            RaiseCompleted(syncContext, result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to release generation wake lock.");
+        }
+        finally
+        {
+            _wakeLock?.Dispose();
+            _wakeLock = null;
         }
     }
 
@@ -243,26 +272,36 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
 
     private void UpdateNotificationProgress(float progress)
     {
-        var service = AndroidGenerationForegroundService.Instance;
-        if (service == null)
-        {
-            return;
-        }
-
         var now = DateTime.Now;
         if ((now - _lastNotificationUpdate).TotalMilliseconds > 500 || progress >= 1.0f)
         {
-            service.UpdateProgress(progress);
+            AndroidGenerationForegroundService.RequestUpdateProgress(progress);
             _lastNotificationUpdate = now;
         }
     }
 
-    public Task CancelAsync()
+    public async Task CancelAsync()
     {
-        _cts?.Cancel();
-        _imageGenerationService.CancelAsync();
+        lock (_ctsLock)
+        {
+            try
+            {
+                _cts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore cancellation racing with loop disposal.
+            }
+        }
 
-        return Task.CompletedTask;
+        try
+        {
+            await _imageGenerationService.CancelAsync();
+        }
+        catch
+        {
+            // Best-effort remote backend cancellation.
+        }
     }
 
     private void RaiseProgressChanged(SynchronizationContext? syncContext, float progress)

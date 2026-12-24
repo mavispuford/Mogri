@@ -1,8 +1,10 @@
 using LiteDB;
 using Moq;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 using Mogri.Services;
+using SkiaSharp;
 using Xunit;
 
 namespace Mogri.Tests.Services;
@@ -114,6 +116,152 @@ public class HistoryServiceTests
         Assert.Empty(hiddenResults);
     }
 
+    [Fact]
+    public async Task InitializeAsync_MigratesAbsolutePathsAndPreservesHiddenStateAcrossContainerChange()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        var oldContainerPath = Path.Combine("/var/mobile/Containers/Data/Application/OLD-UUID/Library/Caches", "vault-image.png");
+        var oldThumbnailPath = Path.Combine("/var/mobile/Containers/Data/Application/OLD-UUID/Library/Caches", $"{Constants.ThumbnailPrefix}vault-image.png");
+        fixture.WritePngFile(fixture.CacheDirectory, "vault-image.png", "secret prompt", "blurry");
+        fixture.Insert(new HistoryEntity
+        {
+            Id = ObjectId.NewObjectId(),
+            ImageFileName = oldContainerPath,
+            ThumbnailFileName = oldThumbnailPath,
+            UserPrompt = "secret prompt",
+            NegativePrompt = "blurry",
+            CreatedAt = DateTime.UtcNow,
+            IsHidden = true
+        });
+        var secondContainerDir = fixture.CreateAlternateCacheDirectory("vault-image.png", "secret prompt", "blurry");
+
+        // Act
+        var migratedChanges = await fixture.Service.InitializeAsync();
+        fixture.Service.Dispose();
+        var secondContainerService = fixture.CreateServiceForCacheDirectory(secondContainerDir);
+        var secondContainerChanges = await secondContainerService.InitializeAsync();
+        var hiddenResults = (await secondContainerService.SearchAsync(string.Empty, 0, 10, isHidden: true)).ToList();
+        var visibleResults = (await secondContainerService.SearchAsync(string.Empty, 0, 10, isHidden: false)).ToList();
+
+        // Assert
+        Assert.True(migratedChanges);
+        Assert.False(secondContainerChanges);
+        Assert.Empty(visibleResults);
+        Assert.Single(hiddenResults);
+        Assert.Equal("vault-image.png", hiddenResults[0].ImageFileName);
+        Assert.Equal($"{Constants.ThumbnailPrefix}vault-image.png", hiddenResults[0].ThumbnailFileName);
+        Assert.True(hiddenResults[0].IsHidden);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_WithDuplicateKeys_DeduplicatesAndPreservesHiddenState()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        fixture.WritePngFile(fixture.CacheDirectory, "dup.png", "dup prompt", string.Empty);
+        var absolutePath = Path.Combine("/old/container/path", "dup.png");
+        fixture.Insert(
+            CreateEntity("dup.png", "dup prompt", false),
+            new HistoryEntity
+            {
+                Id = ObjectId.NewObjectId(),
+                ImageFileName = absolutePath,
+                ThumbnailFileName = Path.Combine("/old/container/path", $"{Constants.ThumbnailPrefix}dup.png"),
+                UserPrompt = "dup prompt",
+                CreatedAt = DateTime.UtcNow,
+                IsHidden = true
+            });
+
+        // Act
+        var hasChanges = await fixture.Service.InitializeAsync();
+        var hiddenResults = (await fixture.Service.SearchAsync(string.Empty, 0, 10, isHidden: true)).ToList();
+        var visibleResults = (await fixture.Service.SearchAsync(string.Empty, 0, 10, isHidden: false)).ToList();
+
+        // Assert
+        Assert.True(hasChanges);
+        Assert.Empty(visibleResults);
+        Assert.Single(hiddenResults);
+        Assert.Equal("dup.png", hiddenResults[0].ImageFileName);
+        Assert.Equal($"{Constants.ThumbnailPrefix}dup.png", hiddenResults[0].ThumbnailFileName);
+        Assert.True(hiddenResults[0].IsHidden);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_WithLegacyDocumentMissingHiddenField_MigratesCleanly()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        fixture.WritePngFile(fixture.CacheDirectory, "legacy-abs.png", "legacy prompt", string.Empty);
+        var oldAbsolutePath = Path.Combine("/old/container/path", "legacy-abs.png");
+        fixture.InsertLegacy(oldAbsolutePath, "legacy prompt");
+
+        // Act
+        var hasChanges = await fixture.Service.InitializeAsync();
+        var visibleResults = (await fixture.Service.SearchAsync(string.Empty, 0, 10)).ToList();
+        var hiddenResults = (await fixture.Service.SearchAsync(string.Empty, 0, 10, isHidden: true)).ToList();
+
+        // Assert
+        Assert.True(hasChanges);
+        Assert.Empty(hiddenResults);
+        Assert.Single(visibleResults);
+        Assert.Equal("legacy-abs.png", visibleResults[0].ImageFileName);
+        Assert.Equal($"{Constants.ThumbnailPrefix}legacy-abs.png", visibleResults[0].ThumbnailFileName);
+        Assert.False(visibleResults[0].IsHidden);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_AddsNewDiskFilesWithRelativeNamesAndPrunesMissing()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        fixture.WritePngFile(fixture.CacheDirectory, "new.png", "a scenic mountain", "blurry");
+        fixture.WritePngFile(fixture.CacheDirectory, $"{Constants.ThumbnailPrefix}new.png", "ignored thumb", string.Empty);
+        fixture.Insert(CreateEntity("missing.png", "gone", false));
+
+        // Act
+        var hasChanges = await fixture.Service.InitializeAsync();
+        var visibleResults = (await fixture.Service.SearchAsync(string.Empty, 0, 10)).ToList();
+
+        // Assert
+        Assert.True(hasChanges);
+        Assert.Single(visibleResults);
+        Assert.Equal("new.png", visibleResults[0].ImageFileName);
+        Assert.Equal($"{Constants.ThumbnailPrefix}new.png", visibleResults[0].ThumbnailFileName);
+        Assert.Equal("a scenic mountain", visibleResults[0].UserPrompt);
+        Assert.Equal("blurry", visibleResults[0].NegativePrompt);
+    }
+
+    [Fact]
+    public async Task ConcurrentOperations_DoNotThrowIOException()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        var seededItems = fixture.SeedFilesAndEntities(6);
+
+        // Act
+        var tasks = BuildConcurrentOperations(fixture.Service, seededItems);
+        var exception = await Record.ExceptionAsync(() => Task.WhenAll(tasks));
+
+        // Assert
+        Assert.Null(exception);
+    }
+
+    private static Task[] BuildConcurrentOperations(HistoryService service, IReadOnlyList<HistoryEntity> seededItems)
+    {
+        return
+        [
+            service.InitializeAsync(),
+            service.InitializeAsync(),
+            service.SearchAsync(string.Empty, 0, 20),
+            service.SearchAsync("prompt", 0, 20),
+            service.SearchAsync(string.Empty, 0, 20, isHidden: true),
+            service.SetItemsHiddenAsync([seededItems[0], seededItems[1]], true),
+            service.SetItemsHiddenAsync([seededItems[2]], false),
+            service.DeleteItemsAsync([seededItems[5]])
+        ];
+    }
+
     private static HistoryServiceFixture CreateFixture()
     {
         return new HistoryServiceFixture();
@@ -125,7 +273,7 @@ public class HistoryServiceTests
         {
             Id = ObjectId.NewObjectId(),
             ImageFileName = fileName,
-            ThumbnailFileName = $"thumbnail-{fileName}",
+            ThumbnailFileName = $"{Constants.ThumbnailPrefix}{fileName}",
             UserPrompt = prompt,
             CreatedAt = DateTime.UtcNow,
             IsHidden = isHidden
@@ -135,28 +283,77 @@ public class HistoryServiceTests
     private sealed class HistoryServiceFixture : IDisposable
     {
         private const string CollectionName = "history";
-        private readonly string databaseDirectory;
+        private readonly string _rootDirectory;
+        private readonly string _databasePath;
+        private readonly List<HistoryService> _services = new();
 
         public HistoryServiceFixture()
         {
-            databaseDirectory = Path.Combine(Path.GetTempPath(), $"mogri-history-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(databaseDirectory);
-            var databasePath = Path.Combine(databaseDirectory, "history.db");
-            Service = new HistoryService(new Mock<IFileService>().Object, databasePath);
+            _rootDirectory = Path.Combine(Path.GetTempPath(), $"mogri-history-{Guid.NewGuid():N}");
+            CacheDirectory = Path.Combine(_rootDirectory, "cache-primary");
+            Directory.CreateDirectory(CacheDirectory);
+            _databasePath = Path.Combine(_rootDirectory, "history.db");
+            Service = CreateServiceForCacheDirectory(CacheDirectory);
         }
+
+        public string CacheDirectory { get; }
 
         public HistoryService Service { get; }
 
+        public HistoryService CreateServiceForCacheDirectory(string cacheDirectory)
+        {
+            var service = new HistoryService(new Mock<IFileService>().Object, _databasePath, cacheDirectory);
+            _services.Add(service);
+            return service;
+        }
+
+        public string CreateAlternateCacheDirectory(string fileName, string prompt, string negativePrompt)
+        {
+            var dir = Path.Combine(_rootDirectory, $"cache-alt-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            WritePngFile(dir, fileName, prompt, negativePrompt);
+            return dir;
+        }
+
+        public void WritePngFile(string directory, string fileName, string prompt, string negativePrompt)
+        {
+            using var bitmap = new SKBitmap(1, 1);
+            using var image = SKImage.FromBitmap(bitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            var settings = new PromptSettings
+            {
+                Prompt = prompt,
+                NegativePrompt = negativePrompt
+            };
+            var pngWithMetadata = PngMetadataHelper.WriteSettings(data.ToArray(), settings);
+            File.WriteAllBytes(Path.Combine(directory, fileName), pngWithMetadata);
+        }
+
+        public List<HistoryEntity> SeedFilesAndEntities(int count)
+        {
+            var entities = new List<HistoryEntity>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var fileName = $"concurrent-{i}.png";
+                var prompt = $"prompt {i}";
+                WritePngFile(CacheDirectory, fileName, prompt, string.Empty);
+                entities.Add(CreateEntity(fileName, prompt, false));
+            }
+
+            Insert(entities.ToArray());
+            return entities;
+        }
+
         public void Insert(params HistoryEntity[] items)
         {
-            using var database = new LiteDatabase(Path.Combine(databaseDirectory, "history.db"));
+            using var database = new LiteDatabase(_databasePath);
             var collection = database.GetCollection<HistoryEntity>(CollectionName);
             collection.InsertBulk(items);
         }
 
         public void InsertLegacy(string fileName, string prompt)
         {
-            using var database = new LiteDatabase(Path.Combine(databaseDirectory, "history.db"));
+            using var database = new LiteDatabase(_databasePath);
             var collection = database.GetCollection(CollectionName);
             collection.Insert(new BsonDocument
             {
@@ -170,16 +367,21 @@ public class HistoryServiceTests
 
         public void EnsureHiddenIndex()
         {
-            using var database = new LiteDatabase(Path.Combine(databaseDirectory, "history.db"));
+            using var database = new LiteDatabase(_databasePath);
             var collection = database.GetCollection<HistoryEntity>(CollectionName);
             collection.EnsureIndex(x => x.IsHidden);
         }
 
         public void Dispose()
         {
-            if (Directory.Exists(databaseDirectory))
+            foreach (var service in _services)
             {
-                Directory.Delete(databaseDirectory, recursive: true);
+                service.Dispose();
+            }
+
+            if (Directory.Exists(_rootDirectory))
+            {
+                Directory.Delete(_rootDirectory, recursive: true);
             }
         }
     }

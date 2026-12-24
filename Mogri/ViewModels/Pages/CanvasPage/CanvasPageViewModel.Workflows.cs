@@ -176,11 +176,9 @@ public partial class CanvasPageViewModel
             {
                 await _mainThreadService.InvokeOnMainThreadAsync(() =>
                 {
-                    var oldBitmap = SourceBitmap;
-                    SourceBitmap = flattenResult.MergedBitmap;
-                    oldBitmap?.Dispose();
+                    replaceSourceBitmap(flattenResult.MergedBitmap);
 
-                    CanvasActions.Clear();
+                    clearCanvasActions();
                     TextElements.Clear();
                     ClearSegmentationMask();
 
@@ -353,7 +351,7 @@ public partial class CanvasPageViewModel
                 }
 
                 PreserveZoomOnNextBitmapChange = true;
-                SourceBitmap = patchResult.PatchedBitmap;
+                replaceSourceBitmap(patchResult.PatchedBitmap);
             }
         }
         catch (Exception ex)
@@ -396,13 +394,13 @@ public partial class CanvasPageViewModel
                     ClearSegmentationMask();
                     await clearAllActionsAndHistoryAsync();
 
-                    SourceBitmap?.Dispose();
-                    SourceBitmap = new SKBitmap((int)width, (int)height);
-                    using (var canvas = new SKCanvas(SourceBitmap))
+                    var blankBitmap = new SKBitmap((int)width, (int)height);
+                    using (var canvas = new SKCanvas(blankBitmap))
                     {
                         canvas.Clear(SKColors.WhiteSmoke);
                     }
-                    OnPropertyChanged(nameof(SourceBitmap));
+
+                    replaceSourceBitmap(blankBitmap);
                 }
             }
         }
@@ -424,13 +422,13 @@ public partial class CanvasPageViewModel
                     result.TryGetValue(NavigationParams.Height, out var heightParam) &&
                     double.TryParse(heightParam.ToString(), out var height))
                 {
-                    ClearSegmentationMask();
-                    await clearAllActionsAndHistoryAsync();
-
                     var resized = sourceBitmap.Resize(new SKImageInfo((int)width, (int)height), new SKSamplingOptions(SKCubicResampler.Mitchell));
-                    SourceBitmap?.Dispose();
-                    SourceBitmap = resized;
-                    OnPropertyChanged(nameof(SourceBitmap));
+                    if (resized != null)
+                    {
+                        ClearSegmentationMask();
+                        await clearAllActionsAndHistoryAsync();
+                        replaceSourceBitmap(resized);
+                    }
                 }
             }
         }

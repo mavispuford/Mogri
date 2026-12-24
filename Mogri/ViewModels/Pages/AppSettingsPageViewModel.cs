@@ -1,19 +1,27 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
-using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
+using Mogri.Models;
 
 namespace Mogri.ViewModels;
 
-internal partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageViewModel
+/// <summary>
+/// ViewModel for configuring per-backend connection URLs and credentials.
+/// </summary>
+public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageViewModel
 {
     private readonly IBackendRegistry _backendRegistry;
+    private readonly IBackendConnectionSettingsService _connectionSettingsService;
     private readonly IPopupService _popupService;
+    private readonly Dictionary<string, BackendConnectionSettings> _initialSettingsByBackend = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BackendConnectionSettings> _draftSettingsByBackend = new(StringComparer.Ordinal);
+    private bool _isLoaded;
 
     [ObservableProperty]
-    public partial string ServerUrl { get; set; }
+    public partial string ServerUrl { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial IReadOnlyList<string> AvailableBackends { get; set; }
@@ -21,36 +29,61 @@ internal partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPag
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsComfyCloudSelected))]
     [NotifyPropertyChangedFor(nameof(IsServerUrlVisible))]
-    public partial string SelectedBackend { get; set; }
+    public partial string SelectedBackend { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string ComfyCloudApiKey { get; set; }
+    public partial string ComfyCloudApiKey { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string CustomAuthHeaderName { get; set; }
+    public partial string CustomAuthHeaderName { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string CustomAuthHeaderValue { get; set; }
+    public partial string CustomAuthHeaderValue { get; set; } = string.Empty;
 
-    public bool IsComfyCloudSelected => SelectedBackend == "Comfy Cloud";
-    public bool IsServerUrlVisible => SelectedBackend != "Comfy Cloud";
+    public bool IsComfyCloudSelected => BackendConnectionHelper.IsComfyCloudBackend(SelectedBackend);
+    public bool IsServerUrlVisible => !IsComfyCloudSelected;
 
     public AppSettingsPageViewModel(
         ILoadingCoordinator loadingCoordinator,
         IBackendRegistry backendRegistry,
+        IBackendConnectionSettingsService connectionSettingsService,
         IPopupService popupService,
         INavigationService navigationService) : base(loadingCoordinator, navigationService)
     {
         _backendRegistry = backendRegistry ?? throw new ArgumentNullException(nameof(backendRegistry));
+        _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
-        
-        ServerUrl = Preferences.Default.Get(Constants.PreferenceKeys.ServerUrl, string.Empty);
-        ComfyCloudApiKey = Preferences.Default.Get(Constants.PreferenceKeys.ComfyCloudApiKey, string.Empty);
-        CustomAuthHeaderName = Preferences.Default.Get(Constants.PreferenceKeys.AuthHeaderName, string.Empty);
-        CustomAuthHeaderValue = Preferences.Default.Get(Constants.PreferenceKeys.AuthHeaderValue, string.Empty);
 
         AvailableBackends = _backendRegistry.GetAllBackends().Select(b => b.Name).ToList();
-        SelectedBackend = Preferences.Default.Get(Constants.PreferenceKeys.SelectedBackend, AvailableBackends.FirstOrDefault() ?? "SD Forge Neo");
+        SelectedBackend = _connectionSettingsService.GetSelectedBackend(
+            AvailableBackends.FirstOrDefault() ?? Constants.BackendNames.SdForgeNeo);
+    }
+
+    public override async Task OnNavigatedToAsync()
+    {
+        await base.OnNavigatedToAsync();
+
+        if (_isLoaded)
+        {
+            return;
+        }
+
+        await loadAllSettingsAsync();
+    }
+
+    partial void OnSelectedBackendChanged(string oldValue, string newValue)
+    {
+        if (!_isLoaded)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(oldValue))
+        {
+            saveFieldsToDraft(oldValue);
+        }
+
+        loadFieldsFromDraft(newValue);
     }
 
     [RelayCommand]
@@ -62,39 +95,86 @@ internal partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPag
     [RelayCommand]
     private async Task ConfirmSettings()
     {
-        // Allow empty URL
-        Preferences.Default.Set(Constants.PreferenceKeys.ServerUrl, ServerUrl);
-
-        if (!IsComfyCloudSelected)
+        if (!_isLoaded && !await loadAllSettingsAsync())
         {
-            ComfyCloudApiKey = string.Empty;
+            return;
         }
-
-        if (!IsServerUrlVisible)
-        {
-            CustomAuthHeaderName = string.Empty;
-            CustomAuthHeaderValue = string.Empty;
-        }
-
-        // Allow empty ComfyCloudApiKey
-        Preferences.Default.Set(Constants.PreferenceKeys.ComfyCloudApiKey, ComfyCloudApiKey);
-        Preferences.Default.Set(Constants.PreferenceKeys.AuthHeaderName, CustomAuthHeaderName);
-        Preferences.Default.Set(Constants.PreferenceKeys.AuthHeaderValue, CustomAuthHeaderValue);
 
         if (!string.IsNullOrEmpty(SelectedBackend))
         {
-            Preferences.Default.Set(Constants.PreferenceKeys.SelectedBackend, SelectedBackend);
+            saveFieldsToDraft(SelectedBackend);
+        }
+
+        var backendsToValidate = new List<string>();
+        if (!string.IsNullOrEmpty(SelectedBackend))
+        {
+            backendsToValidate.Add(SelectedBackend);
+        }
+
+        foreach (var (backendName, draft) in _draftSettingsByBackend)
+        {
+            if (string.Equals(backendName, SelectedBackend, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var initial = _initialSettingsByBackend.GetValueOrDefault(backendName) ?? new BackendConnectionSettings();
+            if (!draft.IsEquivalentTo(initial))
+            {
+                backendsToValidate.Add(backendName);
+            }
+        }
+
+        foreach (var backendName in backendsToValidate)
+        {
+            var draft = getOrCreateDraft(backendName);
+            if (!BackendConnectionHelper.TryValidateConnectionSettings(backendName, draft, out var errorMessage))
+            {
+                var displayMessage = string.Equals(backendName, SelectedBackend, StringComparison.Ordinal)
+                    ? errorMessage ?? "Please check your connection settings."
+                    : $"{backendName}: {errorMessage ?? "Please check your connection settings."}";
+
+                await _popupService.DisplayAlertAsync("Invalid Settings", displayMessage, "OK");
+                return;
+            }
+        }
+
+        try
+        {
+            foreach (var (backendName, draft) in _draftSettingsByBackend)
+            {
+                var initial = _initialSettingsByBackend.GetValueOrDefault(backendName) ?? new BackendConnectionSettings();
+                if (!draft.IsEquivalentTo(initial))
+                {
+                    await _connectionSettingsService.SaveSettingsAsync(backendName, draft.Clone());
+                    _initialSettingsByBackend[backendName] = draft.Clone();
+                }
+            }
+
+            if (!string.IsNullOrEmpty(SelectedBackend))
+            {
+                _connectionSettingsService.SetSelectedBackend(SelectedBackend);
+            }
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayAlertAsync("Save Error", $"Failed to save connection settings: {ex.Message}", "OK");
+            return;
         }
 
         var parameters = new Dictionary<string, object> { { NavigationParams.ForceReinitialize, true } };
-
         await NavigationService.GoBackAsync(parameters);
     }
 
     [RelayCommand]
     private async Task ResetValues()
     {
-        var result = await _popupService.DisplayAlertAsync("Confirm Reset", "Are you sure you would like to reset back to defaults?", "RESET", "Cancel");
+        var backendLabel = string.IsNullOrWhiteSpace(SelectedBackend) ? "this backend" : SelectedBackend;
+        var result = await _popupService.DisplayAlertAsync(
+            "Confirm Reset",
+            $"Are you sure you would like to reset settings for {backendLabel}?",
+            "RESET",
+            "Cancel");
 
         if (!result)
         {
@@ -106,7 +186,82 @@ internal partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPag
         CustomAuthHeaderName = string.Empty;
         CustomAuthHeaderValue = string.Empty;
 
-        SelectedBackend = AvailableBackends.FirstOrDefault() ?? "SD Forge Neo";
+        if (!string.IsNullOrEmpty(SelectedBackend))
+        {
+            _draftSettingsByBackend[SelectedBackend] = new BackendConnectionSettings();
+        }
     }
 
+    private async Task<bool> loadAllSettingsAsync()
+    {
+        try
+        {
+            var backendsToLoad = new List<string>(AvailableBackends);
+            if (!string.IsNullOrEmpty(SelectedBackend)
+                && !backendsToLoad.Contains(SelectedBackend, StringComparer.Ordinal))
+            {
+                backendsToLoad.Add(SelectedBackend);
+            }
+
+            foreach (var backendName in backendsToLoad)
+            {
+                var settings = await _connectionSettingsService.GetSettingsAsync(backendName);
+                _initialSettingsByBackend[backendName] = settings.Clone();
+                _draftSettingsByBackend[backendName] = settings.Clone();
+            }
+
+            _isLoaded = true;
+            loadFieldsFromDraft(SelectedBackend);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayAlertAsync("Load Error", $"Failed to load connection settings: {ex.Message}", "OK");
+            return false;
+        }
+    }
+
+    private void saveFieldsToDraft(string backendName)
+    {
+        var draft = getOrCreateDraft(backendName);
+        if (BackendConnectionHelper.IsComfyCloudBackend(backendName))
+        {
+            draft.ComfyCloudApiKey = ComfyCloudApiKey;
+        }
+        else
+        {
+            draft.ServerUrl = ServerUrl;
+            draft.AuthHeaderName = CustomAuthHeaderName;
+            draft.AuthHeaderValue = CustomAuthHeaderValue;
+        }
+    }
+
+    private void loadFieldsFromDraft(string backendName)
+    {
+        if (string.IsNullOrEmpty(backendName))
+        {
+            ServerUrl = string.Empty;
+            CustomAuthHeaderName = string.Empty;
+            CustomAuthHeaderValue = string.Empty;
+            ComfyCloudApiKey = string.Empty;
+            return;
+        }
+
+        var draft = getOrCreateDraft(backendName);
+        ServerUrl = draft.ServerUrl;
+        CustomAuthHeaderName = draft.AuthHeaderName;
+        CustomAuthHeaderValue = draft.AuthHeaderValue;
+        ComfyCloudApiKey = draft.ComfyCloudApiKey;
+    }
+
+    private BackendConnectionSettings getOrCreateDraft(string backendName)
+    {
+        if (!_draftSettingsByBackend.TryGetValue(backendName, out var draft))
+        {
+            draft = new BackendConnectionSettings();
+            _draftSettingsByBackend[backendName] = draft;
+        }
+
+        return draft;
+    }
 }

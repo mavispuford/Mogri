@@ -30,6 +30,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private readonly IAnimationService _animationService;
     private readonly IToastService _toastService;
     private readonly IHapticsService _hapticsService;
+    private readonly IBackendConnectionSettingsService _connectionSettingsService;
 
     private PromptSettings _settings = new();
     private string? _resizedInitImage;
@@ -78,7 +79,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         IToastService toastService,
         IHapticsService hapticsService,
         INavigationService navigationService,
-        ILoadingCoordinator loadingCoordinator) : base(loadingCoordinator, navigationService)
+        ILoadingCoordinator loadingCoordinator,
+        IBackendConnectionSettingsService connectionSettingsService) : base(loadingCoordinator, navigationService)
     {
         _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
@@ -90,6 +92,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _animationService = animationService ?? throw new ArgumentNullException(nameof(animationService));
         _toastService = toastService ?? throw new ArgumentNullException(nameof(toastService));
         _hapticsService = hapticsService ?? throw new ArgumentNullException(nameof(hapticsService));
+        _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
     }
 
     public override async Task OnNavigatedToAsync()
@@ -342,12 +345,23 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
 #endif
 
-        if (!Preferences.Default.ContainsKey(Constants.PreferenceKeys.ServerUrl))
+        var selectedBackend = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
+        if (!await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend))
         {
-            await _popupService.DisplayAlertAsync(
-                "No server URL",
-                "There is no server URL configured. Please set the server URL in app settings and try again.",
-                "OK");
+            if (BackendConnectionHelper.IsComfyCloudBackend(selectedBackend))
+            {
+                await _popupService.DisplayAlertAsync(
+                    "No API key",
+                    "There is no Comfy Cloud API key configured. Please set the API key in app settings and try again.",
+                    "OK");
+            }
+            else
+            {
+                await _popupService.DisplayAlertAsync(
+                    "No server URL",
+                    "There is no server URL configured. Please set the server URL in app settings and try again.",
+                    "OK");
+            }
 
             return;
         }

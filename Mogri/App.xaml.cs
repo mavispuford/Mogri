@@ -54,6 +54,8 @@ public partial class App : Application
             {
                 (sp.GetService<Mogri.Interfaces.Services.IPatchService>() as IDisposable)?.Dispose();
                 (sp.GetService<Mogri.Interfaces.Services.ISegmentationService>() as IDisposable)?.Dispose();
+                (sp.GetService<Mogri.Interfaces.Services.IHistoryService>() as IDisposable)?.Dispose();
+                (sp.GetService<Mogri.Interfaces.Services.IPromptStyleService>() as IDisposable)?.Dispose();
             }
         };
 

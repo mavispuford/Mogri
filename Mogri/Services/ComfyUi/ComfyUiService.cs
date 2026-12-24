@@ -31,6 +31,7 @@ public class ComfyUiService : IImageGenerationBackend
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILoraMetadataCacheService _loraMetadataCacheService;
+    private readonly IBackendConnectionSettingsService _connectionSettingsService;
     private ComfyUiClient? _client;
     private HttpClient? _httpClient;
     private string? _baseUrl;
@@ -70,7 +71,9 @@ public class ComfyUiService : IImageGenerationBackend
     private int _softMaskCacheBlurRadius;
     private byte[]? _softMaskCacheBytes;
 
-    public virtual string Name => "ComfyUI";
+    public virtual string Name => Constants.BackendNames.ComfyUi;
+
+    protected virtual bool UsesComfyCloudApiKey => false;
 
     protected virtual bool SupportsLoraMetadataEndpoint => true;
 
@@ -94,50 +97,73 @@ public class ComfyUiService : IImageGenerationBackend
     public ComfyUiService(
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
-        ILoraMetadataCacheService loraMetadataCacheService)
+        ILoraMetadataCacheService loraMetadataCacheService,
+        IBackendConnectionSettingsService connectionSettingsService)
     {
         _httpClientFactory = httpClientFactory;
         _serviceProvider = serviceProvider;
         _loraMetadataCacheService = loraMetadataCacheService ?? throw new ArgumentNullException(nameof(loraMetadataCacheService));
+        _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         Initialized = false;
+        _client = null;
+        _httpClient = null;
+        _baseUrl = null;
+        _apiKey = null;
         resetLoraMetadataState();
 
         try
         {
-            if (Name == "Comfy Cloud")
+            var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name, cancellationToken);
+            Uri baseUri;
+
+            if (UsesComfyCloudApiKey)
             {
-                _baseUrl = "https://cloud.comfy.org";
+                var trimmedApiKey = (connectionSettings.ComfyCloudApiKey ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(trimmedApiKey))
+                {
+                    return;
+                }
+
+                if (!BackendConnectionHelper.TryValidateApiKey(trimmedApiKey, out var apiKeyError))
+                {
+                    throw new InvalidOperationException(apiKeyError);
+                }
+
+                baseUri = new Uri(Constants.BackendUrls.ComfyCloud);
+                _baseUrl = Constants.BackendUrls.ComfyCloud;
+                _apiKey = trimmedApiKey;
             }
             else
             {
-                _baseUrl = Preferences.Get(Constants.PreferenceKeys.ServerUrl, "http://127.0.0.1:8188");
+                _apiKey = null;
+
+                var trimmedServerUrl = (connectionSettings.ServerUrl ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(trimmedServerUrl))
+                {
+                    return;
+                }
+
+                if (!BackendConnectionHelper.TryValidateServerUrl(trimmedServerUrl, out var parsedUri, out var urlError))
+                {
+                    throw new InvalidOperationException(urlError);
+                }
+
+                baseUri = parsedUri!;
+                _baseUrl = baseUri.AbsoluteUri.TrimEnd('/');
             }
-            
-            _apiKey = Preferences.Get(Constants.PreferenceKeys.ComfyCloudApiKey, string.Empty);
 
             // 1. Create wrapper HttpClient
             _httpClient = _httpClientFactory.CreateClient();
-            _httpClient.BaseAddress = new Uri(_baseUrl);
+            _httpClient.BaseAddress = baseUri;
 
             _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("MogriApp/1.0");
             _httpClient.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-            
-            if (!string.IsNullOrEmpty(_apiKey))
-            {
-                _httpClient.DefaultRequestHeaders.Add("X-API-Key", _apiKey);
-            }
 
-            var customAuthName = Preferences.Default.Get(Constants.PreferenceKeys.AuthHeaderName, string.Empty);
-            var customAuthValue = Preferences.Default.Get(Constants.PreferenceKeys.AuthHeaderValue, string.Empty);
-
-            if (!string.IsNullOrWhiteSpace(customAuthName) && !string.IsNullOrWhiteSpace(customAuthValue))
-            {
-                _httpClient.DefaultRequestHeaders.Add(customAuthName, customAuthValue);
-            }
+            BackendConnectionHelper.ConfigureComfyClientHeaders(_httpClient, UsesComfyCloudApiKey, connectionSettings);
 
             var loadedLoraCache = await _loraMetadataCacheService.LoadAsync(_baseUrl, cancellationToken);
             lock (_loraMetadataSync)
@@ -1315,7 +1341,7 @@ public class ComfyUiService : IImageGenerationBackend
 
     private string GetSelectedModelPreferenceKey()
     {
-        return Name == "Comfy Cloud"
+        return UsesComfyCloudApiKey
             ? Constants.PreferenceKeys.ComfyCloudSelectedModel
             : Constants.PreferenceKeys.ComfyUiSelectedModel;
     }

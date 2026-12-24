@@ -413,8 +413,12 @@ namespace Mogri.Services
 
                 lock (_activePopupsLock)
                 {
+                    if (!_activePopups.Contains(entry) || !entry.OpenedSource.TrySetResult(true))
+                    {
+                        return;
+                    }
+
                     entry.HostingPage = findHostingPage(entry.Popup);
-                    entry.OpenedSource.TrySetResult(true);
                     closeRequested = entry.CloseRequestedBeforeOpen;
                     pendingCloseResult = entry.PendingCloseResult;
                     entry.CloseRequestedBeforeOpen = false;
@@ -778,21 +782,51 @@ namespace Mogri.Services
             var completedTask = await Task.WhenAny(entry.OpenedSource.Task, timeoutTask);
             if (completedTask == timeoutTask)
             {
+                bool timedOut;
+                bool wasTracked;
                 bool closeRequested;
                 object? pendingCloseResult;
+                TaskCompletionSource<bool>? pendingCloseCompletion = null;
 
                 lock (_activePopupsLock)
                 {
-                    entry.OpenedSource.TrySetResult(false);
+                    timedOut = entry.OpenedSource.TrySetResult(false);
+                    wasTracked = _activePopups.Contains(entry);
                     closeRequested = entry.CloseRequestedBeforeOpen;
                     pendingCloseResult = entry.PendingCloseResult;
                     entry.CloseRequestedBeforeOpen = false;
                     entry.PendingCloseResult = null;
+
+                    if (timedOut && wasTracked && !closeRequested)
+                    {
+                        _activePopups.Remove(entry);
+                        pendingCloseCompletion = entry.PendingCloseCompletion;
+                    }
+                }
+
+                if (!timedOut || !wasTracked)
+                {
+                    return;
                 }
 
                 if (closeRequested)
                 {
                     await closeDeferredPopupAfterOpenAsync(entry, pendingCloseResult);
+                    return;
+                }
+
+                detachHandlers(entry);
+                entry.HostingPage = null;
+                pendingCloseCompletion?.TrySetResult(true);
+                entry.ResultSource.TrySetResult(null);
+
+                try
+                {
+                    await closeToolkitPopupAsync(entry.Popup, null);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Popup cleanup after open timeout failed: {ex.Message}");
                 }
             }
             else
@@ -1013,14 +1047,20 @@ namespace Mogri.Services
 
         public async Task<FileResult?> PickSinglePhotoAsync()
         {
+#if IOS
+            var presenterBeforePicker = MainThread.IsMainThread
+                ? getStableTopMostViewController()
+                : await MainThread.InvokeOnMainThreadAsync(getStableTopMostViewController);
+#endif
+
             var fileResult = await invokeOnMainThreadAsync(() => MediaPicker.PickPhotosAsync(new MediaPickerOptions { SelectionLimit = 1 }));
 
             var photo = fileResult?.FirstOrDefault();
 
 #if IOS
-            // Poll the view controller hierarchy until the photo picker has fully
-            // dismissed. A fixed delay is unreliable due to variable animation timing.
-            await waitForPresentedViewControllerDismissalAsync();
+            // Poll until the photo picker and any dismissal transition have completed.
+            // A fixed delay is unreliable due to variable animation timing.
+            await waitForPhotoPickerDismissalAsync(presenterBeforePicker);
 #endif
 
             return photo;
@@ -1028,28 +1068,77 @@ namespace Mogri.Services
 
 #if IOS
         /// <summary>
-        /// Polls until the key window's root view controller has no presented view controller,
-        /// indicating that the iOS photo picker has fully dismissed.
+        /// Polls until the photo picker presented on top of <paramref name="presenterBeforePicker"/>
+        /// has finished dismissing and no UIKit presentation/dismissal transition is active.
         /// </summary>
-        private static async Task waitForPresentedViewControllerDismissalAsync(int timeoutMs = 3000)
+        private static async Task waitForPhotoPickerDismissalAsync(UIKit.UIViewController? presenterBeforePicker, int timeoutMs = 3000)
         {
             const int interval = 50;
             var elapsed = 0;
 
             while (elapsed < timeoutMs)
             {
-                var dismissed = await MainThread.InvokeOnMainThreadAsync(() =>
-                {
-                    var rootVc = getKeyWindowRootViewController();
-                    return rootVc?.PresentedViewController == null;
-                });
+                var dismissed = await MainThread.InvokeOnMainThreadAsync(() => isPhotoPickerDismissed(presenterBeforePicker));
 
                 if (dismissed)
+                {
                     return;
+                }
 
                 await Task.Delay(interval);
                 elapsed += interval;
             }
+        }
+
+        private static bool isPhotoPickerDismissed(UIKit.UIViewController? presenterBeforePicker)
+        {
+            var rootVc = getKeyWindowRootViewController();
+            if (rootVc == null)
+            {
+                return true;
+            }
+
+            var presenterStillInHierarchy = false;
+            var current = rootVc;
+
+            while (current != null)
+            {
+                if (ReferenceEquals(current, presenterBeforePicker))
+                {
+                    presenterStillInHierarchy = true;
+                }
+
+                if (current is PhotosUI.PHPickerViewController or UIKit.UIImagePickerController)
+                {
+                    return false;
+                }
+
+                if (current.IsBeingDismissed || current.IsBeingPresented || UIKit.TransitionCoordinator_UIViewController.GetTransitionCoordinator(current) != null)
+                {
+                    return false;
+                }
+
+                current = current.PresentedViewController;
+            }
+
+            if (presenterStillInHierarchy && presenterBeforePicker?.PresentedViewController != null)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static UIKit.UIViewController? getStableTopMostViewController()
+        {
+            var current = getKeyWindowRootViewController();
+
+            while (current?.PresentedViewController is { IsBeingDismissed: false } presented)
+            {
+                current = presented;
+            }
+
+            return current;
         }
 
         private static UIKit.UIViewController? getKeyWindowRootViewController()

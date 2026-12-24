@@ -38,13 +38,13 @@ public class AndroidFileService : IFileService
     {
         await checkForReadPermission();
 
-        var contentResolver = Platform.CurrentActivity?.ContentResolver;
+        var contentResolver = Platform.CurrentActivity?.ContentResolver ?? global::Android.App.Application.Context.ContentResolver;
 
         if (contentResolver == null) return null;
 
         try
         {
-            var uri = AndroidNet.Uri.Parse(uriString);
+            using var uri = AndroidNet.Uri.Parse(uriString);
             if (uri == null) return null;
 
             return contentResolver.OpenInputStream(uri);
@@ -74,9 +74,7 @@ public class AndroidFileService : IFileService
 
         try
         {
-            var reader = new StreamReader(fullPath, true);
-
-            return Task.FromResult<Stream?>(reader.BaseStream);
+            return Task.FromResult<Stream?>(File.OpenRead(fullPath));
         }
         catch (Exception ex)
         {
@@ -98,7 +96,7 @@ public class AndroidFileService : IFileService
             throw new ArgumentNullException(nameof(baseUri));
         }
 
-        var contentResolver = Platform.CurrentActivity?.ContentResolver;
+        var contentResolver = Platform.CurrentActivity?.ContentResolver ?? global::Android.App.Application.Context.ContentResolver;
 
         if (contentResolver == null) return Task.FromResult<Stream?>(null);
 
@@ -115,8 +113,9 @@ public class AndroidFileService : IFileService
                 MediaStore.Images.Media.InterfaceConsts.RelativePath
             };
 
-            var selection = $"{MediaStore.Images.Media.InterfaceConsts.DisplayName} = '{fileName}'";
-            var mediaCursor = contentResolver.Query(baseUri, projection, selection, null, null);
+            var selection = $"{MediaStore.Images.Media.InterfaceConsts.DisplayName} = ?";
+            var selectionArgs = new[] { fileName };
+            using var mediaCursor = contentResolver.Query(baseUri, projection, selection, selectionArgs, null);
 
             if (mediaCursor == null) return Task.FromResult<Stream?>(null);
 
@@ -125,7 +124,7 @@ public class AndroidFileService : IFileService
             while (mediaCursor.MoveToNext())
             {
                 var id = mediaCursor.GetLong(columnIndexIdIndex);
-                var contentUri = ContentUris.WithAppendedId(baseUri, id);
+                using var contentUri = ContentUris.WithAppendedId(baseUri, id);
                 if (contentUri == null) continue;
 
                 return Task.FromResult(contentResolver.OpenInputStream(contentUri));
@@ -147,10 +146,12 @@ public class AndroidFileService : IFileService
         {
             using var fileStream = File.Create(fullPath);
 
-            stream.Seek(0, SeekOrigin.Begin);
-            await stream.CopyToAsync(fileStream);
+            if (stream.CanSeek && stream.Position != 0)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+            }
 
-            fileStream.Close();
+            await stream.CopyToAsync(fileStream);
         }
         catch (Exception ex)
         {
@@ -164,21 +165,45 @@ public class AndroidFileService : IFileService
 
     public async Task<string> WriteFileToInternalStorageAsync(string fileName, byte[] bytes)
     {
-        using (var stream = new MemoryStream())
+        var fullPath = fileName.Contains(FileSystem.CacheDirectory) ? fileName : Path.Combine(FileSystem.CacheDirectory, fileName);
+
+        try
         {
-            await stream.WriteAsync(bytes);
-
-            var uri = await WriteFileToInternalStorageAsync(fileName, stream);
-
-            return uri;
+            await File.WriteAllBytesAsync(fullPath, bytes);
         }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, $"Error writing requested file {fileName} to {fullPath}");
+
+            return string.Empty;
+        }
+
+        return fullPath;
     }
 
     public async Task<string> WriteImageFileToExternalStorageAsync(string fileName, Stream stream, bool isMask = false)
     {
         await checkForWritePermission();
 
-        var contentValues = new ContentValues();
+        if (stream.CanSeek)
+        {
+            if (stream.Position != 0)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+            }
+
+            if (stream.Length == 0)
+            {
+                return string.Empty;
+            }
+        }
+
+        var contentResolver = Platform.CurrentActivity?.ContentResolver ?? global::Android.App.Application.Context.ContentResolver;
+        var externalContentUri = MediaStore.Images.Media.ExternalContentUri;
+
+        if (contentResolver == null || externalContentUri == null) return string.Empty;
+
+        using var contentValues = new ContentValues();
         contentValues.Put(MediaStore.IMediaColumns.Title, fileName);
         contentValues.Put(MediaStore.IMediaColumns.MimeType, "image/png");
         contentValues.Put(MediaStore.Images.Media.InterfaceConsts.DisplayName, fileName);
@@ -188,40 +213,54 @@ public class AndroidFileService : IFileService
         contentValues.Put(MediaStore.Images.Media.InterfaceConsts.IsPending, 1);
 #endif
 
-        AndroidNet.Uri? uri;
-        var contentResolver = Platform.CurrentActivity?.ContentResolver;
-
-        if (contentResolver == null) return string.Empty;
-
-        if (MediaStore.Images.Media.ExternalContentUri == null) return string.Empty;
+        AndroidNet.Uri? uri = null;
 
         try
         {
-            uri = contentResolver.Insert(MediaStore.Images.Media.ExternalContentUri, contentValues);
+            uri = contentResolver.Insert(externalContentUri, contentValues);
 
-            if (uri != null)
+            if (uri == null) return string.Empty;
+
+            // Flush and dispose the output stream before clearing IsPending so MediaStore publishes complete bytes.
+            using (var outputStream = contentResolver.OpenOutputStream(uri))
             {
-                var outputStream = contentResolver.OpenOutputStream(uri);
-                if (outputStream != null)
+                if (outputStream == null)
                 {
-                    await stream.CopyToAsync(outputStream);
+                    throw new IOException($"Unable to open output stream for {uri}");
                 }
+
+                await stream.CopyToAsync(outputStream);
+                await outputStream.FlushAsync();
             }
+
 #if ANDROID30_0_OR_GREATER
             contentValues.Clear();
             contentValues.Put(MediaStore.Images.Media.InterfaceConsts.IsPending, 0);
-            if (uri != null)
-            {
-                contentResolver.Update(uri, contentValues, null, null);
-            }
+            contentResolver.Update(uri, contentValues, null, null);
 #endif
 
-            return uri?.ToString() ?? string.Empty;
+            return uri.ToString() ?? string.Empty;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, $"Error writing requested file {fileName} to {MediaStore.Images.Media.ExternalContentUri}");
+            if (uri != null)
+            {
+                try
+                {
+                    contentResolver.Delete(uri, null, null);
+                }
+                catch (Exception deleteEx)
+                {
+                    _logger.LogWarning(deleteEx, $"Failed to remove incomplete MediaStore entry {uri}");
+                }
+            }
+
+            _logger.LogError(ex, $"Error writing requested file {fileName} to {externalContentUri}");
             await _popupService.DisplayAlertAsync("Error", "Failed to save image to gallery.", "OK");
+        }
+        finally
+        {
+            uri?.Dispose();
         }
 
         return string.Empty;

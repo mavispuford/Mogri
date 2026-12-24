@@ -4,6 +4,9 @@ using Mogri.Models;
 
 namespace Mogri.Interfaces.Services;
 
+/// <summary>
+/// Manages persisted generation history entries and their synchronization with cached images.
+/// </summary>
 public interface IHistoryService
 {
     Task<bool> InitializeAsync();

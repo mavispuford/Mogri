@@ -264,9 +264,9 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
             {
                 await _onActionDeleteCallback.Invoke(item.CanvasAction);
             }
-            else
+            else if (_sourceActions.Remove(item.CanvasAction))
             {
-                _sourceActions.Remove(item.CanvasAction);
+                (item.CanvasAction as IDisposable)?.Dispose();
             }
             
             // Reload to ensure valid state
@@ -286,7 +286,15 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
             }
             else
             {
-                if (_sourceActions != null) _sourceActions.Clear();
+                if (_sourceActions != null)
+                {
+                    var previousActions = _sourceActions.ToList();
+                    _sourceActions.Clear();
+                    foreach (var action in previousActions)
+                    {
+                        (action as IDisposable)?.Dispose();
+                    }
+                }
                 await _canvasHistoryService.ClearAllAsync();
             }
             
@@ -307,7 +315,10 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
             var toRemove = _sourceActions.Where(action => action is MaskLineViewModel or SegmentationMaskViewModel).ToList();
             foreach (var a in toRemove)
             {
-                _sourceActions.Remove(a);
+                if (_sourceActions.Remove(a))
+                {
+                    (a as IDisposable)?.Dispose();
+                }
             }
             
             LoadActions();

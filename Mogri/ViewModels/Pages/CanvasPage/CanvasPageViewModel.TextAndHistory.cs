@@ -21,21 +21,21 @@ public partial class CanvasPageViewModel
 
         if (lastAction is TextSnapshotCanvasActionViewModel textSnapshot)
         {
-            CanvasActions.Remove(lastAction);
+            removeCanvasAction(lastAction);
             restoreTextElements(textSnapshot.TextElementsSnapshot.Select(cloneTextElement));
             return;
         }
 
         if (lastAction is SnapshotCanvasActionViewModel snapshot)
         {
-            CanvasActions.Remove(lastAction);
+            removeCanvasAction(lastAction);
 
             var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
 
             if (bitmap != null)
             {
                 PreserveZoomOnNextBitmapChange = true;
-                SourceBitmap = bitmap;
+                replaceSourceBitmap(bitmap);
             }
 
             restoreTextElements(textElements);
@@ -47,7 +47,7 @@ public partial class CanvasPageViewModel
         }
         else
         {
-            CanvasActions.Remove(lastAction);
+            removeCanvasAction(lastAction);
         }
     }
 
@@ -69,7 +69,7 @@ public partial class CanvasPageViewModel
         var actionsToRemove = CanvasActions.Where(a => a is not SnapshotCanvasActionViewModel).ToList();
         foreach (var a in actionsToRemove)
         {
-            CanvasActions.Remove(a);
+            removeCanvasAction(a);
         }
     }
 
@@ -82,12 +82,12 @@ public partial class CanvasPageViewModel
                 { "Actions", CanvasActions },
                 { "TextElements", TextElements },
                 { "OnSnapshotDelete", new Func<SnapshotCanvasActionViewModel, Task>(async snapshot => {
-                    CanvasActions.Remove(snapshot);
+                    removeCanvasAction(snapshot);
                     var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
                     if (bitmap != null)
                     {
                         PreserveZoomOnNextBitmapChange = true;
-                        SourceBitmap = bitmap;
+                        replaceSourceBitmap(bitmap);
                     }
                     restoreTextElements(textElements);
                     if (snapshot.IncludesCanvasActions)
@@ -117,7 +117,7 @@ public partial class CanvasPageViewModel
                         if (bitmap != null)
                         {
                             PreserveZoomOnNextBitmapChange = true;
-                            SourceBitmap = bitmap;
+                            replaceSourceBitmap(bitmap);
                         }
                     }
                     await clearAllActionsAndHistoryAsync();
@@ -224,7 +224,7 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        CanvasActions.Remove(action);
+        removeCanvasAction(action);
     }
 
     private void DuplicateCanvasAction(CanvasActionViewModel action)
@@ -281,9 +281,33 @@ public partial class CanvasPageViewModel
         });
     }
 
+    private void removeCanvasAction(CanvasActionViewModel action)
+    {
+        if (CanvasActions.Remove(action))
+        {
+            (action as IDisposable)?.Dispose();
+        }
+    }
+
+    private void clearCanvasActions()
+    {
+        if (CanvasActions.Count == 0)
+        {
+            return;
+        }
+
+        var previousActions = CanvasActions.ToList();
+        CanvasActions.Clear();
+
+        foreach (var action in previousActions)
+        {
+            (action as IDisposable)?.Dispose();
+        }
+    }
+
     private void restoreCanvasActions(IEnumerable<CanvasActionViewModel>? actions)
     {
-        CanvasActions.Clear();
+        clearCanvasActions();
 
         if (actions == null)
         {
@@ -314,7 +338,7 @@ public partial class CanvasPageViewModel
     private async Task clearAllActionsAndHistoryAsync()
     {
         await _canvasHistoryService.ClearAllAsync();
-        CanvasActions.Clear();
+        clearCanvasActions();
         TextElements.Clear();
     }
 

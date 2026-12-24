@@ -3,6 +3,8 @@ using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 #if IOS
+using CoreFoundation;
+using Foundation;
 using UIKit;
 #endif
 
@@ -16,8 +18,10 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
     private readonly IImageGenerationCoordinator _imageGenerationService;
     private readonly IFileService _fileService;
     private readonly IImageService _imageService;
+    private readonly object _ctsLock = new();
     private CancellationTokenSource? _cts;
 #if IOS
+    private readonly object _taskIdLock = new();
     private nint _taskId = UIApplication.BackgroundTaskInvalid;
 #endif
 
@@ -39,29 +43,31 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
 
     public async Task StartAsync(GenerationTaskRequest request)
     {
-        if (IsRunning)
+        CancellationTokenSource cts;
+        lock (_ctsLock)
         {
-            return;
+            if (IsRunning)
+            {
+                return;
+            }
+
+            IsRunning = true;
+            cts = new CancellationTokenSource();
+            _cts = cts;
         }
 
-        IsRunning = true;
-        _cts = new CancellationTokenSource();
         var syncContext = SynchronizationContext.Current;
 
         var result = new GenerationTaskResult { Success = true };
         var imageNumber = 1;
 
-#if IOS
-        _taskId = UIApplication.SharedApplication.BeginBackgroundTask("TaskGeneration", () =>
-        {
-            CancelAsync();
-            EndBackgroundTask();
-        });
-#endif
-
         try
         {
-            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, _cts.Token))
+#if IOS
+            await BeginBackgroundTaskAsync();
+#endif
+
+            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, cts.Token))
             {
                 if (response.ResponseObject is ProgressResponse progressResponse)
                 {
@@ -120,15 +126,21 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
         }
         finally
         {
-            IsRunning = false;
-            LastResult = result;
-            _cts?.Dispose();
-            _cts = null;
-            RaiseCompleted(syncContext, result);
-
 #if IOS
             EndBackgroundTask();
 #endif
+
+            CancellationTokenSource? ctsToDispose;
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                LastResult = result;
+                ctsToDispose = _cts;
+                _cts = null;
+            }
+
+            ctsToDispose?.Dispose();
+            RaiseCompleted(syncContext, result);
         }
     }
 
@@ -137,19 +149,91 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
         LastResult = null;
     }
 
-    public Task CancelAsync()
+    public async Task CancelAsync()
     {
-        _cts?.Cancel();
-        return Task.CompletedTask;
+        lock (_ctsLock)
+        {
+            try
+            {
+                _cts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore cancellation racing with loop disposal.
+            }
+        }
+
+        try
+        {
+            await _imageGenerationService.CancelAsync();
+        }
+        catch
+        {
+            // Best-effort remote backend cancellation.
+        }
     }
 
 #if IOS
+    private Task BeginBackgroundTaskAsync()
+    {
+        if (NSThread.IsMain)
+        {
+            beginBackgroundTaskOnMainThread();
+            return Task.CompletedTask;
+        }
+
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            try
+            {
+                beginBackgroundTaskOnMainThread();
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        });
+        return tcs.Task;
+    }
+
+    private void beginBackgroundTaskOnMainThread()
+    {
+        var taskId = UIApplication.SharedApplication.BeginBackgroundTask("TaskGeneration", () =>
+        {
+            _ = CancelAsync();
+            EndBackgroundTask();
+        });
+
+        lock (_taskIdLock)
+        {
+            _taskId = taskId;
+        }
+    }
+
     private void EndBackgroundTask()
     {
-        if (_taskId != UIApplication.BackgroundTaskInvalid)
+        nint taskId;
+        lock (_taskIdLock)
         {
-            UIApplication.SharedApplication.EndBackgroundTask(_taskId);
+            taskId = _taskId;
             _taskId = UIApplication.BackgroundTaskInvalid;
+        }
+
+        if (taskId == UIApplication.BackgroundTaskInvalid)
+        {
+            return;
+        }
+
+        if (NSThread.IsMain)
+        {
+            UIApplication.SharedApplication.EndBackgroundTask(taskId);
+        }
+        else
+        {
+            DispatchQueue.MainQueue.DispatchAsync(() =>
+                UIApplication.SharedApplication.EndBackgroundTask(taskId));
         }
     }
 #endif

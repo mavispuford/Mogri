@@ -30,6 +30,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Mogri\Helpers\MaskHelper.cs" Link="Shared\Helpers\MaskHelper.cs" />
+    <Compile Include="..\Mogri\Helpers\NoiseShaderHelper.cs" Link="Shared\Helpers\NoiseShaderHelper.cs" />
     <Compile Include="..\Mogri\Helpers\ObservableRangeCollection.cs" Link="Shared\Helpers\ObservableRangeCollection.cs" />
     <Compile Include="..\Mogri\NavigationParams.cs" Link="Shared\NavigationParams.cs" />
     <Compile Include="..\Mogri\Enums\HapticType.cs" Link="Shared\Enums\HapticType.cs" />
@@ -37,22 +39,31 @@
     <Compile Include="..\Mogri\Enums\CanvasUseMode.cs" Link="Shared\Enums\CanvasUseMode.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ICanvasWorkflowCoordinator.cs" Link="Shared\Interfaces\Coordinators\ICanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasSegmentationCoordinator.cs" Link="Shared\Coordinators\CanvasSegmentationCoordinator.cs" />
+    <Compile Include="..\Mogri\Coordinators\GenerationTaskCoordinator.cs" Link="Shared\Coordinators\GenerationTaskCoordinator.cs" />
+    <Compile Include="..\Mogri\Platforms\iOS\Coordinators\IosGenerationTaskCoordinator.cs" Link="Shared\Coordinators\IosGenerationTaskCoordinator.cs" />
+    <Compile Include="..\Mogri\Coordinators\ImageGenerationCoordinator.cs" Link="Shared\Coordinators\ImageGenerationCoordinator.cs" />
     <Compile Include="..\Mogri\Coordinators\LoadingCoordinator.cs" Link="Shared\Coordinators\LoadingCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" Link="Shared\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IImageGenerationCoordinator.cs" Link="Shared\Interfaces\Coordinators\IImageGenerationCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ILoadingCoordinator.cs" Link="Shared\Interfaces\Coordinators\ILoadingCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\IPresetService.cs" Link="Shared\Interfaces\Services\IPresetService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IPromptStyleService.cs" Link="Shared\Interfaces\Services\IPromptStyleService.cs" />
+    <Compile Include="..\Mogri\Models\PromptStyleEntity.cs" Link="Shared\Models\PromptStyleEntity.cs" />
+    <Compile Include="..\Mogri\Services\BackendConnectionSettingsService.cs" Link="Shared\Services\BackendConnectionSettingsService.cs" />
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" Link="Shared\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" />
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
     <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />
+    <Compile Include="..\Mogri\Services\PromptStyleService.cs" Link="Shared\Services\PromptStyleService.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasWorkflowCoordinator.cs" Link="Shared\Coordinators\CanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationImageStateChangedEventArgs.cs" Link="Shared\Models\CanvasSegmentationImageStateChangedEventArgs.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationInvertRequest.cs" Link="Shared\Models\CanvasSegmentationInvertRequest.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationMaskUpdateResult.cs" Link="Shared\Models\CanvasSegmentationMaskUpdateResult.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationRequest.cs" Link="Shared\Models\CanvasSegmentationRequest.cs" />
+    <Compile Include="..\Mogri\Models\GenerationResponse.cs" Link="Shared\Models\GenerationResponse.cs" />
     <Compile Include="..\Mogri\Models\GenerationResultImage.cs" Link="Shared\Models\GenerationResultImage.cs" />
     <Compile Include="..\Mogri\Models\GenerationTaskRequest.cs" Link="Shared\Models\GenerationTaskRequest.cs" />
     <Compile Include="..\Mogri\Models\GenerationTaskResult.cs" Link="Shared\Models\GenerationTaskResult.cs" />
+    <Compile Include="..\Mogri\Models\ProgressResponse.cs" Link="Shared\Models\ProgressResponse.cs" />
     <Compile Include="..\Mogri\Models\CanvasCropWorkflowRequest.cs" Link="Shared\Models\CanvasCropWorkflowRequest.cs" />
     <Compile Include="..\Mogri\Models\CanvasFlattenWorkflowRequest.cs" Link="Shared\Models\CanvasFlattenWorkflowRequest.cs" />
     <Compile Include="..\Mogri\Models\CanvasFlattenWorkflowResult.cs" Link="Shared\Models\CanvasFlattenWorkflowResult.cs" />
@@ -65,6 +76,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\IHistoryItemViewModel.cs" Link="Shared\Interfaces\IHistoryItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\IResultItemViewModel.cs" Link="Shared\Interfaces\IResultItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IAboutPageViewModel.cs" Link="Shared\Interfaces\Pages\IAboutPageViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IAppSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IAppSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IMainPageViewModel.cs" Link="Shared\Interfaces\Pages\IMainPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPageViewModel.cs" Link="Shared\Interfaces\Pages\IPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IHistoryPageViewModel.cs" Link="Shared\Interfaces\Pages\IHistoryPageViewModel.cs" />
@@ -75,6 +87,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IHistoryItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IHistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResultItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResultItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AboutPageViewModel.cs" Link="Shared\ViewModels\Pages\AboutPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Pages\AppSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\AppSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\MainPageViewModel.cs" Link="Shared\ViewModels\Pages\MainPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PageViewModel.cs" Link="Shared\ViewModels\Pages\PageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\HistoryPageViewModel.cs" Link="Shared\ViewModels\Pages\HistoryPageViewModel.cs" />

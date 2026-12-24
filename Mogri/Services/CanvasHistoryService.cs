@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Maui.Storage;
 using Mogri.Interfaces.Services;
@@ -17,146 +18,285 @@ namespace Mogri.Services;
 /// Implements canvas history tracking by writing bitmap snapshots and serialized 
 /// canvas actions to the file system's CacheDirectory.
 /// </summary>
-public class CanvasHistoryService : ICanvasHistoryService
+public class CanvasHistoryService : ICanvasHistoryService, IDisposable
 {
     private const int MaxSnapshots = 15;
     private readonly string _snapshotDirectory;
+    private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly Dictionary<string, CanvasSnapshot> _snapshots = new();
     private readonly List<string> _insertionOrder = new();
+    private bool _directoryInitialized;
+    private bool _disposed;
+    private int _count;
 
-    public CanvasHistoryService()
+    public CanvasHistoryService(string? snapshotDirectory = null)
     {
-        _snapshotDirectory = Path.Combine(FileSystem.CacheDirectory, "canvas_history");
-
-        // Clear orphaned snapshots from previous sessions since in-memory state is empty on launch
-        if (Directory.Exists(_snapshotDirectory))
-        {
-            Directory.Delete(_snapshotDirectory, true);
-        }
-
-        Directory.CreateDirectory(_snapshotDirectory);
+        _snapshotDirectory = snapshotDirectory ?? Path.Combine(FileSystem.CacheDirectory, "canvas_history");
     }
 
-    public int Count => _snapshots.Count;
+    public int Count => Volatile.Read(ref _count);
 
     public async Task<string> SaveSnapshotAsync(SKBitmap bitmap, IList<CanvasActionViewModel>? canvasActions = null, IList<TextElementViewModel>? textElements = null)
     {
-        string snapshotId = Guid.NewGuid().ToString();
-        string bitmapFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.png");
-        string? actionsFilePath = null;
+        ArgumentNullException.ThrowIfNull(bitmap);
 
-        await Task.Run(() =>
+        // Clone synchronously before any await so background encoding cannot race with SourceBitmap disposal.
+        using var bitmapSnapshot = bitmap.Copy()
+            ?? throw new InvalidOperationException("Failed to clone canvas bitmap for history snapshot.");
+
+        await _lock.WaitAsync();
+        try
         {
-            using var image = SKImage.FromBitmap(bitmap);
-            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-            using var stream = File.OpenWrite(bitmapFilePath);
-            data.SaveTo(stream);
-        });
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await ensureSnapshotDirectoryInitializedLockedAsync();
 
-        if ((canvasActions != null && canvasActions.Count > 0) || (textElements != null && textElements.Count > 0))
-        {
-            actionsFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.actions.json");
+            string snapshotId = Guid.NewGuid().ToString();
+            string bitmapFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.png");
+            string? actionsFilePath = null;
 
-            var wrapper = new MaskViewModel
+            await Task.Run(() =>
             {
-                Lines = canvasActions?.OfType<MaskLineViewModel>().ToList() ?? new(),
-                SegmentationMasks = canvasActions?.OfType<SegmentationMaskViewModel>().ToList() ?? new(),
-                Snapshots = canvasActions?.OfType<SnapshotCanvasActionViewModel>().ToList() ?? new(),
-                TextSnapshots = canvasActions?.OfType<TextSnapshotCanvasActionViewModel>().ToList() ?? new(),
-                TextElements = textElements?.ToList() ?? new()
+                using var image = SKImage.FromBitmap(bitmapSnapshot);
+                using var data = image?.Encode(SKEncodedImageFormat.Png, 100)
+                    ?? throw new InvalidOperationException("Failed to encode canvas snapshot bitmap to PNG.");
+                using var stream = File.OpenWrite(bitmapFilePath);
+                data.SaveTo(stream);
+            });
+
+            if ((canvasActions != null && canvasActions.Count > 0) || (textElements != null && textElements.Count > 0))
+            {
+                actionsFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.actions.json");
+
+                var wrapper = new MaskViewModel
+                {
+                    Lines = canvasActions?.OfType<MaskLineViewModel>().ToList() ?? new(),
+                    SegmentationMasks = canvasActions?.OfType<SegmentationMaskViewModel>().ToList() ?? new(),
+                    Snapshots = canvasActions?.OfType<SnapshotCanvasActionViewModel>().ToList() ?? new(),
+                    TextSnapshots = canvasActions?.OfType<TextSnapshotCanvasActionViewModel>().ToList() ?? new(),
+                    TextElements = textElements?.ToList() ?? new()
+                };
+
+                try
+                {
+                    string json = JsonSerializer.Serialize(wrapper, MogriJsonSerializer.Options);
+                    await File.WriteAllTextAsync(actionsFilePath, json);
+                }
+                catch
+                {
+                    if (File.Exists(bitmapFilePath))
+                    {
+                        File.Delete(bitmapFilePath);
+                    }
+
+                    if (File.Exists(actionsFilePath))
+                    {
+                        File.Delete(actionsFilePath);
+                    }
+
+                    throw;
+                }
+            }
+
+            var snapshot = new CanvasSnapshot
+            {
+                BitmapFilePath = bitmapFilePath,
+                ActionsFilePath = actionsFilePath
             };
 
-            string json = JsonSerializer.Serialize(wrapper, MogriJsonSerializer.Options);
-            await File.WriteAllTextAsync(actionsFilePath, json);
+            _snapshots[snapshotId] = snapshot;
+            _insertionOrder.Add(snapshotId);
+            Volatile.Write(ref _count, _snapshots.Count);
+
+            enforceSnapshotLimitLocked();
+
+            return snapshotId;
         }
-
-        var snapshot = new CanvasSnapshot
+        finally
         {
-            BitmapFilePath = bitmapFilePath,
-            ActionsFilePath = actionsFilePath
-        };
-
-        _snapshots[snapshotId] = snapshot;
-        _insertionOrder.Add(snapshotId);
-
-        await enforceSnapshotLimitAsync();
-
-        return snapshotId;
+            _lock.Release();
+        }
     }
 
     public async Task<(SKBitmap? Bitmap, List<CanvasActionViewModel>? CanvasActions, List<TextElementViewModel>? TextElements)> RestoreSnapshotAsync(string snapshotId)
     {
-        if (!_snapshots.TryGetValue(snapshotId, out var snapshot))
+        await _lock.WaitAsync();
+        try
         {
-            return (null, null, null);
-        }
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
-        SKBitmap? bitmap = null;
-        List<CanvasActionViewModel>? actions = null;
-        List<TextElementViewModel>? textElements = null;
-
-        if (File.Exists(snapshot.BitmapFilePath))
-        {
-            await Task.Run(() =>
+            if (!_snapshots.TryGetValue(snapshotId, out var snapshot))
             {
-                using var stream = File.OpenRead(snapshot.BitmapFilePath);
-                using var codec = SKCodec.Create(stream);
-                var info = new SKImageInfo
-                {
-                    AlphaType = SKAlphaType.Unpremul,
-                    ColorSpace = codec.Info.ColorSpace,
-                    ColorType = codec.Info.ColorType,
-                    Height = codec.Info.Height,
-                    Width = codec.Info.Width,
-                };
-                bitmap = SKBitmap.Decode(codec, info);
-            });
-        }
-
-        if (snapshot.ActionsFilePath != null && File.Exists(snapshot.ActionsFilePath))
-        {
-            string json = await File.ReadAllTextAsync(snapshot.ActionsFilePath);
-            var wrapper = JsonSerializer.Deserialize<MaskViewModel>(json, MogriJsonSerializer.Options);
-            
-            if (wrapper != null)
-            {
-                actions = new List<CanvasActionViewModel>();
-
-                if (wrapper.Lines != null)
-                {
-                    actions.AddRange(wrapper.Lines);
-                }
-
-                if (wrapper.SegmentationMasks != null)
-                {
-                    actions.AddRange(wrapper.SegmentationMasks);
-                }
-
-                if (wrapper.Snapshots != null)
-                {
-                    actions.AddRange(wrapper.Snapshots);
-                }
-
-                if (wrapper.TextSnapshots != null)
-                {
-                    actions.AddRange(wrapper.TextSnapshots);
-                }
-                
-                actions.Sort((a, b) => a.Order.CompareTo(b.Order));
-                textElements = wrapper.TextElements?.OrderBy(textElement => textElement.Order).ToList();
+                return (null, null, null);
             }
+
+            SKBitmap? bitmap = null;
+            List<CanvasActionViewModel>? actions = null;
+            List<TextElementViewModel>? textElements = null;
+
+            if (File.Exists(snapshot.BitmapFilePath))
+            {
+                await Task.Run(() =>
+                {
+                    using var stream = File.OpenRead(snapshot.BitmapFilePath);
+                    using var codec = SKCodec.Create(stream);
+                    if (codec == null)
+                    {
+                        return;
+                    }
+
+                    var info = new SKImageInfo
+                    {
+                        AlphaType = SKAlphaType.Unpremul,
+                        ColorSpace = codec.Info.ColorSpace,
+                        ColorType = codec.Info.ColorType,
+                        Height = codec.Info.Height,
+                        Width = codec.Info.Width,
+                    };
+                    bitmap = SKBitmap.Decode(codec, info);
+                });
+            }
+
+            if (snapshot.ActionsFilePath != null && File.Exists(snapshot.ActionsFilePath))
+            {
+                string json = await File.ReadAllTextAsync(snapshot.ActionsFilePath);
+                var wrapper = JsonSerializer.Deserialize<MaskViewModel>(json, MogriJsonSerializer.Options);
+
+                if (wrapper != null)
+                {
+                    actions = new List<CanvasActionViewModel>();
+
+                    if (wrapper.Lines != null)
+                    {
+                        actions.AddRange(wrapper.Lines);
+                    }
+
+                    if (wrapper.SegmentationMasks != null)
+                    {
+                        actions.AddRange(wrapper.SegmentationMasks);
+                    }
+
+                    if (wrapper.Snapshots != null)
+                    {
+                        actions.AddRange(wrapper.Snapshots);
+                    }
+
+                    if (wrapper.TextSnapshots != null)
+                    {
+                        actions.AddRange(wrapper.TextSnapshots);
+                    }
+
+                    actions.Sort((a, b) => a.Order.CompareTo(b.Order));
+                    textElements = wrapper.TextElements?.OrderBy(textElement => textElement.Order).ToList();
+                }
+            }
+
+            deleteSnapshotLocked(snapshotId);
+
+            return (bitmap, actions, textElements);
         }
-
-        await DeleteSnapshotAsync(snapshotId);
-
-        return (bitmap, actions, textElements);
+        finally
+        {
+            _lock.Release();
+        }
     }
 
-    public Task DeleteSnapshotAsync(string snapshotId)
+    public async Task DeleteSnapshotAsync(string snapshotId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            deleteSnapshotLocked(snapshotId);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task ClearAllAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _snapshots.Clear();
+            _insertionOrder.Clear();
+            Volatile.Write(ref _count, 0);
+
+            await Task.Run(() =>
+            {
+                if (Directory.Exists(_snapshotDirectory))
+                {
+                    Directory.Delete(_snapshotDirectory, true);
+                }
+
+                Directory.CreateDirectory(_snapshotDirectory);
+            });
+
+            _directoryInitialized = true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _lock.Wait();
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _snapshots.Clear();
+            _insertionOrder.Clear();
+            Volatile.Write(ref _count, 0);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        _lock.Dispose();
+    }
+
+    private async Task ensureSnapshotDirectoryInitializedLockedAsync()
+    {
+        if (_directoryInitialized)
+        {
+            return;
+        }
+
+        await Task.Run(() =>
+        {
+            // Clear orphaned snapshots from previous sessions since in-memory state is empty on launch
+            if (Directory.Exists(_snapshotDirectory))
+            {
+                Directory.Delete(_snapshotDirectory, true);
+            }
+
+            Directory.CreateDirectory(_snapshotDirectory);
+        });
+
+        _directoryInitialized = true;
+    }
+
+    private void deleteSnapshotLocked(string snapshotId)
     {
         if (_snapshots.Remove(snapshotId, out var snapshot))
         {
             _insertionOrder.Remove(snapshotId);
+            Volatile.Write(ref _count, _snapshots.Count);
 
             if (File.Exists(snapshot.BitmapFilePath))
             {
@@ -168,31 +308,14 @@ public class CanvasHistoryService : ICanvasHistoryService
                 File.Delete(snapshot.ActionsFilePath);
             }
         }
-
-        return Task.CompletedTask;
     }
 
-    public Task ClearAllAsync()
-    {
-        _snapshots.Clear();
-        _insertionOrder.Clear();
-
-        if (Directory.Exists(_snapshotDirectory))
-        {
-            Directory.Delete(_snapshotDirectory, true);
-        }
-
-        Directory.CreateDirectory(_snapshotDirectory);
-
-        return Task.CompletedTask;
-    }
-
-    private async Task enforceSnapshotLimitAsync()
+    private void enforceSnapshotLimitLocked()
     {
         while (_snapshots.Count > MaxSnapshots && _insertionOrder.Count > 0)
         {
             var oldestId = _insertionOrder[0];
-            await DeleteSnapshotAsync(oldestId);
+            deleteSnapshotLocked(oldestId);
         }
     }
 }

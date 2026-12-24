@@ -15,6 +15,7 @@ namespace Mogri;
 public class MainActivity : MauiAppCompatActivity
 {
     private PopupBackButtonHandler? _popupBackButtonHandler;
+    private CancellationTokenSource? _shareIntentCts;
 
     public override void OnConfigurationChanged(Configuration newConfig)
     {
@@ -32,6 +33,10 @@ public class MainActivity : MauiAppCompatActivity
     {
         try
         {
+            _shareIntentCts?.Cancel();
+            _shareIntentCts?.Dispose();
+            _shareIntentCts = null;
+
             if (_popupBackButtonHandler != null)
             {
                 SupportFragmentManager.UnregisterFragmentLifecycleCallbacks(_popupBackButtonHandler);
@@ -54,9 +59,10 @@ public class MainActivity : MauiAppCompatActivity
         _popupBackButtonHandler = new PopupBackButtonHandler();
         SupportFragmentManager.RegisterFragmentLifecycleCallbacks(_popupBackButtonHandler, recursive: false);
 
-        var intent = Intent;
-
-        checkForSharedImageIntent(intent);
+        if (savedInstanceState == null)
+        {
+            checkForSharedImageIntent(Intent);
+        }
     }
 
     protected override void OnResume()
@@ -71,56 +77,117 @@ public class MainActivity : MauiAppCompatActivity
 
     protected override void OnNewIntent(Intent? intent)
     {
-        checkForSharedImageIntent(intent);
-
         base.OnNewIntent(intent);
+
+        Intent = intent;
+        checkForSharedImageIntent(intent);
     }
 
-    private async void checkForSharedImageIntent(Intent? intent)
+    private void checkForSharedImageIntent(Intent? intent)
     {
-        if (intent?.Action == null ||
-            intent.Action != Intent.ActionSend)
+        if (intent?.Action != Intent.ActionSend)
         {
             return;
         }
 
-        if (intent.Extras?.Get(Intent.ExtraStream) is Android.Net.Uri uri)
+        var uri = extractSharedImageUri(intent);
+        var uriString = uri?.ToString();
+        if (string.IsNullOrEmpty(uriString))
         {
-            try
+            return;
+        }
+
+        var contentType = intent.Type ?? string.Empty;
+
+        _shareIntentCts?.Cancel();
+        _shareIntentCts?.Dispose();
+        _shareIntentCts = new CancellationTokenSource();
+
+        _ = navigateToSharedImageAsync(uriString, contentType, _shareIntentCts.Token);
+    }
+
+    private static Android.Net.Uri? extractSharedImageUri(Intent intent)
+    {
+        Android.Net.Uri? uri;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            uri = intent.GetParcelableExtra(Intent.ExtraStream, Java.Lang.Class.FromType(typeof(Android.Net.Uri))) as Android.Net.Uri;
+        }
+        else
+        {
+#pragma warning disable CA1422
+            uri = intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+#pragma warning restore CA1422
+        }
+
+        if (uri == null && intent.ClipData is { ItemCount: > 0 } clipData)
+        {
+            uri = clipData.GetItemAt(0)?.Uri;
+        }
+
+        return uri;
+    }
+
+    private async Task navigateToSharedImageAsync(string uriString, string contentType, CancellationToken cancellationToken)
+    {
+        try
+        {
+            const int maxAttempts = 200;
+            const int pollDelayMs = 50;
+
+            var shellReady = false;
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
             {
-                // Because this method is an async void, run this in a Task.Run for safer exception handling
-                await Task.Run(async () =>
+                if (cancellationToken.IsCancellationRequested || IsFinishing || IsDestroyed)
                 {
-                    var parameters = new Dictionary<string, object>
-                    {
-                        { NavigationParams.AppShareFileUri, uri.ToString() ?? string.Empty },
-                        { NavigationParams.AppShareContentType, intent.Type ?? string.Empty }
-                    };
+                    return;
+                }
 
-                    // Outputting some things from the console because the app crashes when sharing files while the 
-                    // debugger is attached. See: https://github.com/dotnet/maui/issues/10384
-                    Console.WriteLine("ACTION_SEND Intent received. Navigating with these parameters:");
-                    foreach (var param in parameters)
-                    {
-                        Console.WriteLine($"{param.Key}\t\t : {param.Value}");
-                    }
+                if (Shell.Current is { Handler: not null, Dispatcher: not null, CurrentPage: { Handler: not null, IsLoaded: true } })
+                {
+                    shellReady = true;
+                    break;
+                }
 
-                    var dispatcher = Dispatcher.GetForCurrentThread() ??
-                        Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault()?.Page?.Dispatcher;
-
-                    if (dispatcher != null)
-                    {
-                        await dispatcher.DispatchAsync(async () =>
-                        {
-                            await Shell.Current.GoToAsync("///MainPageTab", parameters);
-                        });
-                    }
-                });
+                await Task.Delay(pollDelayMs, cancellationToken);
             }
-            catch
+
+            var shell = Shell.Current;
+            var dispatcher = shell?.Dispatcher;
+            if (!shellReady || cancellationToken.IsCancellationRequested || IsFinishing || IsDestroyed || shell == null || dispatcher == null)
             {
-                // Do nothing.
+                return;
             }
+
+            var parameters = new Dictionary<string, object>
+            {
+                { NavigationParams.AppShareFileUri, uriString },
+                { NavigationParams.AppShareContentType, contentType }
+            };
+
+            // Outputting some things from the console because the app crashes when sharing files while the
+            // debugger is attached. See: https://github.com/dotnet/maui/issues/10384
+            Console.WriteLine("ACTION_SEND Intent received. Navigating with these parameters:");
+            foreach (var param in parameters)
+            {
+                Console.WriteLine($"{param.Key}\t\t : {param.Value}");
+            }
+
+            await dispatcher.DispatchAsync(async () =>
+            {
+                if (!cancellationToken.IsCancellationRequested && Shell.Current != null)
+                {
+                    await Shell.Current.GoToAsync("///MainPageTab", parameters);
+                }
+            });
+        }
+        catch (System.OperationCanceledException)
+        {
+            // Navigation was superseded or activity destroyed.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error handling shared image intent: {ex}");
         }
     }
 }

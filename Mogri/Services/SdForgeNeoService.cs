@@ -23,14 +23,18 @@ namespace Mogri.Services
     /// </summary>
     public class SdForgeNeoService : IImageGenerationBackend
     {
-        public string Name => "SD Forge Neo";
+        public string Name => Constants.BackendNames.SdForgeNeo;
         public BackendCapabilities Capabilities => BackendCapabilities.Full;
         
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IServiceProvider _serviceProvider;
+        private readonly IBackendConnectionSettingsService _connectionSettingsService;
         private SdForgeNeoClient? _client;
         private SdForgeNeoClient? _progressClient;
         private string? _baseUrl;
+        private Uri? _baseUri;
+        private string? _authHeaderName;
+        private string? _authHeaderValue;
         private CancellationTokenSource? _mainRequestCancellationSource;
         private Task? _initializeTask;
 
@@ -45,45 +49,51 @@ namespace Mogri.Services
 
         public bool Initialized { get; private set; }
 
-        public SdForgeNeoService(IHttpClientFactory httpClientFactory, IServiceProvider serviceProvider)
+        public SdForgeNeoService(
+            IHttpClientFactory httpClientFactory,
+            IServiceProvider serviceProvider,
+            IBackendConnectionSettingsService connectionSettingsService)
         {
             _httpClientFactory = httpClientFactory;
             _serviceProvider = serviceProvider;
+            _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
         }
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
         {
             Initialized = false;
+            _client = null;
+            _progressClient = null;
+            _baseUrl = null;
+            _baseUri = null;
+            _authHeaderName = null;
+            _authHeaderValue = null;
 
-            _baseUrl = Preferences.Default.Get(Constants.PreferenceKeys.ServerUrl, string.Empty);
+            var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name, cancellationToken);
+            var rawServerUrl = (connectionSettings.ServerUrl ?? string.Empty).Trim();
 
-            if (string.IsNullOrWhiteSpace(_baseUrl) || !_baseUrl.Contains("http"))
+            if (string.IsNullOrEmpty(rawServerUrl))
             {
                 return;
             }
 
-            Uri baseUri;
-            try
+            if (!BackendConnectionHelper.TryValidateServerUrl(rawServerUrl, out var baseUri, out var urlError))
             {
-                baseUri = new Uri(_baseUrl);
+                throw new InvalidOperationException(urlError);
             }
-            catch
+
+            if (!BackendConnectionHelper.TryValidateCustomAuthHeader(connectionSettings.AuthHeaderName, connectionSettings.AuthHeaderValue, out var authError))
             {
-                return;
+                throw new InvalidOperationException(authError);
             }
+
+            _baseUri = baseUri!;
+            _baseUrl = _baseUri.AbsoluteUri.TrimEnd('/');
+            _authHeaderName = (connectionSettings.AuthHeaderName ?? string.Empty).Trim();
+            _authHeaderValue = (connectionSettings.AuthHeaderValue ?? string.Empty).Trim();
 
             // Initialize client
-            var httpClient = _httpClientFactory.CreateClient();
-            httpClient.BaseAddress = baseUri;
-            httpClient.Timeout = Timeout.InfiniteTimeSpan;
-
-            var customAuthName = Preferences.Default.Get(Constants.PreferenceKeys.AuthHeaderName, string.Empty);
-            var customAuthValue = Preferences.Default.Get(Constants.PreferenceKeys.AuthHeaderValue, string.Empty);
-
-            if (!string.IsNullOrWhiteSpace(customAuthName) && !string.IsNullOrWhiteSpace(customAuthValue))
-            {
-                httpClient.DefaultRequestHeaders.Add(customAuthName, customAuthValue);
-            }
+            var httpClient = createConfiguredHttpClient(_baseUri, Timeout.InfiniteTimeSpan);
 
             // Kiota setup
             var authProvider = new AnonymousAuthenticationProvider();
@@ -92,14 +102,7 @@ namespace Mogri.Services
             _client = new SdForgeNeoClient(adapter);
 
             // Initialize progress client
-            var progressHttpClient = _httpClientFactory.CreateClient();
-            progressHttpClient.BaseAddress = baseUri;
-            progressHttpClient.Timeout = Timeout.InfiniteTimeSpan;
-
-            if (!string.IsNullOrWhiteSpace(customAuthName) && !string.IsNullOrWhiteSpace(customAuthValue))
-            {
-                progressHttpClient.DefaultRequestHeaders.Add(customAuthName, customAuthValue);
-            }
+            var progressHttpClient = createConfiguredHttpClient(_baseUri, Timeout.InfiniteTimeSpan);
 
             var progressAdapter = new HttpClientRequestAdapter(authProvider, httpClient: progressHttpClient);
             progressAdapter.BaseUrl = _baseUrl;
@@ -633,7 +636,11 @@ namespace Mogri.Services
             {
                 try
                 {
-                    using var client = _httpClientFactory.CreateClient();
+                    var isRelative = !Uri.TryCreate(url, UriKind.Absolute, out var targetUri);
+                    var shouldAttachAuth = _baseUri != null && (isRelative || BackendConnectionHelper.IsSameOrigin(_baseUri, targetUri));
+                    using var client = shouldAttachAuth
+                        ? createConfiguredHttpClient(_baseUri!)
+                        : _httpClientFactory.CreateClient();
                     return await client.GetByteArrayAsync(url, cancellationToken);
                 }
                 catch
@@ -641,6 +648,19 @@ namespace Mogri.Services
                     return Array.Empty<byte>();
                 }
             }, cancellationToken);
+        }
+
+        private HttpClient createConfiguredHttpClient(Uri baseUri, TimeSpan? timeout = null)
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.BaseAddress = baseUri;
+            if (timeout.HasValue)
+            {
+                client.Timeout = timeout.Value;
+            }
+
+            BackendConnectionHelper.ApplyCustomAuthHeader(client, _authHeaderName, _authHeaderValue);
+            return client;
         }
         /// <summary>
         /// Reads generation parameters from an image stream.
@@ -731,15 +751,13 @@ namespace Mogri.Services
 
         public async Task RefreshResourcesAsync(CancellationToken cancellationToken = default)
         {
-            if (_client == null || _baseUrl == null) return;
+            if (_client == null || _baseUri == null) return;
 
             // 1. Connectivity Probe
             // We use a dedicated, short-lived HttpClient to perform a strict connectivity check.
             // This bypasses any potential middleware/retries in the main client pipeline and enforces a hard timeout.
-            using (var probeClient = _httpClientFactory.CreateClient())
+            using (var probeClient = createConfiguredHttpClient(_baseUri, TimeSpan.FromSeconds(4)))
             {
-                probeClient.BaseAddress = new Uri(_baseUrl);
-                probeClient.Timeout = TimeSpan.FromSeconds(4); // Hard cap on the probe
                 try
                 {
                     using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -784,7 +802,8 @@ namespace Mogri.Services
                 {
                     try
                     {
-                        var response = await _httpClientFactory.CreateClient().GetAsync($"{_baseUrl.TrimEnd('/')}/sdapi/v1/sd-modules", cts.Token);
+                        using var modulesClient = createConfiguredHttpClient(_baseUri);
+                        using var response = await modulesClient.GetAsync("sdapi/v1/sd-modules", cts.Token);
                         if (response.IsSuccessStatusCode)
                         {
                             var json = await response.Content.ReadAsStringAsync(cts.Token);

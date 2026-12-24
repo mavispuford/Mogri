@@ -1,0 +1,272 @@
+using Mogri.Helpers;
+using Mogri.Models;
+using Xunit;
+
+namespace Mogri.Tests.Helpers;
+
+public class BackendConnectionHelperTests
+{
+    [Theory]
+    [InlineData("SD Forge Neo", "sd_forge_neo")]
+    [InlineData("ComfyUI", "comfyui")]
+    [InlineData("Comfy Cloud", "comfy_cloud")]
+    [InlineData("  My   Custom--Backend!  ", "my_custom_backend")]
+    public void NormalizeBackendKey_ValidNames_ReturnsNormalizedKey(string backendName, string expected)
+    {
+        // Arrange
+        var input = backendName;
+
+        // Act
+        var result = BackendConnectionHelper.NormalizeBackendKey(input);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("!!!")]
+    public void NormalizeBackendKey_InvalidNames_ThrowsArgumentException(string backendName)
+    {
+        // Arrange
+        var input = backendName;
+
+        // Act
+        Action act = () => BackendConnectionHelper.NormalizeBackendKey(input);
+
+        // Assert
+        Assert.Throws<ArgumentException>(act);
+    }
+
+    [Theory]
+    [InlineData("http://192.168.1.10:7860")]
+    [InlineData("https://example.com/api")]
+    [InlineData("  http://localhost:8188  ")]
+    public void TryValidateServerUrl_ValidHttpUrls_ReturnsTrue(string serverUrl)
+    {
+        // Arrange
+        var input = serverUrl;
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateServerUrl(input, out var uri, out var errorMessage);
+
+        // Assert
+        Assert.True(isValid);
+        Assert.NotNull(uri);
+        Assert.Null(errorMessage);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("192.168.1.10:7860")]
+    [InlineData("ftp://example.com")]
+    [InlineData("file:///tmp/http")]
+    [InlineData("not-a-url-with-http")]
+    [InlineData("http://")]
+    public void TryValidateServerUrl_InvalidUrls_ReturnsFalseWithError(string serverUrl)
+    {
+        // Arrange
+        var input = serverUrl;
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateServerUrl(input, out var uri, out var errorMessage);
+
+        // Assert
+        Assert.False(isValid);
+        Assert.Null(uri);
+        Assert.False(string.IsNullOrWhiteSpace(errorMessage));
+    }
+
+    [Fact]
+    public void TryValidateCustomAuthHeader_BothEmpty_ReturnsTrue()
+    {
+        // Arrange
+        const string headerName = "  ";
+        const string headerValue = "";
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateCustomAuthHeader(headerName, headerValue, out var errorMessage);
+
+        // Assert
+        Assert.True(isValid);
+        Assert.Null(errorMessage);
+    }
+
+    [Theory]
+    [InlineData("Authorization", "")]
+    [InlineData("", "Bearer token")]
+    public void TryValidateCustomAuthHeader_OnlyOneProvided_ReturnsFalse(string name, string value)
+    {
+        // Arrange
+        var headerName = name;
+        var headerValue = value;
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateCustomAuthHeader(headerName, headerValue, out var errorMessage);
+
+        // Assert
+        Assert.False(isValid);
+        Assert.Contains("Both Auth Header Name and Auth Header Value", errorMessage);
+    }
+
+    [Theory]
+    [InlineData("Bad Header", "value")]
+    [InlineData("X-Test:Invalid", "value")]
+    [InlineData("Authorization", "Bearer bad\r\nvalue")]
+    [InlineData("X-Bad\nName", "value")]
+    [InlineData("Content-Type", "application/json")]
+    public void TryValidateCustomAuthHeader_InvalidHeaderOrValue_ReturnsFalse(string name, string value)
+    {
+        // Arrange
+        var headerName = name;
+        var headerValue = value;
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateCustomAuthHeader(headerName, headerValue, out var errorMessage);
+
+        // Assert
+        Assert.False(isValid);
+        Assert.False(string.IsNullOrWhiteSpace(errorMessage));
+    }
+
+    [Fact]
+    public void TryValidateCustomAuthHeader_ValidHeader_ReturnsTrue()
+    {
+        // Arrange
+        const string headerName = "Authorization";
+        const string headerValue = "Bearer secret-token";
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateCustomAuthHeader(headerName, headerValue, out var errorMessage);
+
+        // Assert
+        Assert.True(isValid);
+        Assert.Null(errorMessage);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("valid-api-key-123")]
+    public void TryValidateApiKey_EmptyOrValidKey_ReturnsTrue(string apiKey)
+    {
+        // Arrange
+        var input = apiKey;
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateApiKey(input, out var errorMessage);
+
+        // Assert
+        Assert.True(isValid);
+        Assert.Null(errorMessage);
+    }
+
+    [Theory]
+    [InlineData("bad\rkey")]
+    [InlineData("bad\nkey")]
+    [InlineData("bad\0key")]
+    public void TryValidateApiKey_ControlCharacters_ReturnsFalse(string apiKey)
+    {
+        // Arrange
+        var input = apiKey;
+
+        // Act
+        var isValid = BackendConnectionHelper.TryValidateApiKey(input, out var errorMessage);
+
+        // Assert
+        Assert.False(isValid);
+        Assert.False(string.IsNullOrWhiteSpace(errorMessage));
+    }
+
+    [Fact]
+    public void ConfigureComfyClientHeaders_SelfHostedComfyUi_NeverAttachesApiKey()
+    {
+        // Arrange
+        using var client = new HttpClient();
+        var settings = new BackendConnectionSettings
+        {
+            ServerUrl = "http://192.168.1.50:8188",
+            AuthHeaderName = "Authorization",
+            AuthHeaderValue = "Bearer local-token",
+            ComfyCloudApiKey = "cloud-secret"
+        };
+
+        // Act
+        BackendConnectionHelper.ConfigureComfyClientHeaders(client, isComfyCloud: false, settings);
+
+        // Assert
+        Assert.False(client.DefaultRequestHeaders.Contains("X-API-Key"));
+        Assert.True(client.DefaultRequestHeaders.TryGetValues("Authorization", out var authValues));
+        Assert.Equal("Bearer local-token", Assert.Single(authValues));
+    }
+
+    [Fact]
+    public void ConfigureComfyClientHeaders_ComfyCloud_NeverAttachesCustomAuthHeader()
+    {
+        // Arrange
+        using var client = new HttpClient();
+        var settings = new BackendConnectionSettings
+        {
+            ServerUrl = "http://192.168.1.50:8188",
+            AuthHeaderName = "Authorization",
+            AuthHeaderValue = "Bearer local-token",
+            ComfyCloudApiKey = "cloud-secret"
+        };
+
+        // Act
+        BackendConnectionHelper.ConfigureComfyClientHeaders(client, isComfyCloud: true, settings);
+
+        // Assert
+        Assert.False(client.DefaultRequestHeaders.Contains("Authorization"));
+        Assert.True(client.DefaultRequestHeaders.TryGetValues("X-API-Key", out var apiKeyValues));
+        Assert.Equal("cloud-secret", Assert.Single(apiKeyValues));
+    }
+
+    [Fact]
+    public void ApplyCustomAuthHeader_CalledTwice_ReplacesExistingHeaderValue()
+    {
+        // Arrange
+        using var client = new HttpClient();
+
+        // Act
+        BackendConnectionHelper.ApplyCustomAuthHeader(client, "X-Auth", "first");
+        BackendConnectionHelper.ApplyCustomAuthHeader(client, "X-Auth", "second");
+
+        // Assert
+        Assert.True(client.DefaultRequestHeaders.TryGetValues("X-Auth", out var values));
+        Assert.Equal("second", Assert.Single(values));
+    }
+
+    [Fact]
+    public void ApplyCustomAuthHeader_InvalidHeaderName_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        using var client = new HttpClient();
+
+        // Act
+        Action act = () => BackendConnectionHelper.ApplyCustomAuthHeader(client, "Invalid Header", "token");
+
+        // Assert
+        Assert.Throws<InvalidOperationException>(act);
+    }
+
+    [Theory]
+    [InlineData("http://192.168.1.10:7860", "http://192.168.1.10:7860/sdapi/v1/options", true)]
+    [InlineData("HTTP://EXAMPLE.COM:443", "http://example.com:443/img.png", true)]
+    [InlineData("http://192.168.1.10:7860", "https://192.168.1.10:7860/img.png", false)]
+    [InlineData("http://192.168.1.10:7860", "http://192.168.1.10:8188/img.png", false)]
+    [InlineData("http://192.168.1.10:7860", "http://other.host:7860/img.png", false)]
+    public void IsSameOrigin_ComparesSchemeHostAndPort(string baseUrl, string targetUrl, bool expected)
+    {
+        // Arrange
+        var baseUri = new Uri(baseUrl);
+        var targetUri = new Uri(targetUrl);
+
+        // Act
+        var result = BackendConnectionHelper.IsSameOrigin(baseUri, targetUri);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+}
