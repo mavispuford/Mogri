@@ -160,38 +160,14 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
                 }
                 else if (response.ResponseObject is GenerationResponse generationResponse)
                 {
-                    if (generationResponse.Images != null)
-                    {
-                        foreach (var imageBase64 in generationResponse.Images)
-                        {
-                            var imageBytes = Convert.FromBase64String(imageBase64);
-                            var imageSettings = request.Settings.Clone();
-                            imageSettings.Seed = generationResponse.Seeds?.ElementAtOrDefault(imageNumber - 1) ?? request.Settings.Seed + (imageNumber - 1);
-
-                            using var imageStream = new MemoryStream(imageBytes);
-                            var dimensions = _imageService.GetImageDimensionsFromStream(imageStream);
-                            if (dimensions.HasValue)
-                            {
-                                imageSettings.ActualWidth = dimensions.Value.Width;
-                                imageSettings.ActualHeight = dimensions.Value.Height;
-                            }
-
-                            imageBytes = PngMetadataHelper.WriteSettings(imageBytes, imageSettings);
-
-                            var fileName = $"{request.SanitizedPrompt}-{imageSettings.Seed}-{DateTime.Now.Ticks}-{imageNumber}.png";
-                            var internalUri = await _fileService.WriteFileToInternalStorageAsync(fileName, imageBytes);
-
-                            result.Images.Add(new GenerationResultImage
-                            {
-                                InternalUri = internalUri,
-                                Settings = imageSettings,
-                                Response = response,
-                                ImageNumber = imageNumber
-                            });
-
-                            imageNumber++;
-                        }
-                    }
+                    imageNumber = await GenerationTaskResultHelper.SaveGenerationResponseImagesAsync(
+                        request,
+                        response,
+                        generationResponse,
+                        result,
+                        imageNumber,
+                        _imageService,
+                        _fileService);
                 }
                 else if (response.Progress > 0)
                 {
