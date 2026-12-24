@@ -85,6 +85,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPageViewModel.cs" Link="Shared\Interfaces\Pages\IPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IHistoryPageViewModel.cs" Link="Shared\Interfaces\Pages\IHistoryPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IGenerationSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IGenerationSettingsPageViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IImageToImageSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IImageToImageSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\ILoraSelectionPageViewModel.cs" Link="Shared\Interfaces\Pages\ILoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPromptPageViewModel.cs" Link="Shared\Interfaces\Pages\IPromptPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupQueryAttributable.cs" Link="Shared\Interfaces\Popups\IPopupQueryAttributable.cs" />
@@ -97,6 +98,7 @@
     <Compile Include="..\Mogri\ViewModels\Pages\PageViewModel.cs" Link="Shared\ViewModels\Pages\PageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\HistoryPageViewModel.cs" Link="Shared\ViewModels\Pages\HistoryPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\GenerationSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\GenerationSettingsPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Pages\ImageToImageSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\ImageToImageSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\LoraSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\LoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PromptPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\PopupBaseViewModel.cs" Link="Shared\ViewModels\Popups\PopupBaseViewModel.cs" />

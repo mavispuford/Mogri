@@ -258,24 +258,76 @@ public partial class CanvasPage : BasePage
     private bool _hasCreatedBoundingBox;
     private SKPoint _normalizedBoundingBoxAnchor = new(0.5f, 0.5f);
     private SKSizeI _lastBoundingBoxBitmapSize;
+    private readonly HashSet<CanvasActionViewModel> _subscribedCanvasActions = new();
+    private readonly HashSet<TextElementViewModel> _subscribedTextElements = new();
+
+    private void subscribeCanvasAction(CanvasActionViewModel item)
+    {
+        if (_subscribedCanvasActions.Add(item))
+        {
+            item.PropertyChanged += OnCanvasActionPropertyChanged;
+        }
+    }
+
+    private void unsubscribeCanvasAction(CanvasActionViewModel item)
+    {
+        if (_subscribedCanvasActions.Remove(item))
+        {
+            item.PropertyChanged -= OnCanvasActionPropertyChanged;
+        }
+    }
+
+    private void unsubscribeAllCanvasActions()
+    {
+        foreach (var item in _subscribedCanvasActions)
+        {
+            item.PropertyChanged -= OnCanvasActionPropertyChanged;
+        }
+
+        _subscribedCanvasActions.Clear();
+    }
+
+    private void subscribeTextElement(TextElementViewModel item)
+    {
+        if (_subscribedTextElements.Add(item))
+        {
+            item.PropertyChanged += OnTextElementPropertyChanged;
+        }
+    }
+
+    private void unsubscribeTextElement(TextElementViewModel item)
+    {
+        if (_subscribedTextElements.Remove(item))
+        {
+            item.PropertyChanged -= OnTextElementPropertyChanged;
+        }
+    }
+
+    private void unsubscribeAllTextElements()
+    {
+        foreach (var item in _subscribedTextElements)
+        {
+            item.PropertyChanged -= OnTextElementPropertyChanged;
+        }
+
+        _subscribedTextElements.Clear();
+    }
 
     private void OnCanvasActionsChanged(ObservableCollection<CanvasActionViewModel>? oldValue, ObservableCollection<CanvasActionViewModel>? newValue)
     {
         if (oldValue != null)
         {
             oldValue.CollectionChanged -= CanvasActions_CollectionChanged;
-            foreach (var item in oldValue)
-            {
-                item.PropertyChanged -= OnCanvasActionPropertyChanged;
-            }
         }
+
+        unsubscribeAllCanvasActions();
 
         if (newValue != null)
         {
             newValue.CollectionChanged += CanvasActions_CollectionChanged;
             foreach (var item in newValue)
             {
-                item.PropertyChanged += OnCanvasActionPropertyChanged;
+                subscribeCanvasAction(item);
             }
         }
 
@@ -284,19 +336,34 @@ public partial class CanvasPage : BasePage
 
     private void CanvasActions_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.OldItems != null)
+        if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            foreach (CanvasActionViewModel item in e.OldItems)
+            unsubscribeAllCanvasActions();
+
+            if (sender is IEnumerable<CanvasActionViewModel> currentItems)
             {
-                item.PropertyChanged -= OnCanvasActionPropertyChanged;
+                foreach (var item in currentItems)
+                {
+                    subscribeCanvasAction(item);
+                }
             }
         }
-
-        if (e.NewItems != null)
+        else if (e.Action != NotifyCollectionChangedAction.Move)
         {
-            foreach (CanvasActionViewModel item in e.NewItems)
+            if (e.OldItems != null)
             {
-                item.PropertyChanged += OnCanvasActionPropertyChanged;
+                foreach (CanvasActionViewModel item in e.OldItems)
+                {
+                    unsubscribeCanvasAction(item);
+                }
+            }
+
+            if (e.NewItems != null)
+            {
+                foreach (CanvasActionViewModel item in e.NewItems)
+                {
+                    subscribeCanvasAction(item);
+                }
             }
         }
 
@@ -313,18 +380,16 @@ public partial class CanvasPage : BasePage
         if (oldValue != null)
         {
             oldValue.CollectionChanged -= TextElements_CollectionChanged;
-            foreach (var item in oldValue)
-            {
-                item.PropertyChanged -= OnTextElementPropertyChanged;
-            }
         }
+
+        unsubscribeAllTextElements();
 
         if (newValue != null)
         {
             newValue.CollectionChanged += TextElements_CollectionChanged;
             foreach (var item in newValue)
             {
-                item.PropertyChanged += OnTextElementPropertyChanged;
+                subscribeTextElement(item);
             }
         }
 
@@ -334,19 +399,34 @@ public partial class CanvasPage : BasePage
 
     private void TextElements_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.OldItems != null)
+        if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            foreach (TextElementViewModel item in e.OldItems)
+            unsubscribeAllTextElements();
+
+            if (sender is IEnumerable<TextElementViewModel> currentItems)
             {
-                item.PropertyChanged -= OnTextElementPropertyChanged;
+                foreach (var item in currentItems)
+                {
+                    subscribeTextElement(item);
+                }
             }
         }
-
-        if (e.NewItems != null)
+        else if (e.Action != NotifyCollectionChangedAction.Move)
         {
-            foreach (TextElementViewModel item in e.NewItems)
+            if (e.OldItems != null)
             {
-                item.PropertyChanged += OnTextElementPropertyChanged;
+                foreach (TextElementViewModel item in e.OldItems)
+                {
+                    unsubscribeTextElement(item);
+                }
+            }
+
+            if (e.NewItems != null)
+            {
+                foreach (TextElementViewModel item in e.NewItems)
+                {
+                    subscribeTextElement(item);
+                }
             }
         }
 
@@ -463,7 +543,9 @@ public partial class CanvasPage : BasePage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        TemporaryCanvasView.SizeChanged -= TemporaryCanvasView_SizeChanged;
         TemporaryCanvasView.SizeChanged += TemporaryCanvasView_SizeChanged;
+        ActionsContainer.SizeChanged -= ActionsContainer_SizeChanged;
         ActionsContainer.SizeChanged += ActionsContainer_SizeChanged;
         syncBoundingBoxToArrangedCanvas();
     }

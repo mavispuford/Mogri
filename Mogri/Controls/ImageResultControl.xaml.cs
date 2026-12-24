@@ -44,23 +44,37 @@ public partial class ImageResultControl : ContentView
 
     private async void OnIsLoadingChanged()
     {
-        if (!IsLoading)
+        try
         {
-            await animateImageInAsync();
+            if (!IsLoading)
+            {
+                await animateImageInAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error animating image on loading change: {ex}");
         }
     }
 
     private async void OnImageSourceChanged()
     {
-        var oldSource = ImageControl.Source;
-        ImageControl.Source = null;
-        (oldSource as IDisposable)?.Dispose();
-
-        if (Source != null)
+        try
         {
-            ImageControl.Source = Source;
+            var oldSource = ImageControl.Source;
+            ImageControl.Source = null;
+            (oldSource as IDisposable)?.Dispose();
 
-            await animateImageInAsync();
+            if (Source != null)
+            {
+                ImageControl.Source = Source;
+
+                await animateImageInAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error updating image source: {ex}");
         }
     }
 
@@ -71,7 +85,10 @@ public partial class ImageResultControl : ContentView
             // Avoid possible animation hitches caused by image loading
             await Task.Delay(300);
 
-            _ = ImageControl.ScaleToAsync(1, 250u, Easing.CubicInOut);
+            if (Handler != null)
+            {
+                await ImageControl.ScaleToAsync(1, 250u, Easing.CubicInOut);
+            }
         }
     }
 }

@@ -11,40 +11,56 @@ public partial class CanvasPageViewModel
 {
     public override async void ApplyQueryAttributes(IDictionary<string, object> query)
     {
-        base.ApplyQueryAttributes(query);
-
-        if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageString) &&
-            canvasImageString is string byteString)
+        try
         {
-            var isBoundingBoxReturn = CurrentTool != null && CurrentTool.Type == ToolType.BoundingBox;
-            var textHandling = await promptForCanvasResultTextHandlingAsync(isBoundingBoxReturn);
+            base.ApplyQueryAttributes(query);
 
-            if (textHandling == CanvasResultTextHandling.Cancel)
+            if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageString) &&
+                canvasImageString is string byteString)
             {
-                query.Clear();
-                return;
+                var isBoundingBoxReturn = CurrentTool != null && CurrentTool.Type == ToolType.BoundingBox;
+                var textHandling = await promptForCanvasResultTextHandlingAsync(isBoundingBoxReturn);
+
+                if (textHandling == CanvasResultTextHandling.Cancel)
+                {
+                    return;
+                }
+
+                if (isBoundingBoxReturn)
+                {
+                    await BeginStitchingAsync(byteString, textHandling == CanvasResultTextHandling.ResolveText);
+                }
+                else
+                {
+                    await ApplyCanvasResultAsync(byteString, textHandling == CanvasResultTextHandling.ResolveText);
+                }
             }
 
-            if (isBoundingBoxReturn)
+            if (query.TryGetValue(NavigationParams.AppShareFileUri, out var imageUriFromAppShareParam) &&
+                imageUriFromAppShareParam is string imageUri)
             {
-                await BeginStitchingAsync(byteString, textHandling == CanvasResultTextHandling.ResolveText);
-            }
-            else
-            {
-                await ApplyCanvasResultAsync(byteString, textHandling == CanvasResultTextHandling.ResolveText);
+                using var stream = await _fileService.GetFileStreamUsingExactUriAsync(imageUri);
+
+                await LoadSourceBitmapUsingStream(stream, Path.GetFileName(imageUri));
             }
         }
-
-        if (query.TryGetValue(NavigationParams.AppShareFileUri, out var imageUriFromAppShareParam) &&
-            imageUriFromAppShareParam is string imageUri)
+        catch (Exception ex)
         {
-            using var stream = await _fileService.GetFileStreamUsingExactUriAsync(imageUri);
-
-            await LoadSourceBitmapUsingStream(stream, Path.GetFileName(imageUri));
+            System.Diagnostics.Debug.WriteLine($"Error applying canvas query attributes: {ex}");
+            try
+            {
+                await _popupService.DisplayAlertAsync("Error", "Failed to load image into canvas.", "OK");
+            }
+            catch (Exception alertEx)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error showing canvas load failure alert: {alertEx}");
+            }
         }
-
-        // Workaround for https://github.com/dotnet/maui/issues/10294
-        query.Clear();
+        finally
+        {
+            // Workaround for https://github.com/dotnet/maui/issues/10294
+            query.Clear();
+        }
     }
 
     private async Task ApplyCanvasResultAsync(string byteString, bool resolveTextLayers)

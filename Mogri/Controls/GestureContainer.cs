@@ -10,7 +10,7 @@ public class GestureContainer : ContentView
     private double currentScale = 1;
     private double startScale = 1;
     private Point startOffset = new();
-    private bool canPan = true;
+    private volatile bool canPan = true;
     private bool canZoom = true;
     private bool isPanning;
     private double scaleOriginX;
@@ -102,6 +102,10 @@ public class GestureContainer : ContentView
     {
         currentScale = 1;
         startScale = 1;
+        isPanning = false;
+        canPan = true;
+        canZoom = true;
+        disposePinchTimer();
         if (Content != null)
         {
             cancelTranslationAnimations();
@@ -141,10 +145,23 @@ public class GestureContainer : ContentView
 
         UpdateGestureRecognizers();
 
-        Unloaded += (s, e) => pinchTimer?.Dispose();
+        Unloaded += onUnloaded;
     }
 
-    private async void OnDoubleTapped(object? sender, TappedEventArgs e)
+    private void onUnloaded(object? sender, EventArgs e)
+    {
+        disposePinchTimer();
+        canPan = true;
+        canZoom = true;
+        isPanning = false;
+    }
+
+    private void disposePinchTimer()
+    {
+        Interlocked.Exchange(ref pinchTimer, null)?.Dispose();
+    }
+
+    private void OnDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (!EnableZooming || Content == null) return;
 
@@ -194,7 +211,7 @@ public class GestureContainer : ContentView
 
     void OnPinchUpdated(object? sender, PinchGestureUpdatedEventArgs e)
     {
-        if (!EnableZooming)
+        if (!EnableZooming || Content == null)
         {
             return;
         }
@@ -257,12 +274,14 @@ public class GestureContainer : ContentView
                 break;
 
             case GestureStatus.Completed:
+            case GestureStatus.Canceled:
                 // Store the final scale
                 startScale = currentScale;
+                canZoom = true;
 
                 try
                 {
-                    pinchTimer?.Dispose();
+                    disposePinchTimer();
                     // Add a small timer to enable panning again to avoid weird motion after a pinch
                     pinchTimer = new(state =>
                     {
@@ -279,7 +298,7 @@ public class GestureContainer : ContentView
 
     private void PanGesture_PanUpdated(object? sender, PanUpdatedEventArgs e)
     {
-        if (!EnablePanning || !canPan)
+        if (!EnablePanning || !canPan || Content == null)
         {
             return;
         }
@@ -313,7 +332,7 @@ public class GestureContainer : ContentView
                 totalYDelta = e.TotalY - prevTotalY;
 
                 // Prevent jumps if the user was pinching to zoom and they lift one finger up while the other is still touching
-                if (totalXDelta > maxDelta || totalYDelta > maxDelta)
+                if (Math.Abs(totalXDelta) > maxDelta || Math.Abs(totalYDelta) > maxDelta)
                 {
                     totalXDelta = 0;
                     totalYDelta = 0;
@@ -354,7 +373,7 @@ public class GestureContainer : ContentView
 
                 Content.AnimateKinetic("TranslationAnimationX", (distance, _) =>
                 {
-                    if (Content.AnimationIsRunning(nameof(MauiControls.ViewExtensions.TranslateTo)))
+                    if (Content == null || Content.AnimationIsRunning(nameof(MauiControls.ViewExtensions.TranslateTo)))
                     {
 
                         return false;
@@ -371,7 +390,7 @@ public class GestureContainer : ContentView
 
                 Content.AnimateKinetic("TranslationAnimationY", (distance, _) =>
                 {
-                    if (Content.AnimationIsRunning(nameof(MauiControls.ViewExtensions.TranslateTo)))
+                    if (Content == null || Content.AnimationIsRunning(nameof(MauiControls.ViewExtensions.TranslateTo)))
                     {
                         return false;
                     }
@@ -386,6 +405,15 @@ public class GestureContainer : ContentView
                 isPanning = false;
 
                 break;
+
+            case GestureStatus.Canceled:
+                if (currentScale == 1)
+                {
+                    _ = Content.TranslateToAsync(0, 0, 250, Easing.SpringOut);
+                }
+
+                isPanning = false;
+                break;
         }
     }
 
@@ -396,7 +424,7 @@ public class GestureContainer : ContentView
     /// <returns>The drag value.</returns>
     private static double getDrag(double velocity)
     {
-        return velocity switch
+        return Math.Abs(velocity) switch
         {
             > maxDelta / 2 => .006,
             > maxDelta / 3 => .004,
@@ -406,6 +434,11 @@ public class GestureContainer : ContentView
 
     private void clampTranslation()
     {
+        if (Content == null)
+        {
+            return;
+        }
+
         // Only allow panning if the zoomed content is larger than the viewport.
         // The max allowed translation is half the difference between scaled content size and viewport size.
         // This ensures the edge of the content never crosses the edge of the viewport (no whitespace).
@@ -419,6 +452,11 @@ public class GestureContainer : ContentView
 
     private void cancelTranslationAnimations()
     {
+        if (Content == null)
+        {
+            return;
+        }
+
         if (Content.AnimationIsRunning("TranslationAnimationX"))
         {
             Content.AbortAnimation("TranslationAnimationX");

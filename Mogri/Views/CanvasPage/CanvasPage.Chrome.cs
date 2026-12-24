@@ -37,31 +37,38 @@ public partial class CanvasPage
 
     private async void AnimateActionsContainer(bool show, bool animate = true)
     {
-        if (show)
+        try
         {
-            if (animate)
+            if (show)
             {
-                await ActionsContainer.TranslateToAsync(0, 0, 200, Easing.CubicInOut);
+                if (animate)
+                {
+                    await ActionsContainer.TranslateToAsync(0, 0, 200, Easing.CubicInOut);
+                }
+                else
+                {
+                    ActionsContainer.TranslationY = 0;
+                }
             }
             else
             {
-                ActionsContainer.TranslationY = 0;
+                // Calculate height dynamically
+                var translation = (ActionsContainer.Height / 4);
+                if (translation <= 0) translation = 200; // fallback if not measured
+
+                if (animate)
+                {
+                    await ActionsContainer.TranslateToAsync(0, translation, 200, Easing.CubicInOut);
+                }
+                else
+                {
+                    ActionsContainer.TranslationY = translation;
+                }
             }
         }
-        else
+        catch (Exception ex)
         {
-            // Calculate height dynamically
-            var translation = (ActionsContainer.Height / 4);
-            if (translation <= 0) translation = 200; // fallback if not measured
-
-            if (animate)
-            {
-                await ActionsContainer.TranslateToAsync(0, translation, 200, Easing.CubicInOut);
-            }
-            else
-            {
-                ActionsContainer.TranslationY = translation;
-            }
+            System.Diagnostics.Debug.WriteLine($"Error animating actions container: {ex}");
         }
     }
 
@@ -92,30 +99,37 @@ public partial class CanvasPage
 
     private async void ToggleSlider(ContextSliderType type, VisualElement anchorButton)
     {
-        vibrate(HapticFeedbackType.Click);
-
-        if (_activeSliderType == type && ActiveSliderContainer.IsVisible)
+        try
         {
-            ShowHideActiveSlider(false);
-            return;
+            vibrate(HapticFeedbackType.Click);
+
+            if (_activeSliderType == type && ActiveSliderContainer.IsVisible)
+            {
+                ShowHideActiveSlider(false);
+                return;
+            }
+
+            _activeSliderType = type;
+            ConfigureActiveSlider(type);
+
+            var sliderWidth = ActiveSliderContainer.Width > 0 ? ActiveSliderContainer.Width : 230;
+            var targetX = calculateSliderTargetX(anchorButton, sliderWidth);
+
+            if (!ActiveSliderContainer.IsVisible)
+            {
+                ActiveSliderContainer.TranslationX = targetX;
+                ShowHideActiveSlider(true);
+            }
+            else
+            {
+                ResetSliderTimer();
+                ActiveSliderContainer.AbortAnimation("SlideToX");
+                await ActiveSliderContainer.TranslateToAsync(targetX, 0, 180, Easing.CubicOut);
+            }
         }
-
-        _activeSliderType = type;
-        ConfigureActiveSlider(type);
-
-        var sliderWidth = ActiveSliderContainer.Width > 0 ? ActiveSliderContainer.Width : 230;
-        var targetX = calculateSliderTargetX(anchorButton, sliderWidth);
-
-        if (!ActiveSliderContainer.IsVisible)
+        catch (Exception ex)
         {
-            ActiveSliderContainer.TranslationX = targetX;
-            ShowHideActiveSlider(true);
-        }
-        else
-        {
-            ResetSliderTimer();
-            ActiveSliderContainer.AbortAnimation("SlideToX");
-            await ActiveSliderContainer.TranslateToAsync(targetX, 0, 180, Easing.CubicOut);
+            System.Diagnostics.Debug.WriteLine($"Error toggling slider: {ex}");
         }
     }
 
@@ -323,8 +337,15 @@ public partial class CanvasPage
         {
             Dispatcher.Dispatch(async () =>
             {
-                await ShowActionsButton.ScaleToAsync(1.25, 200, Easing.CubicOut);
-                await ShowActionsButton.ScaleToAsync(1.0, 200, Easing.CubicIn);
+                try
+                {
+                    await ShowActionsButton.ScaleToAsync(1.25, 200, Easing.CubicOut);
+                    await ShowActionsButton.ScaleToAsync(1.0, 200, Easing.CubicIn);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Error animating show actions button: {ex}");
+                }
             });
         }
 

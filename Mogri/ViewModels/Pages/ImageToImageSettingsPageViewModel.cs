@@ -15,6 +15,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
     private readonly IFileService _fileService;
     private readonly IImageService _imageService;
     private readonly IPopupService _popupService;
+    private readonly IMainThreadService _mainThreadService;
 
     private PromptSettings? _settings;
 
@@ -56,12 +57,14 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         IFileService fileService,
         IImageService imageService,
         IPopupService popupService,
+        IMainThreadService mainThreadService,
         INavigationService navigationService,
         ILoadingCoordinator loadingCoordinator) : base(loadingCoordinator, navigationService)
     {
         _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
         _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
+        _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
     }
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -102,8 +105,10 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         _settings.InitImage = null;
         _settings.InitImageThumbnail = null;
         _settings.Mask = null;
-        InitImageSource = null;
-        MaskImageSource = null;
+        IsLoadingInitImage = false;
+        IsLoadingMaskImage = false;
+        replaceInitImageSource(null);
+        replaceMaskImageSource(null);
     }
 
     [RelayCommand]
@@ -150,38 +155,138 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         FitImageServerSide = _settings.EnableFitServerSide;
         FitImageClientSide = _settings.FitClientSide;
 
-        if (_initCancellationTokenSource != null)
+        cancelInitImageLoading();
+        cancelMaskImageLoading();
+
+        var initCts = new CancellationTokenSource();
+        var maskCts = new CancellationTokenSource();
+        _initCancellationTokenSource = initCts;
+        _maskCancellationTokenSource = maskCts;
+
+        var imageToLoad = !string.IsNullOrEmpty(_settings.InitImageThumbnail) ? _settings.InitImageThumbnail : _settings.InitImage;
+        var maskToLoad = _settings.Mask;
+
+        await Task.WhenAll(
+            loadInitImageAsync(imageToLoad, initCts),
+            loadMaskImageAsync(maskToLoad, maskCts));
+    }
+
+    private async Task loadInitImageAsync(string? imageToLoad, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        ImageSource? loadedSource = null;
+
+        try
         {
-            if (!_initCancellationTokenSource.IsCancellationRequested)
-                _initCancellationTokenSource.Cancel();
-            _initCancellationTokenSource.Dispose();
-        }
+            await _mainThreadService.InvokeOnMainThreadAsync(() =>
+            {
+                if (!token.IsCancellationRequested && ReferenceEquals(_initCancellationTokenSource, cts))
+                {
+                    IsLoadingInitImage = true;
+                }
+            });
 
-        if (_maskCancellationTokenSource != null)
+            loadedSource = await Task.Run(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                return await _imageService.GetImageSourceFromContentTypeStringAsync(imageToLoad, token);
+            });
+
+            await _mainThreadService.InvokeOnMainThreadAsync(() =>
+            {
+                if (token.IsCancellationRequested || !ReferenceEquals(_initCancellationTokenSource, cts))
+                {
+                    disposeImageSourceBitmap(loadedSource);
+                }
+                else
+                {
+                    replaceInitImageSource(loadedSource);
+                }
+
+                loadedSource = null;
+            });
+        }
+        catch (OperationCanceledException)
         {
-            if (!_maskCancellationTokenSource.IsCancellationRequested)
-                _maskCancellationTokenSource.Cancel();
-            _maskCancellationTokenSource.Dispose();
+            // Expected when navigation or reset cancels an in-flight decode.
         }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error loading init image: {ex}");
+        }
+        finally
+        {
+            disposeImageSourceBitmap(loadedSource);
 
-        _initCancellationTokenSource = new CancellationTokenSource();
-        _maskCancellationTokenSource = new CancellationTokenSource();
+            var isCurrent = Interlocked.CompareExchange(ref _initCancellationTokenSource, null, cts) == cts;
+            if (isCurrent)
+            {
+                cts.Dispose();
+                await _mainThreadService.InvokeOnMainThreadAsync(() =>
+                {
+                    IsLoadingInitImage = false;
+                });
+            }
+        }
+    }
 
-        await Task.WhenAll(new[] {
-            Task.Run(async () =>
+    private async Task loadMaskImageAsync(string? maskToLoad, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        ImageSource? loadedSource = null;
+
+        try
+        {
+            await _mainThreadService.InvokeOnMainThreadAsync(() =>
             {
-                IsLoadingInitImage = true;
-                var imageToLoad = !string.IsNullOrEmpty(_settings.InitImageThumbnail) ? _settings.InitImageThumbnail : _settings.InitImage;
-                InitImageSource = await _imageService.GetImageSourceFromContentTypeStringAsync(imageToLoad, _initCancellationTokenSource.Token);
-                IsLoadingInitImage = false;
-            }, _initCancellationTokenSource.Token),
-            Task.Run(async () =>
+                if (!token.IsCancellationRequested && ReferenceEquals(_maskCancellationTokenSource, cts))
+                {
+                    IsLoadingMaskImage = true;
+                }
+            });
+
+            loadedSource = await Task.Run(async () =>
             {
-                IsLoadingMaskImage = true;
-                MaskImageSource = await _imageService.GetImageSourceFromContentTypeStringAsync(_settings.Mask, _maskCancellationTokenSource.Token);
-                IsLoadingMaskImage = false;
-            }, _maskCancellationTokenSource.Token),
-        });
+                token.ThrowIfCancellationRequested();
+                return await _imageService.GetImageSourceFromContentTypeStringAsync(maskToLoad, token);
+            });
+
+            await _mainThreadService.InvokeOnMainThreadAsync(() =>
+            {
+                if (token.IsCancellationRequested || !ReferenceEquals(_maskCancellationTokenSource, cts))
+                {
+                    disposeImageSourceBitmap(loadedSource);
+                }
+                else
+                {
+                    replaceMaskImageSource(loadedSource);
+                }
+
+                loadedSource = null;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when navigation or reset cancels an in-flight decode.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error loading mask image: {ex}");
+        }
+        finally
+        {
+            disposeImageSourceBitmap(loadedSource);
+
+            var isCurrent = Interlocked.CompareExchange(ref _maskCancellationTokenSource, null, cts) == cts;
+            if (isCurrent)
+            {
+                cts.Dispose();
+                await _mainThreadService.InvokeOnMainThreadAsync(() =>
+                {
+                    IsLoadingMaskImage = false;
+                });
+            }
+        }
     }
 
     private void mapPropertiesToSettings()
@@ -261,10 +366,10 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
                     _settings.Width = constrainedDimensions.Width;
                     _settings.Height = constrainedDimensions.Height;
 
-                    InitImageSource = new SKBitmapImageSource
+                    replaceInitImageSource(new SKBitmapImageSource
                     {
                         Bitmap = bitmap
-                    };
+                    });
                 }
             }
             else
@@ -278,10 +383,10 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
                 if (maskBitmap != null)
                 {
-                    MaskImageSource = new SKBitmapImageSource
+                    replaceMaskImageSource(new SKBitmapImageSource
                     {
                         Bitmap = maskBitmap
-                    };
+                    });
                 }
             }
         }
@@ -303,20 +408,96 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         await mapSettingsToProperties();
     }
 
+    public override async Task OnNavigatedFromAsync()
+    {
+        cancelInitImageLoading();
+        cancelMaskImageLoading();
+        IsLoadingInitImage = false;
+        IsLoadingMaskImage = false;
+        replaceInitImageSource(null);
+        replaceMaskImageSource(null);
+
+        await base.OnNavigatedFromAsync();
+    }
+
+    private void replaceInitImageSource(ImageSource? newSource)
+    {
+        var oldSource = InitImageSource as SKBitmapImageSource;
+        var oldBitmap = oldSource?.Bitmap;
+        var newBitmap = (newSource as SKBitmapImageSource)?.Bitmap;
+
+        InitImageSource = newSource;
+
+        if (oldSource != null && !ReferenceEquals(oldSource, newSource))
+        {
+            oldSource.Bitmap = null;
+        }
+
+        if (oldBitmap != null && !ReferenceEquals(oldBitmap, newBitmap))
+        {
+            oldBitmap.Dispose();
+        }
+    }
+
+    private void replaceMaskImageSource(ImageSource? newSource)
+    {
+        var oldSource = MaskImageSource as SKBitmapImageSource;
+        var oldBitmap = oldSource?.Bitmap;
+        var newBitmap = (newSource as SKBitmapImageSource)?.Bitmap;
+
+        MaskImageSource = newSource;
+
+        if (oldSource != null && !ReferenceEquals(oldSource, newSource))
+        {
+            oldSource.Bitmap = null;
+        }
+
+        if (oldBitmap != null && !ReferenceEquals(oldBitmap, newBitmap))
+        {
+            oldBitmap.Dispose();
+        }
+    }
+
+    private static void disposeImageSourceBitmap(ImageSource? source)
+    {
+        if (source is SKBitmapImageSource skSource)
+        {
+            var bitmap = skSource.Bitmap;
+            skSource.Bitmap = null;
+            bitmap?.Dispose();
+        }
+    }
+
     private void cancelInitImageLoading()
     {
-        if (_initCancellationTokenSource != null && !_initCancellationTokenSource.IsCancellationRequested)
+        var cts = Interlocked.Exchange(ref _initCancellationTokenSource, null);
+        if (cts == null)
         {
-            _initCancellationTokenSource.Cancel();
+            return;
         }
+
+        if (!cts.IsCancellationRequested)
+        {
+            cts.Cancel();
+        }
+
+        cts.Dispose();
     }
 
     private void cancelMaskImageLoading()
     {
-        if (_maskCancellationTokenSource != null && !_maskCancellationTokenSource.IsCancellationRequested)
+        var cts = Interlocked.Exchange(ref _maskCancellationTokenSource, null);
+        if (cts == null)
         {
-            _maskCancellationTokenSource.Cancel();
+            return;
         }
+
+        if (!cts.IsCancellationRequested)
+        {
+            cts.Cancel();
+        }
+
+        cts.Dispose();
     }
 
 }

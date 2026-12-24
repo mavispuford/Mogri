@@ -9,6 +9,9 @@ public partial class LoadingPopup : BasePopup, IPopupQueryAttributable
     {
         InitializeComponent();
 
+#if DEBUG
+        MemoryToolkit.Maui.LeakMonitorBehavior.SetCascade(this, false);
+#endif
         MemoryToolkit.Maui.TearDownBehavior.SetCascade(this, false); // Seems to prevent the LoadingPopup from showing when enabled
     }
 

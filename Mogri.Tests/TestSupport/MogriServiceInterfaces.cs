@@ -16,6 +16,8 @@ public interface IFileService
     Task<string> WriteFileToInternalStorageAsync(string fileName, byte[] bytes);
 
     Task<bool> DeleteFileFromInternalStorageAsync(string filePath);
+
+    Task<(Stream? Stream, string ContentType)> OpenNormalizedPhotoStreamAsync(FileResult photo);
 }
 
 public interface IImageService
@@ -24,6 +26,8 @@ public interface IImageService
     (int Width, int Height)? GetImageDimensionsFromStream(Stream? stream);
 
     Task<MemoryStream?> GetStreamFromContentTypeStringAsync(string? imageString, CancellationToken token);
+
+    Task<ImageSource?> GetImageSourceFromContentTypeStringAsync(string? imageString, CancellationToken token);
 
     (byte[]? Bytes, int ActualWidth, int ActualHeight) GetResizedImageStreamBytes(Stream? stream, int width, int height, bool forceExactSize = false, bool filterImage = false, bool onlyIfLarger = false);
 
@@ -84,6 +88,8 @@ public interface IPopupService
     Task<string?> DisplayPromptAsync(string title, string message, string accept = "OK", string cancel = "Cancel", string? placeholder = null, int maxLength = -1, Keyboard? keyboard = null, string initialValue = "");
 
     Task<string> DisplayActionSheetAsync(string title, string cancel, string? destruction, params string[] buttons);
+
+    Task<FileResult?> PickSinglePhotoAsync();
 }
 
 public interface IToastService

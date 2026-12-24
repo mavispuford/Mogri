@@ -17,8 +17,11 @@ namespace Mogri.ViewModels;
 public partial class CanvasHistoryItemViewModel : ObservableObject, ICanvasHistoryItemViewModel
 {
     private readonly IPopupService _popupService;
-    private Action<ICanvasHistoryItemViewModel>? _deleteAction;
+    private Func<ICanvasHistoryItemViewModel, Task>? _deleteAction;
     private Action<ICanvasHistoryItemViewModel>? _duplicateAction;
+    private CanvasActionViewModel? _subscribedCanvasAction;
+    private TextElementViewModel? _subscribedTextElement;
+    private bool _disposed;
 
     [ObservableProperty]
     private CanvasActionViewModel? _canvasAction;
@@ -61,8 +64,9 @@ public partial class CanvasHistoryItemViewModel : ObservableObject, ICanvasHisto
         _popupService = popupService;
     }
 
-    public void InitWith(CanvasActionViewModel canvasAction, Action<ICanvasHistoryItemViewModel> deleteAction, Action<ICanvasHistoryItemViewModel> duplicateAction)
+    public void InitWith(CanvasActionViewModel canvasAction, Func<ICanvasHistoryItemViewModel, Task> deleteAction, Action<ICanvasHistoryItemViewModel> duplicateAction)
     {
+        unsubscribe();
         _deleteAction = deleteAction;
         _duplicateAction = duplicateAction;
         TextElement = null;
@@ -71,8 +75,9 @@ public partial class CanvasHistoryItemViewModel : ObservableObject, ICanvasHisto
         initialize();
     }
 
-    public void InitWith(TextElementViewModel textElement, Action<ICanvasHistoryItemViewModel> deleteAction, Action<ICanvasHistoryItemViewModel> duplicateAction)
+    public void InitWith(TextElementViewModel textElement, Func<ICanvasHistoryItemViewModel, Task> deleteAction, Action<ICanvasHistoryItemViewModel> duplicateAction)
     {
+        unsubscribe();
         _deleteAction = deleteAction;
         _duplicateAction = duplicateAction;
         CanvasAction = null;
@@ -152,12 +157,42 @@ public partial class CanvasHistoryItemViewModel : ObservableObject, ICanvasHisto
         if (CanvasAction != null && !IsSnapshot)
         {
             CanvasAction.PropertyChanged += action_PropertyChanged;
+            _subscribedCanvasAction = CanvasAction;
         }
 
         if (TextElement != null)
         {
             TextElement.PropertyChanged += textElement_PropertyChanged;
+            _subscribedTextElement = TextElement;
         }
+    }
+
+    private void unsubscribe()
+    {
+        if (_subscribedCanvasAction != null)
+        {
+            _subscribedCanvasAction.PropertyChanged -= action_PropertyChanged;
+            _subscribedCanvasAction = null;
+        }
+
+        if (_subscribedTextElement != null)
+        {
+            _subscribedTextElement.PropertyChanged -= textElement_PropertyChanged;
+            _subscribedTextElement = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        unsubscribe();
+        _deleteAction = null;
+        _duplicateAction = null;
     }
 
     partial void OnAlphaChanged(double value)
@@ -260,10 +295,10 @@ public partial class CanvasHistoryItemViewModel : ObservableObject, ICanvasHisto
     }
 
     [RelayCommand]
-    private void Delete()
+    private async Task DeleteAsync()
     {
-        if (!IsDeletable) return;
-        _deleteAction?.Invoke(this);
+        if (!IsDeletable || _deleteAction == null) return;
+        await _deleteAction.Invoke(this);
     }
 
     [RelayCommand]
