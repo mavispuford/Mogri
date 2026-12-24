@@ -12,7 +12,7 @@ This page describes the SD Forge Neo-specific setup, supported features, and kno
 4. In Mogri, open Settings, select **SD Forge Neo**, and enter the server URL, for example `http://192.168.1.x:7860`.
 5. Use Mogri's resource refresh action after installing or changing models, LoRAs, VAEs, text encoders, or upscalers.
 
-Mogri can send an optional custom authentication header with its requests. Make sure the server firewall allows connections from the phone and that both devices are on a network that permits local traffic.
+Mogri can send an optional custom authentication header with its requests (including the connectivity probe and resource discovery endpoints). Connection settings are saved per backend, and custom auth header values are stored in platform secure storage. Make sure the server firewall allows connections from the phone and that both devices are on a network that permits local traffic.
 
 ## Supported Workflows
 

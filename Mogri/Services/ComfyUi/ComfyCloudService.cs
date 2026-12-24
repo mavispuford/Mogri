@@ -2,9 +2,14 @@ using Mogri.Interfaces.Services;
 
 namespace Mogri.Services;
 
+/// <summary>
+/// Image generation backend for Comfy Cloud, reusing <see cref="ComfyUiService"/> with API key authentication.
+/// </summary>
 public class ComfyCloudService : ComfyUiService
 {
-    public override string Name => "Comfy Cloud";
+    public override string Name => Constants.BackendNames.ComfyCloud;
+
+    protected override bool UsesComfyCloudApiKey => true;
 
     // Comfy Cloud does not expose the local /api/view_metadata/loras endpoint.
     protected override bool SupportsLoraMetadataEndpoint => false;
@@ -12,8 +17,9 @@ public class ComfyCloudService : ComfyUiService
     public ComfyCloudService(
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
-        ILoraMetadataCacheService loraMetadataCacheService)
-        : base(httpClientFactory, serviceProvider, loraMetadataCacheService)
+        ILoraMetadataCacheService loraMetadataCacheService,
+        IBackendConnectionSettingsService connectionSettingsService)
+        : base(httpClientFactory, serviceProvider, loraMetadataCacheService, connectionSettingsService)
     {
     }
 }

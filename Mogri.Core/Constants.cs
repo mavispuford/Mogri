@@ -14,8 +14,21 @@ public static class Constants
     public const double MaximumDisplayWidthHeight = 2048;
     public const double ResolutionValueDivisor = 8;
 
+    public static class BackendNames
+    {
+        public const string SdForgeNeo = "SD Forge Neo";
+        public const string ComfyUi = "ComfyUI";
+        public const string ComfyCloud = "Comfy Cloud";
+    }
+
+    public static class BackendUrls
+    {
+        public const string ComfyCloud = "https://cloud.comfy.org";
+    }
+
     public static class PreferenceKeys
     {
+        // Legacy keys retained for one-time migration to per-backend preferences and SecureStorage.
         public const string ServerUrl = nameof(ServerUrl);
         public const string ComfyCloudApiKey = nameof(ComfyCloudApiKey);
         public const string ComfyUiModelType = nameof(ComfyUiModelType);

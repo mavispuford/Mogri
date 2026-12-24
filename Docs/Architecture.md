@@ -154,8 +154,9 @@ The following directions are intentionally disallowed unless a documented except
 - Custom handlers (e.g., removing underlines from Android inputs) are configured in `MauiProgram.cs`
 
 ## Configuration & Settings
-- App settings (like Server URL) are persisted using native `Preferences`
-- `SettingsHelper` provides a strongly-typed wrapper around these preferences
+- Non-sensitive app settings are persisted using native `Preferences`
+- Per-backend connection settings (server URLs, custom auth header names, and credentials) are managed by `IBackendConnectionSettingsService`, which stores non-secret values per backend in `Preferences` and keeps sensitive credentials (`AuthHeaderValue`, `ComfyCloudApiKey`) in `SecureStorage` with a one-time migration from legacy plaintext keys
+- `SettingsHelper` provides shared helpers for combining prompt settings and styles
 
 ## Serialization & Release Compatibility
 - Persisted app-owned state should prefer source-generated `System.Text.Json` metadata over default reflection-based serialization.

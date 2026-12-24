@@ -12,11 +12,15 @@ namespace Mogri.Coordinators;
 public class ImageGenerationCoordinator : IImageGenerationCoordinator
 {
     private readonly IBackendRegistry _registry;
+    private readonly IBackendConnectionSettingsService _connectionSettingsService;
     private IImageGenerationBackend? _activeBackend;
 
-    public ImageGenerationCoordinator(IBackendRegistry registry)
+    public ImageGenerationCoordinator(
+        IBackendRegistry registry,
+        IBackendConnectionSettingsService connectionSettingsService)
     {
         _registry = registry;
+        _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
     }
 
     private IImageGenerationBackend ActiveBackend
@@ -25,7 +29,7 @@ public class ImageGenerationCoordinator : IImageGenerationCoordinator
         {
             if (_activeBackend == null)
             {
-                var backendName = Preferences.Default.Get(Constants.PreferenceKeys.SelectedBackend, "SD Forge Neo");
+                var backendName = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
                 _activeBackend = _registry.GetBackend(backendName) ?? _registry.GetAllBackends().FirstOrDefault();
             }
 

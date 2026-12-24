@@ -37,6 +37,7 @@ public static class ServiceRegistrations
 #endif
         });
 
+        builder.Services.AddSingleton<IBackendConnectionSettingsService, BackendConnectionSettingsService>();
         builder.Services.AddSingleton<IImageGenerationBackend, SdForgeNeoService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyUiService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyCloudService>();

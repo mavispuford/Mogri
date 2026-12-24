@@ -2,7 +2,10 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Mogri.Interfaces.ViewModels.Pages;
 
-internal interface IAppSettingsPageViewModel : IPageViewModel
+/// <summary>
+/// Contract for the application settings page ViewModel managing per-backend connection settings.
+/// </summary>
+public interface IAppSettingsPageViewModel : IPageViewModel
 {
     string ServerUrl { get; set; }
 
