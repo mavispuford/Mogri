@@ -16,6 +16,14 @@ namespace Mogri.Platforms.Android.Services
     {
         public static AndroidGenerationForegroundService? Instance { get; private set; }
 
+        private static readonly object _stateLock = new();
+        private static bool _stopRequested;
+        private static bool _pendingRemoveNotification = true;
+        private static string? _pendingCompletionTitle;
+        private static string? _pendingCompletionText;
+        private static long _pendingCompletionTimeoutMs;
+        private static float _pendingProgress;
+
         private const string ProgressChannelId = "image_generation_progress";
         private const string CompletionChannelId = "image_generation_completion";
         private const int ProgressNotificationId = 1001;
@@ -24,14 +32,82 @@ namespace Mogri.Platforms.Android.Services
         private NotificationCompat.Builder? _progressNotificationBuilder;
         private NotificationCompat.Builder? _completionNotificationBuilder;
 
+        public static void BeginGenerationSession()
+        {
+            lock (_stateLock)
+            {
+                _stopRequested = false;
+                _pendingRemoveNotification = true;
+                _pendingCompletionTitle = null;
+                _pendingCompletionText = null;
+                _pendingCompletionTimeoutMs = 0;
+                _pendingProgress = 0f;
+            }
+        }
+
+        public static void RequestUpdateProgress(float progress)
+        {
+            AndroidGenerationForegroundService? instance;
+            lock (_stateLock)
+            {
+                _pendingProgress = progress;
+                instance = Instance;
+            }
+
+            instance?.UpdateProgress(progress);
+        }
+
+        public static void RequestStop(bool removeNotification = true)
+        {
+            requestStop(removeNotification, null, null, 0);
+        }
+
+        public static void RequestStopWithCompleted(int imageCount)
+        {
+            requestStop(
+                false,
+                "Generation Complete",
+                $"{imageCount} image{(imageCount == 1 ? "" : "s")} generated",
+                0);
+        }
+
+        public static void RequestStopWithFailed(string message)
+        {
+            requestStop(
+                false,
+                "Generation Failed",
+                $"Error: {message}",
+                10000);
+        }
+
+        private static void requestStop(bool removeNotification, string? title, string? text, long timeoutMs)
+        {
+            AndroidGenerationForegroundService? instance;
+            lock (_stateLock)
+            {
+                _stopRequested = true;
+                _pendingRemoveNotification = removeNotification;
+                _pendingCompletionTitle = title;
+                _pendingCompletionText = text;
+                _pendingCompletionTimeoutMs = timeoutMs;
+                instance = Instance;
+                Instance = null;
+            }
+
+            if (instance != null)
+            {
+                instance.applyCompletionNotification(removeNotification, title, text, timeoutMs);
+                instance.StopForegroundService(removeNotification);
+            }
+        }
+
         public override void OnCreate()
         {
             base.OnCreate();
-            Instance = this;
 
             _notificationManager = (NotificationManager?)GetSystemService(NotificationService);
             CreateNotificationChannel();
-            
+
             var pendingIntent = CreatePendingIntent();
 
             // Calls are unchained to avoid CS8602; the Android binding setters return nullable Builder
@@ -58,7 +134,42 @@ namespace Mogri.Platforms.Android.Services
         {
             if (_progressNotificationBuilder != null)
             {
-                StartForeground(ProgressNotificationId, _progressNotificationBuilder.Build());
+                var foregroundServiceType = OperatingSystem.IsAndroidVersionAtLeast(29)
+                    ? (int)ForegroundService.TypeDataSync
+                    : 0;
+                ServiceCompat.StartForeground(this, ProgressNotificationId, _progressNotificationBuilder.Build(), foregroundServiceType);
+            }
+
+            bool shouldStop;
+            bool removeNotification;
+            string? pendingTitle;
+            string? pendingText;
+            long pendingTimeoutMs;
+            float pendingProgress;
+
+            lock (_stateLock)
+            {
+                shouldStop = _stopRequested;
+                removeNotification = _pendingRemoveNotification;
+                pendingTitle = _pendingCompletionTitle;
+                pendingText = _pendingCompletionText;
+                pendingTimeoutMs = _pendingCompletionTimeoutMs;
+                pendingProgress = _pendingProgress;
+
+                if (!shouldStop)
+                {
+                    Instance = this;
+                }
+            }
+
+            if (shouldStop)
+            {
+                applyCompletionNotification(removeNotification, pendingTitle, pendingText, pendingTimeoutMs);
+                StopForegroundService(removeNotification);
+            }
+            else if (pendingProgress > 0f)
+            {
+                UpdateProgress(pendingProgress);
             }
 
             return StartCommandResult.NotSticky;
@@ -67,17 +178,36 @@ namespace Mogri.Platforms.Android.Services
         public override void OnTaskRemoved(Intent? rootIntent)
         {
             base.OnTaskRemoved(rootIntent);
-            
-            // The actual cancellation is handled by the AndroidGenerationTaskCoordinator
-            // when it detects the service is stopping, or we could expose an event here.
-            // For now, just stop the service.
+
+            lock (_stateLock)
+            {
+                _stopRequested = true;
+                _pendingRemoveNotification = true;
+                if (ReferenceEquals(Instance, this))
+                {
+                    Instance = null;
+                }
+            }
+
             StopForegroundService();
         }
 
         public override void OnDestroy()
         {
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(Instance, this))
+                {
+                    Instance = null;
+                }
+            }
+
+            _progressNotificationBuilder?.Dispose();
+            _progressNotificationBuilder = null;
+            _completionNotificationBuilder?.Dispose();
+            _completionNotificationBuilder = null;
+
             base.OnDestroy();
-            Instance = null;
         }
 
         public override IBinder? OnBind(Intent? intent)
@@ -103,6 +233,7 @@ namespace Mogri.Platforms.Android.Services
 
             _completionNotificationBuilder.SetContentTitle("Generation Complete");
             _completionNotificationBuilder.SetContentText($"{imageCount} image{(imageCount == 1 ? "" : "s")} generated");
+            _completionNotificationBuilder.SetTimeoutAfter(0);
         }
 
         public static void DismissCompletionNotification(Context context)
@@ -118,6 +249,18 @@ namespace Mogri.Platforms.Android.Services
             _completionNotificationBuilder.SetContentTitle("Generation Failed");
             _completionNotificationBuilder.SetContentText($"Error: {message}");
             _completionNotificationBuilder.SetTimeoutAfter(10000); // Auto-dismiss after 10 seconds
+        }
+
+        private void applyCompletionNotification(bool removeNotification, string? title, string? text, long timeoutMs)
+        {
+            if (removeNotification || _completionNotificationBuilder == null || title == null || text == null)
+            {
+                return;
+            }
+
+            _completionNotificationBuilder.SetContentTitle(title);
+            _completionNotificationBuilder.SetContentText(text);
+            _completionNotificationBuilder.SetTimeoutAfter(timeoutMs);
         }
 
         public void StopForegroundService(bool removeNotification = true)
@@ -138,12 +281,12 @@ namespace Mogri.Platforms.Android.Services
         {
             if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
             {
-                var progressChannel = new NotificationChannel(ProgressChannelId, "Image Generation Progress", NotificationImportance.Low)
+                using var progressChannel = new NotificationChannel(ProgressChannelId, "Image Generation Progress", NotificationImportance.Low)
                 {
                     Description = "Shows silent progress for background image generation"
                 };
-                
-                var completionChannel = new NotificationChannel(CompletionChannelId, "Image Generation Alerts", NotificationImportance.High)
+
+                using var completionChannel = new NotificationChannel(CompletionChannelId, "Image Generation Alerts", NotificationImportance.High)
                 {
                     Description = "Alerts you when an image generation finishes or fails"
                 };
@@ -155,11 +298,11 @@ namespace Mogri.Platforms.Android.Services
 
         private PendingIntent? CreatePendingIntent()
         {
-            var intent = new Intent(this, typeof(MainActivity));
+            using var intent = new Intent(this, typeof(MainActivity));
             intent.AddFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
 
             var flags = PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable;
-            
+
             return PendingIntent.GetActivity(this, 0, intent, flags);
         }
     }
