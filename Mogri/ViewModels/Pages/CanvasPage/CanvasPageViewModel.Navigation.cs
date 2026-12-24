@@ -11,6 +11,11 @@ public partial class CanvasPageViewModel
 {
     public override async void ApplyQueryAttributes(IDictionary<string, object> query)
     {
+        if (query == null)
+        {
+            return;
+        }
+
         try
         {
             base.ApplyQueryAttributes(query);
@@ -58,8 +63,11 @@ public partial class CanvasPageViewModel
         }
         finally
         {
-            // Workaround for https://github.com/dotnet/maui/issues/10294
-            query.Clear();
+            if (!query.IsReadOnly)
+            {
+                // Workaround for https://github.com/dotnet/maui/issues/10294
+                query.Clear();
+            }
         }
     }
 

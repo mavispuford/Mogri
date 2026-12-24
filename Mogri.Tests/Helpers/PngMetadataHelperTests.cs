@@ -316,6 +316,30 @@ public class PngMetadataHelperTests
         Assert.Equal(808, result.Seed);
     }
 
+    [Fact]
+    public async Task ReadSettingsAsync_WhenCancellationRequested_ThrowsOperationCanceledException()
+    {
+        // Arrange
+        var tempFilePath = Path.Combine(Path.GetTempPath(), $"mogri-png-cancel-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(tempFilePath, CreateMinimalPng(("parameters", "a cat\nSteps: 10")));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        try
+        {
+            // Act & Assert
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                PngMetadataHelper.ReadSettingsAsync(tempFilePath, cts.Token));
+        }
+        finally
+        {
+            if (File.Exists(tempFilePath))
+            {
+                File.Delete(tempFilePath);
+            }
+        }
+    }
+
     private sealed class NonSeekableChunkedStream : Stream
     {
         private readonly MemoryStream _inner;

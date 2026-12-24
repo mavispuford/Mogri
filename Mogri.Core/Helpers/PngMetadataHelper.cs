@@ -37,6 +37,10 @@ public static class PngMetadataHelper
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             return await ReadSettingsFromStreamAsync(stream, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception)
         {
             return null;

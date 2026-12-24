@@ -323,10 +323,12 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
             if (forInitImage)
             {
+                cancelInitImageLoading();
                 IsLoadingInitImage = true;
             }
             else
             {
+                cancelMaskImageLoading();
                 IsLoadingMaskImage = true;
             }
 
@@ -349,8 +351,6 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
             if (forInitImage)
             {
-                cancelInitImageLoading();
-
                 _settings.InitImage = formattedImageString;
 
                 memoryStream.Seek(0, SeekOrigin.Begin);
@@ -358,24 +358,34 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
                 if (bitmap != null)
                 {
-                    _settings.InitImageThumbnail = _imageService.GetThumbnailString(bitmap, contentType);
-
-                    // Attempt to match the aspect ratio of the image within the resolution constraints
-                    var constrainedDimensions = MathHelper.GetAspectCorrectConstrainedDimensions(bitmap.Width, bitmap.Height, 0, 0, MathHelper.DimensionConstraint.ClosestMatch);
-
-                    _settings.Width = constrainedDimensions.Width;
-                    _settings.Height = constrainedDimensions.Height;
-
-                    replaceInitImageSource(new SKBitmapImageSource
+                    var ownershipTransferred = false;
+                    try
                     {
-                        Bitmap = bitmap
-                    });
+                        _settings.InitImageThumbnail = _imageService.GetThumbnailString(bitmap, contentType);
+
+                        // Attempt to match the aspect ratio of the image within the resolution constraints
+                        var constrainedDimensions = MathHelper.GetAspectCorrectConstrainedDimensions(bitmap.Width, bitmap.Height, 0, 0, MathHelper.DimensionConstraint.ClosestMatch);
+
+                        _settings.Width = constrainedDimensions.Width;
+                        _settings.Height = constrainedDimensions.Height;
+
+                        replaceInitImageSource(new SKBitmapImageSource
+                        {
+                            Bitmap = bitmap
+                        });
+                        ownershipTransferred = true;
+                    }
+                    finally
+                    {
+                        if (!ownershipTransferred)
+                        {
+                            bitmap.Dispose();
+                        }
+                    }
                 }
             }
             else
             {
-                cancelMaskImageLoading();
-
                 _settings.Mask = formattedImageString;
 
                 memoryStream.Seek(0, SeekOrigin.Begin);

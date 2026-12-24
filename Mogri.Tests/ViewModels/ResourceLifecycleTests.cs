@@ -1,8 +1,12 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.Messaging;
 using Moq;
+using Mogri.Enums;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Popups;
+using Mogri.Messages;
 using Mogri.Models;
 using Mogri.ViewModels;
 using SkiaSharp;
@@ -461,6 +465,290 @@ public class ResourceLifecycleTests
         // Assert
         Assert.False(viewModel.IsLoading);
         mainThreadService.Verify(service => service.InvokeOnMainThreadAsync(It.IsAny<Action>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CanvasHistoryPopupOnDisappearingAsync_DisposesItemsUnsubscribesActionsAndUnregistersMessenger()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        var createdItems = new List<ICanvasHistoryItemViewModel>();
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(provider => provider.GetService(typeof(ICanvasHistoryItemViewModel)))
+            .Returns(() =>
+            {
+                var item = new CanvasHistoryItemViewModel(popupService.Object);
+                createdItems.Add(item);
+                return item;
+            });
+
+        using var maskLine = new MaskLineViewModel
+        {
+            Order = 1,
+            MaskEffect = MaskEffect.Paint,
+            Color = Colors.Red,
+            Alpha = 0.5f,
+            BrushSize = 10f
+        };
+        var textElement = new TextElementViewModel("text-1", 2)
+        {
+            Text = "Original",
+            Color = Colors.White,
+            Alpha = 0.8f
+        };
+
+        var viewModel = new CanvasHistoryPopupViewModel(
+            popupService.Object,
+            serviceProvider.Object,
+            new Mock<ICanvasHistoryService>().Object);
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { "Actions", new ObservableCollection<CanvasActionViewModel> { maskLine } },
+            { "TextElements", new ObservableCollection<TextElementViewModel> { textElement } }
+        });
+
+        var capturedItems = createdItems.ToList();
+        var originalDescriptions = capturedItems.Select(item => item.Description).ToList();
+
+        // Act
+        await viewModel.OnDisappearingAsync();
+        maskLine.BrushSize = 30f;
+        maskLine.Alpha = 0.9f;
+        textElement.Text = "Updated";
+        textElement.Alpha = 0.2f;
+        WeakReferenceMessenger.Default.Send(new MaskSliderDragMessage(true));
+
+        // Assert
+        Assert.Equal(2, capturedItems.Count);
+        Assert.Empty(viewModel.Items);
+        Assert.Equal(originalDescriptions, capturedItems.Select(item => item.Description).ToList());
+        Assert.Equal(1.0, viewModel.ContentOpacity);
+    }
+
+    [Fact]
+    public async Task CanvasHistoryPopupDelete_WhenCallbackThrows_DisplaysErrorAlertWithoutThrowing()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Error", "Failed to delete item.", "OK"))
+            .Returns(Task.CompletedTask);
+
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(provider => provider.GetService(typeof(ICanvasHistoryItemViewModel)))
+            .Returns(() => new CanvasHistoryItemViewModel(popupService.Object));
+
+        using var maskLine = new MaskLineViewModel
+        {
+            Order = 1,
+            MaskEffect = MaskEffect.Paint,
+            Color = Colors.Blue,
+            Alpha = 0.5f,
+            BrushSize = 12f
+        };
+
+        var viewModel = new CanvasHistoryPopupViewModel(
+            popupService.Object,
+            serviceProvider.Object,
+            new Mock<ICanvasHistoryService>().Object);
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { "Actions", new ObservableCollection<CanvasActionViewModel> { maskLine } },
+            { "OnActionDelete", new Func<CanvasActionViewModel, Task>(_ => throw new InvalidOperationException("Delete failed")) }
+        });
+
+        var item = Assert.Single(viewModel.Items);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => item.DeleteCommand.ExecuteAsync(null));
+
+        // Assert
+        Assert.Null(exception);
+        popupService.Verify(service => service.DisplayAlertAsync("Error", "Failed to delete item.", "OK"), Times.Once);
+
+        await viewModel.OnDisappearingAsync();
+    }
+
+    [Fact]
+    public async Task ImageToImageSettingsShowMediaPicker_WhenThumbnailGenerationThrows_DisposesDecodedBitmap()
+    {
+        // Arrange
+        var bitmap = new SKBitmap(16, 16);
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.PickSinglePhotoAsync())
+            .ReturnsAsync(new FileResult("test.png"));
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Error", "Failed to load image", "OK"))
+            .Returns(Task.CompletedTask);
+
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(service => service.OpenNormalizedPhotoStreamAsync(It.IsAny<FileResult>()))
+            .ReturnsAsync((new MemoryStream([1, 2, 3]), "image/png"));
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(service => service.GetSkBitmapFromStream(It.IsAny<Stream>()))
+            .Returns(bitmap);
+        imageService
+            .Setup(service => service.GetThumbnailString(bitmap, "image/png", 256, 256))
+            .Throws(new InvalidOperationException("Thumbnail failed"));
+
+        var viewModel = new ImageToImageSettingsPageViewModel(
+            fileService.Object,
+            imageService.Object,
+            popupService.Object,
+            CreateMainThreadService().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object);
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings() }
+        });
+
+        // Act
+        await viewModel.ShowMediaPickerCommand.ExecuteAsync(true);
+
+        // Assert
+        Assert.Equal(IntPtr.Zero, bitmap.Handle);
+        Assert.False(viewModel.IsLoadingInitImage);
+        popupService.Verify(service => service.DisplayAlertAsync("Error", "Failed to load image", "OK"), Times.Once);
+    }
+
+    [Fact]
+    public async Task HistoryItemPopup_WhenMetadataCompletesAfterSwipe_DoesNotRaiseHistoryItemChangedForNewItem()
+    {
+        // Arrange
+        var firstItem = CreateHistoryItem("first.png");
+        firstItem.Object.Settings = null;
+        var secondItem = CreateHistoryItem("second.png");
+        var firstBitmap = new SKBitmap(16, 16);
+        var secondBitmap = new SKBitmap(16, 16);
+        var firstLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var metadataStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var metadataResult = new TaskCompletionSource<PromptSettings?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(service => service.GetFileStreamFromInternalStorageAsync("first.png"))
+            .ReturnsAsync(() => new MemoryStream([1]));
+        fileService
+            .Setup(service => service.GetFileStreamFromInternalStorageAsync("second.png"))
+            .ReturnsAsync(() => new MemoryStream([2]));
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .SetupSequence(service => service.GetSkBitmapFromStream(It.IsAny<Stream>()))
+            .Returns(firstBitmap)
+            .Returns(secondBitmap);
+        imageService
+            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), true, true))
+            .Returns<SKBitmap, int, int, bool, bool>((source, _, _, _, _) => source);
+
+        var generationCoordinator = new Mock<IImageGenerationCoordinator>();
+        generationCoordinator
+            .Setup(service => service.GetImageInfoAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                metadataStarted.TrySetResult(true);
+                return metadataResult.Task;
+            });
+
+        var mainThreadService = CreateMainThreadService();
+
+        var viewModel = new HistoryItemPopupViewModel(
+            new Mock<IPopupService>().Object,
+            fileService.Object,
+            new Mock<IHistoryService>().Object,
+            imageService.Object,
+            generationCoordinator.Object,
+            new Mock<IToastService>().Object,
+            mainThreadService.Object);
+
+        var historyItemChangedCountAfterSwipe = 0;
+        var hasSwiped = false;
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(HistoryItemPopupViewModel.FullImageSource) &&
+                viewModel.FullImageSource is SKBitmapImageSource skSource)
+            {
+                if (ReferenceEquals(skSource.Bitmap, firstBitmap))
+                {
+                    firstLoaded.TrySetResult(true);
+                }
+                else if (ReferenceEquals(skSource.Bitmap, secondBitmap))
+                {
+                    secondLoaded.TrySetResult(true);
+                }
+            }
+            else if (args.PropertyName == nameof(HistoryItemPopupViewModel.HistoryItem) && hasSwiped)
+            {
+                Interlocked.Increment(ref historyItemChangedCountAfterSwipe);
+            }
+        };
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.HistoryItems, new List<IHistoryItemViewModel> { firstItem.Object, secondItem.Object } },
+            { NavigationParams.HistoryItem, firstItem.Object }
+        });
+
+        await firstLoaded.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await metadataStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        viewModel.NextItemCommand.Execute(null);
+        hasSwiped = true;
+        await secondLoaded.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        metadataResult.TrySetResult(new PromptSettings { Prompt = "loaded late" });
+        await Task.Delay(50);
+
+        // Assert
+        Assert.Same(secondItem.Object, viewModel.HistoryItem);
+        Assert.Equal(0, historyItemChangedCountAfterSwipe);
+
+        await viewModel.OnDisappearingAsync();
+    }
+
+    [Fact]
+    public async Task HistoryPageSearchText_WhenNavigatedFromAfterSearchCompletes_DoesNotThrow()
+    {
+        // Arrange
+        var initialLoadDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var searchDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var historyService = new Mock<IHistoryService>();
+        historyService
+            .Setup(service => service.InitializeAsync())
+            .ReturnsAsync(false);
+        historyService
+            .Setup(service => service.SearchAsync(string.Empty, 0, 48, false))
+            .Callback(() => initialLoadDone.TrySetResult(true))
+            .ReturnsAsync(Array.Empty<HistoryEntity>());
+        historyService
+            .Setup(service => service.SearchAsync("done", 0, 48, false))
+            .Callback(() => searchDone.TrySetResult(true))
+            .ReturnsAsync(Array.Empty<HistoryEntity>());
+
+        var viewModel = CreateHistoryPageViewModel(historyService: historyService);
+        await viewModel.OnNavigatedToAsync();
+        await initialLoadDone.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        viewModel.SearchText = "done";
+        await searchDone.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Task.Delay(50);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => viewModel.OnNavigatedFromAsync());
+
+        // Assert
+        Assert.Null(exception);
     }
 
     private static HistoryItemPopupViewModel CreateHistoryItemPopupViewModel(

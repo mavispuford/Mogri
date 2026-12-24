@@ -90,6 +90,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         clearSelection();
 
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         CancellationTokenSource? previousCts;
         lock (_searchDebounceLock)
         {
@@ -97,14 +98,17 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
             _searchDebounceCts = cts;
         }
 
-        previousCts?.Cancel();
-        _ = debounceSearchAsync(searchVersion, cts);
+        if (previousCts != null)
+        {
+            previousCts.Cancel();
+            previousCts.Dispose();
+        }
+
+        _ = debounceSearchAsync(searchVersion, cts, token);
     }
 
-    private async Task debounceSearchAsync(int searchVersion, CancellationTokenSource cts)
+    private async Task debounceSearchAsync(int searchVersion, CancellationTokenSource cts, CancellationToken token)
     {
-        var token = cts.Token;
-
         try
         {
             await Task.Delay(500, token);
@@ -147,15 +151,20 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         }
         finally
         {
+            var ownsCts = false;
             lock (_searchDebounceLock)
             {
                 if (ReferenceEquals(_searchDebounceCts, cts))
                 {
                     _searchDebounceCts = null;
+                    ownsCts = true;
                 }
             }
 
-            cts.Dispose();
+            if (ownsCts)
+            {
+                cts.Dispose();
+            }
         }
     }
 
@@ -173,7 +182,11 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
             _searchDebounceCts = null;
         }
 
-        cts?.Cancel();
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     public ICommand? HideBottomPanelCommand { get; set; }

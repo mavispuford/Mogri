@@ -22,7 +22,7 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
 
     private readonly object _loadImageCtsLock = new();
     private CancellationTokenSource? _loadImageCts;
-    private bool _isClosed;
+    private volatile bool _isClosed;
     private IList<IHistoryItemViewModel>? _historyItems;
     private Task _imageLoadTask = Task.CompletedTask;
 
@@ -95,12 +95,13 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
         }
 
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         lock (_loadImageCtsLock)
         {
             _loadImageCts = cts;
         }
 
-        _imageLoadTask = LoadImageAsync(value, cts);
+        _imageLoadTask = LoadImageAsync(value, cts, token);
     }
 
     private void cancelImageLoad()
@@ -112,7 +113,11 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
             _loadImageCts = null;
         }
 
-        cts?.Cancel();
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     private void replaceFullImageSource(SKBitmapImageSource? newSource)
@@ -146,9 +151,8 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
         bitmap?.Dispose();
     }
 
-    private async Task LoadImageAsync(IHistoryItemViewModel currentItem, CancellationTokenSource cts)
+    private async Task LoadImageAsync(IHistoryItemViewModel currentItem, CancellationTokenSource cts, CancellationToken token)
     {
-        var token = cts.Token;
         SKBitmapImageSource? imageSource = null;
 
         try
@@ -235,8 +239,11 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
 
                             currentItem.Settings = imageInfoSettings;
 
-                            // On iOS, we have to manually call this for the binding to pick up the change
-                            OnPropertyChanged(nameof(HistoryItem));
+                            if (ReferenceEquals(HistoryItem, currentItem))
+                            {
+                                // On iOS, we have to manually call this for the binding to pick up the change
+                                OnPropertyChanged(nameof(HistoryItem));
+                            }
                         });
                     }
                     catch (OperationCanceledException)
@@ -262,15 +269,20 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
         {
             disposeImageSourceBitmap(imageSource);
 
+            var ownsCts = false;
             lock (_loadImageCtsLock)
             {
                 if (ReferenceEquals(_loadImageCts, cts))
                 {
                     _loadImageCts = null;
+                    ownsCts = true;
                 }
             }
 
-            cts.Dispose();
+            if (ownsCts)
+            {
+                cts.Dispose();
+            }
         }
     }
 
