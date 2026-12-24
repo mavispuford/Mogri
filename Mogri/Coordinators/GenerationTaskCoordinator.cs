@@ -13,6 +13,7 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
     private readonly IImageGenerationCoordinator _imageGenerationService;
     private readonly IFileService _fileService;
     private readonly IImageService _imageService;
+    private readonly object _ctsLock = new();
     private CancellationTokenSource? _cts;
 
     public bool IsRunning { get; private set; }
@@ -33,13 +34,19 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
 
     public async Task StartAsync(GenerationTaskRequest request)
     {
-        if (IsRunning)
+        CancellationTokenSource cts;
+        lock (_ctsLock)
         {
-            return;
+            if (IsRunning)
+            {
+                return;
+            }
+
+            IsRunning = true;
+            cts = new CancellationTokenSource();
+            _cts = cts;
         }
 
-        IsRunning = true;
-        _cts = new CancellationTokenSource();
         var syncContext = SynchronizationContext.Current;
 
         var result = new GenerationTaskResult { Success = true };
@@ -47,7 +54,7 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
 
         try
         {
-            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, _cts.Token))
+            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, cts.Token))
             {
                 if (response.ResponseObject is ProgressResponse progressResponse)
                 {
@@ -106,10 +113,16 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
         }
         finally
         {
-            IsRunning = false;
-            LastResult = result;
-            _cts?.Dispose();
-            _cts = null;
+            CancellationTokenSource? ctsToDispose;
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                LastResult = result;
+                ctsToDispose = _cts;
+                _cts = null;
+            }
+
+            ctsToDispose?.Dispose();
             RaiseCompleted(syncContext, result);
         }
     }
@@ -119,10 +132,28 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
         LastResult = null;
     }
 
-    public Task CancelAsync()
+    public async Task CancelAsync()
     {
-        _cts?.Cancel();
-        return Task.CompletedTask;
+        lock (_ctsLock)
+        {
+            try
+            {
+                _cts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore cancellation racing with loop disposal.
+            }
+        }
+
+        try
+        {
+            await _imageGenerationService.CancelAsync();
+        }
+        catch
+        {
+            // Best-effort remote backend cancellation.
+        }
     }
 
     private void RaiseProgressChanged(SynchronizationContext? syncContext, float progress)

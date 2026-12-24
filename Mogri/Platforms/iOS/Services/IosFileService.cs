@@ -215,44 +215,49 @@ namespace Mogri.Platforms.iOS.Services
         {
             try
             {
-                var authorizationStatus = PHPhotoLibrary.GetAuthorizationStatus(PHAccessLevel.ReadWrite);
-                
-                if (authorizationStatus != PHAuthorizationStatus.Authorized)
+                var authorizationStatus = PHPhotoLibrary.GetAuthorizationStatus(PHAccessLevel.AddOnly);
+
+                if (authorizationStatus == PHAuthorizationStatus.NotDetermined)
                 {
-                    authorizationStatus = await PHPhotoLibrary.RequestAuthorizationAsync(PHAccessLevel.ReadWrite);
+                    authorizationStatus = await PHPhotoLibrary.RequestAuthorizationAsync(PHAccessLevel.AddOnly);
                 }
 
-                if (authorizationStatus == PHAuthorizationStatus.Authorized)
+                if (authorizationStatus is PHAuthorizationStatus.Authorized or PHAuthorizationStatus.Limited)
                 {
+                    if (stream.CanSeek && stream.Position != 0)
+                    {
+                        stream.Position = 0;
+                    }
+
                     using var memoryStream = new MemoryStream();
                     await stream.CopyToAsync(memoryStream);
-                    memoryStream.Position = 0;
 
-                    var imageData = NSData.FromArray(memoryStream.ToArray());
-                    var uiImage = UIImage.LoadFromData(imageData);
-
-                    if (uiImage != null)
+                    if (memoryStream.Length == 0)
                     {
-                        var tcs = new TaskCompletionSource<string>();
-
-                        PHPhotoLibrary.SharedPhotoLibrary.PerformChanges(() =>
-                        {
-                            PHAssetChangeRequest.FromImage(uiImage);
-                        }, (success, error) =>
-                        {
-                            if (success)
-                            {
-                                tcs.SetResult(fileName); // iOS photo library doesn't easily expose the raw file path, returning filename conceptually.
-                            }
-                            else
-                            {
-                                _logger.LogError($"Failed to save image to photo library. Error: {error?.LocalizedDescription}");
-                                tcs.SetResult(string.Empty);
-                            }
-                        });
-
-                        return await tcs.Task;
+                        return string.Empty;
                     }
+
+                    using var imageData = NSData.FromArray(memoryStream.ToArray());
+                    var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                    PHPhotoLibrary.SharedPhotoLibrary.PerformChanges(() =>
+                    {
+                        using var creationRequest = PHAssetCreationRequest.CreationRequestForAsset();
+                        creationRequest.AddResource(PHAssetResourceType.Photo, imageData, null);
+                    }, (success, error) =>
+                    {
+                        if (success)
+                        {
+                            tcs.TrySetResult(fileName); // iOS photo library doesn't easily expose the raw file path, returning filename conceptually.
+                        }
+                        else
+                        {
+                            _logger.LogError($"Failed to save image to photo library. Error: {error?.LocalizedDescription}");
+                            tcs.TrySetResult(string.Empty);
+                        }
+                    });
+
+                    return await tcs.Task;
                 }
                 else
                 {
@@ -264,7 +269,7 @@ namespace Mogri.Platforms.iOS.Services
             {
                 _logger.LogError(ex, "Error writing image file to external storage on iOS");
             }
-            
+
             return string.Empty;
         }
 
@@ -289,24 +294,21 @@ namespace Mogri.Platforms.iOS.Services
                     return (null, photo.ContentType);
                 }
 
-                var image = UIImage.LoadFromData(nsData);
+                using var originalImage = UIImage.LoadFromData(nsData);
 
-                if (image == null)
+                if (originalImage == null)
                 {
                     return (null, photo.ContentType);
                 }
 
                 // UIImage.AsJPEG preserves the EXIF orientation tag but does not bake
                 // it into pixel data. Draw into a new context to normalize orientation.
-                if (image.Orientation != UIImageOrientation.Up)
-                {
-                    var normalized = normalizeImageOrientation(image);
-                    image.Dispose();
-                    image = normalized;
-                }
+                using var normalizedImage = originalImage.Orientation != UIImageOrientation.Up
+                    ? normalizeImageOrientation(originalImage)
+                    : null;
+                var imageToEncode = normalizedImage ?? originalImage;
 
-                var jpegData = image.AsJPEG(1.0f);
-                image.Dispose();
+                using var jpegData = imageToEncode.AsJPEG(1.0f);
 
                 if (jpegData == null)
                 {
@@ -314,7 +316,6 @@ namespace Mogri.Platforms.iOS.Services
                 }
 
                 var ms = new MemoryStream(jpegData.ToArray());
-                jpegData.Dispose();
                 return (ms, "image/jpeg");
             }
             catch (Exception ex)
@@ -330,7 +331,7 @@ namespace Mogri.Platforms.iOS.Services
         /// </summary>
         private static UIImage normalizeImageOrientation(UIImage image)
         {
-            var renderer = new UIGraphicsImageRenderer(image.Size);
+            using var renderer = new UIGraphicsImageRenderer(image.Size);
             return renderer.CreateImage(context =>
             {
                 image.Draw(new CGRect(0, 0, image.Size.Width, image.Size.Height));

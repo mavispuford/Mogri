@@ -25,6 +25,7 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
     private readonly IFileService _fileService;
     private readonly IImageService _imageService;
     private readonly ILogger<AndroidGenerationTaskCoordinator> _logger;
+    private readonly object _ctsLock = new();
     private CancellationTokenSource? _cts;
     private PowerManager.WakeLock? _wakeLock;
     private DateTime _lastNotificationUpdate = DateTime.MinValue;
@@ -92,14 +93,20 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
 
     public Task StartAsync(GenerationTaskRequest request)
     {
-        if (IsRunning)
+        CancellationTokenSource cts;
+        lock (_ctsLock)
         {
-            return Task.CompletedTask;
+            if (IsRunning)
+            {
+                return Task.CompletedTask;
+            }
+
+            IsRunning = true;
+            _currentProgress = 0f;
+            cts = new CancellationTokenSource();
+            _cts = cts;
         }
 
-        IsRunning = true;
-        _currentProgress = 0f;
-        _cts = new CancellationTokenSource();
         var syncContext = SynchronizationContext.Current;
 
         var powerManager = (PowerManager?)Application.Context.GetSystemService(Context.PowerService);
@@ -109,12 +116,12 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
 
         startForegroundService();
 
-        _ = Task.Run(async () => await RunGenerationLoopAsync(request, syncContext));
+        _ = Task.Run(async () => await RunGenerationLoopAsync(request, cts, syncContext));
 
         return Task.CompletedTask;
     }
 
-    private async Task RunGenerationLoopAsync(GenerationTaskRequest request, SynchronizationContext? syncContext)
+    private async Task RunGenerationLoopAsync(GenerationTaskRequest request, CancellationTokenSource cts, SynchronizationContext? syncContext)
     {
         var result = new GenerationTaskResult { Success = true };
         var imageNumber = 1;
@@ -123,12 +130,7 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
 
         try
         {
-            if (_cts == null)
-            {
-                return;
-            }
-
-            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, _cts.Token))
+            await foreach (var response in _imageGenerationService.SubmitImageRequestAsync(request.Settings, cts.Token))
             {
                 if (response.ResponseObject is ProgressResponse progressResponse)
                 {
@@ -193,8 +195,14 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
         }
         finally
         {
-            IsRunning = false;
-            LastResult = result;
+            CancellationTokenSource? ctsToDispose;
+            lock (_ctsLock)
+            {
+                IsRunning = false;
+                LastResult = result;
+                ctsToDispose = _cts;
+                _cts = null;
+            }
 
             try
             {
@@ -226,8 +234,7 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
                 AndroidGenerationForegroundService.RequestStop(removeNotification: true);
             }
 
-            _cts?.Dispose();
-            _cts = null;
+            ctsToDispose?.Dispose();
 
             RaiseCompleted(syncContext, result);
         }
@@ -248,20 +255,28 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
         }
     }
 
-    public Task CancelAsync()
+    public async Task CancelAsync()
     {
+        lock (_ctsLock)
+        {
+            try
+            {
+                _cts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore cancellation racing with loop disposal.
+            }
+        }
+
         try
         {
-            _cts?.Cancel();
+            await _imageGenerationService.CancelAsync();
         }
-        catch (ObjectDisposedException)
+        catch
         {
-            // Ignore cancellation racing with loop disposal.
+            // Best-effort remote backend cancellation.
         }
-
-        _imageGenerationService.CancelAsync();
-
-        return Task.CompletedTask;
     }
 
     private void RaiseProgressChanged(SynchronizationContext? syncContext, float progress)

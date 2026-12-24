@@ -13,6 +13,8 @@ public interface IFileService
 
     Task WriteImageFileToExternalStorageAsync(string fileName, Stream stream, bool overwrite = true);
 
+    Task<string> WriteFileToInternalStorageAsync(string fileName, byte[] bytes);
+
     Task<bool> DeleteFileFromInternalStorageAsync(string filePath);
 }
 
