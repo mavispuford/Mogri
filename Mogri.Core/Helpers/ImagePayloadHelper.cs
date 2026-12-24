@@ -42,7 +42,7 @@ public static class ImagePayloadHelper
 
     public static SKBitmap? GetResizedBitmap(SKBitmap? bitmap, int width, int height, bool forceExactSize = false, bool filterImage = false, bool onlyIfLarger = false)
     {
-        if (bitmap == null)
+        if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
         {
             return null;
         }
@@ -76,13 +76,13 @@ public static class ImagePayloadHelper
 
         if (landscape)
         {
-            targetWidth = width;
-            targetHeight = (int)(width / bitmapRatio);
+            targetWidth = Math.Max(1, width);
+            targetHeight = Math.Max(1, (int)(targetWidth / bitmapRatio));
         }
         else
         {
-            targetHeight = height;
-            targetWidth = (int)(height / bitmapRatio);
+            targetHeight = Math.Max(1, height);
+            targetWidth = Math.Max(1, (int)(targetHeight / bitmapRatio));
         }
 
         return resizeBitmap(bitmap, targetWidth, targetHeight, filterImage);
@@ -153,7 +153,7 @@ public static class ImagePayloadHelper
 
     private static SKBitmap resizeBitmap(SKBitmap bitmap, int width, int height, bool filterImage)
     {
-        return bitmap.Resize(new SKSizeI(width, height), filterImage
+        return bitmap.Resize(new SKSizeI(Math.Max(1, width), Math.Max(1, height)), filterImage
             ? new SKSamplingOptions(SKCubicResampler.Mitchell)
             : new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
     }

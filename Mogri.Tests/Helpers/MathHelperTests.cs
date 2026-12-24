@@ -60,6 +60,36 @@ public class MathHelperTests
     }
 
     [Theory]
+    [InlineData(0.5, 0.5)]
+    [InlineData(0.5, 100)]
+    [InlineData(100, 0.5)]
+    [InlineData(double.NaN, 100)]
+    [InlineData(double.PositiveInfinity, 100)]
+    public void CalculateAspectRatio_FractionalOrNonFiniteDimensions_ReturnsEmptyResult(double width, double height)
+    {
+        // Arrange & Act
+        var result = MathHelper.CalculateAspectRatio(width, height);
+
+        // Assert
+        Assert.Equal(0, result.AspectRatioDouble);
+        Assert.Equal(string.Empty, result.AspectRatioString);
+        Assert.Equal(0, result.Gcd);
+        Assert.Equal(0, result.AspectWidth);
+        Assert.Equal(0, result.AspectHeight);
+    }
+
+    [Fact]
+    public void GetAspectCorrectConstrainedDimensions_FractionalInput_ReturnsZeroesWithoutNaN()
+    {
+        // Arrange & Act
+        var result = MathHelper.GetAspectCorrectConstrainedDimensions(0.5, 0.5);
+
+        // Assert
+        Assert.Equal(0, result.Width);
+        Assert.Equal(0, result.Height);
+    }
+
+    [Theory]
     [InlineData(1024, 1024)]
     [InlineData(1023, 1024)]
     [InlineData(50, 64)]

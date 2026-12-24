@@ -104,6 +104,29 @@ public class ImagePayloadHelperTests
         Assert.False(hasVisiblePixels);
     }
 
+    [Theory]
+    [InlineData(4000, 1, 256, 256, 256, 1)]
+    [InlineData(1, 4000, 256, 256, 1, 256)]
+    public void GetResizedBitmap_ExtremeAspectRatio_ClampsMinimumDimensionToOne(
+        int sourceWidth,
+        int sourceHeight,
+        int maxWidth,
+        int maxHeight,
+        int expectedWidth,
+        int expectedHeight)
+    {
+        // Arrange
+        using var bitmap = CreateBitmap(sourceWidth, sourceHeight, SKColors.CadetBlue);
+
+        // Act
+        using var resized = ImagePayloadHelper.GetResizedBitmap(bitmap, maxWidth, maxHeight, forceExactSize: false, filterImage: false, onlyIfLarger: true);
+
+        // Assert
+        Assert.NotNull(resized);
+        Assert.Equal(expectedWidth, resized!.Width);
+        Assert.Equal(expectedHeight, resized.Height);
+    }
+
     private static SKBitmap CreateBitmap(int width, int height, SKColor fillColor)
     {
         var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);

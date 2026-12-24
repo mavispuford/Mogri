@@ -34,6 +34,7 @@
     <Compile Include="..\Mogri\Helpers\MaskHelper.cs" Link="Shared\Helpers\MaskHelper.cs" />
     <Compile Include="..\Mogri\Helpers\NoiseShaderHelper.cs" Link="Shared\Helpers\NoiseShaderHelper.cs" />
     <Compile Include="..\Mogri\Helpers\ObservableRangeCollection.cs" Link="Shared\Helpers\ObservableRangeCollection.cs" />
+    <Compile Include="..\Mogri\Json\InterfaceJsonConverters.cs" Link="Shared\Json\InterfaceJsonConverters.cs" />
     <Compile Include="..\Mogri\NavigationParams.cs" Link="Shared\NavigationParams.cs" />
     <Compile Include="..\Mogri\Enums\HapticType.cs" Link="Shared\Enums\HapticType.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ICanvasSegmentationCoordinator.cs" Link="Shared\Interfaces\Coordinators\ICanvasSegmentationCoordinator.cs" />
@@ -55,6 +56,7 @@
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" Link="Shared\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" />
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
     <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />
+    <Compile Include="..\Mogri\Services\PresetService.cs" Link="Shared\Services\PresetService.cs" />
     <Compile Include="..\Mogri\Services\PromptStyleService.cs" Link="Shared\Services\PromptStyleService.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasWorkflowCoordinator.cs" Link="Shared\Coordinators\CanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationImageStateChangedEventArgs.cs" Link="Shared\Models\CanvasSegmentationImageStateChangedEventArgs.cs" />

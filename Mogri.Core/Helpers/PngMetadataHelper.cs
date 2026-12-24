@@ -3,8 +3,9 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using Mogri.Json;
+using System.Threading;
 using System.Threading.Tasks;
+using Mogri.Json;
 using Mogri.Models;
 using Mogri.Services;
 
@@ -17,13 +18,16 @@ namespace Mogri.Helpers;
 /// </summary>
 public static class PngMetadataHelper
 {
+    private const uint MaxTextChunkLength = 16 * 1024 * 1024;
+    private const int SkipBufferSize = 8192;
+
     private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
 
     /// <summary>
     /// Reads prompt settings from a PNG file, prioritizing the JSON "md_settings" chunk
     /// before falling back to the legacy "parameters" text chunk.
     /// </summary>
-    public static async Task<PromptSettings?> ReadSettingsAsync(string filePath)
+    public static async Task<PromptSettings?> ReadSettingsAsync(string filePath, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(filePath))
             return null;
@@ -31,7 +35,7 @@ public static class PngMetadataHelper
         try
         {
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return await ReadSettingsFromStreamAsync(stream);
+            return await ReadSettingsFromStreamAsync(stream, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -43,32 +47,50 @@ public static class PngMetadataHelper
     /// Reads prompt settings from a PNG stream, prioritizing the JSON "md_settings" chunk
     /// before falling back to the legacy "parameters" text chunk.
     /// </summary>
-    public static async Task<PromptSettings?> ReadSettingsFromStreamAsync(Stream stream)
+    public static async Task<PromptSettings?> ReadSettingsFromStreamAsync(Stream stream, CancellationToken cancellationToken = default)
     {
-        var buffer = new byte[8];
-        if (await stream.ReadAsync(buffer, 0, 8) != 8 || !buffer.AsSpan().SequenceEqual(PngSignature))
+        if (stream == null)
         {
             return null;
         }
 
-        string? jsonSettings = null;
+        var buffer = new byte[8];
+        if (!await tryReadExactAsync(stream, buffer, 8, cancellationToken).ConfigureAwait(false) ||
+            !buffer.AsSpan().SequenceEqual(PngSignature))
+        {
+            return null;
+        }
+
+        byte[]? skipBuffer = null;
         string? legacyParameters = null;
 
-        while (stream.Position < stream.Length)
+        while (true)
         {
             // Read Length (4 bytes)
-            if (await stream.ReadAsync(buffer, 0, 4) != 4) break;
+            if (!await tryReadExactAsync(stream, buffer, 4, cancellationToken).ConfigureAwait(false)) break;
             var length = BinaryPrimitives.ReadUInt32BigEndian(buffer);
 
             // Read Type (4 bytes)
-            if (await stream.ReadAsync(buffer, 0, 4) != 4) break;
+            if (!await tryReadExactAsync(stream, buffer, 4, cancellationToken).ConfigureAwait(false)) break;
             var type = Encoding.ASCII.GetString(buffer, 0, 4);
+
+            // PNG specification caps chunk lengths at 2^31 - 1.
+            if (length > int.MaxValue || type == "IEND")
+            {
+                break;
+            }
 
             if (type == "tEXt")
             {
+                if (length > MaxTextChunkLength ||
+                    (stream.CanSeek && length > stream.Length - stream.Position))
+                {
+                    break;
+                }
+
                 // Read Data
-                var data = new byte[length];
-                if (await stream.ReadAsync(data, 0, (int)length) != length) break;
+                var data = new byte[(int)length];
+                if (!await tryReadExactAsync(stream, data, data.Length, cancellationToken).ConfigureAwait(false)) break;
 
                 // tEXt format: Keyword + null + Text
                 var dataStr = Encoding.Latin1.GetString(data);
@@ -80,57 +102,110 @@ public static class PngMetadataHelper
 
                     if (keyword == "md_settings")
                     {
-                        jsonSettings = text;
-                        // We found our preferred format, we can stop scanning if we want to prioritize speed
-                        // But if we want to ensure we get *latest* valid data? 
-                        // Usually file only has one. Let's break.
-                        break; 
+                        var parsed = tryDeserializeSettings(text);
+                        if (parsed != null)
+                        {
+                            return parsed;
+                        }
                     }
                     else if (keyword == "parameters")
                     {
-                        legacyParameters = text;
+                        legacyParameters ??= text;
                     }
                 }
             }
             else
             {
                 // Skip data
-                stream.Seek(length, SeekOrigin.Current);
+                skipBuffer ??= stream.CanSeek ? null : new byte[SkipBufferSize];
+                if (!await trySkipBytesAsync(stream, length, skipBuffer, cancellationToken).ConfigureAwait(false)) break;
             }
 
             // Skip CRC (4 bytes)
-            stream.Seek(4, SeekOrigin.Current);
+            skipBuffer ??= stream.CanSeek ? null : new byte[SkipBufferSize];
+            if (!await trySkipBytesAsync(stream, 4, skipBuffer, cancellationToken).ConfigureAwait(false)) break;
         }
 
-        // 1. Try JSON format
-        if (!string.IsNullOrEmpty(jsonSettings))
-        {
-            try
-            {
-                var dto = JsonSerializer.Deserialize(jsonSettings, PngMetadataJsonSerializerContext.Default.PngMetadataDto);
-                if (dto != null)
-                {
-                    return dto.ToPromptSettings();
-                }
-            }
-            catch (JsonException ex)
-            {
-                // Fallback to legacy if parsing failed
-                System.Diagnostics.Debug.WriteLine($"Failed to parse md_settings JSON: {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Unexpected error reading md_settings: {ex.Message}");
-            }
-        }
-
-        // 2. Fallback to legacy format
+        // Fallback to legacy format
         if (!string.IsNullOrEmpty(legacyParameters))
         {
             return ForgeMetadataParser.Parse(legacyParameters);
         }
 
         return null;
+    }
+
+    private static async Task<bool> tryReadExactAsync(Stream stream, byte[] buffer, int count, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await stream.ReadExactlyAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (EndOfStreamException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> trySkipBytesAsync(Stream stream, long count, byte[]? skipBuffer, CancellationToken cancellationToken)
+    {
+        if (count == 0)
+        {
+            return true;
+        }
+
+        if (stream.CanSeek)
+        {
+            if (count > stream.Length - stream.Position)
+            {
+                return false;
+            }
+
+            stream.Seek(count, SeekOrigin.Current);
+            return true;
+        }
+
+        var buffer = skipBuffer ?? new byte[SkipBufferSize];
+        var remaining = count;
+        while (remaining > 0)
+        {
+            var toRead = (int)Math.Min(remaining, buffer.Length);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return false;
+            }
+
+            remaining -= read;
+        }
+
+        return true;
+    }
+
+    private static PromptSettings? tryDeserializeSettings(string json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var dto = JsonSerializer.Deserialize(json, PngMetadataJsonSerializerContext.Default.PngMetadataDto);
+            return dto?.ToPromptSettings();
+        }
+        catch (JsonException ex)
+        {
+            // Fallback to legacy if parsing failed
+            System.Diagnostics.Debug.WriteLine($"Failed to parse md_settings JSON: {ex.Message}");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Unexpected error reading md_settings: {ex.Message}");
+            return null;
+        }
     }
 
 

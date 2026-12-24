@@ -4,15 +4,24 @@ public static class MathHelper
 {
     public static (double AspectRatioDouble, string AspectRatioString, int Gcd, int AspectWidth, int AspectHeight) CalculateAspectRatio(double width, double height)
     {
-        if (width <= 0 || height <= 0)
+        if (!double.IsFinite(width) || !double.IsFinite(height) ||
+            width < 1 || height < 1 ||
+            width > int.MaxValue || height > int.MaxValue)
+        {
+            return (0, string.Empty, 0, 0, 0);
+        }
+
+        var intWidth = (int)width;
+        var intHeight = (int)height;
+        var gcd = GreatestCommonDivisor(intWidth, intHeight);
+        if (gcd <= 0)
         {
             return (0, string.Empty, 0, 0, 0);
         }
 
         var aspectRatioDouble = width / height;
-        var gcd = GreatestCommonDivisor((int)width, (int)height);
-        var aspectWidth = (int)(width / gcd);
-        var aspectHeight = (int)(height / gcd);
+        var aspectWidth = intWidth / gcd;
+        var aspectHeight = intHeight / gcd;
         var aspectRatioString = $"{aspectWidth}:{aspectHeight}";
 
         return (aspectRatioDouble, aspectRatioString, gcd, aspectWidth, aspectHeight);
@@ -48,6 +57,11 @@ public static class MathHelper
 
             aspectWidth = aspectRatioResult.AspectWidth;
             aspectHeight = aspectRatioResult.AspectHeight;
+        }
+
+        if (aspectWidth <= 0 || aspectHeight <= 0)
+        {
+            return (0, 0);
         }
 
         var aspectRatio = aspectWidth / aspectHeight;
