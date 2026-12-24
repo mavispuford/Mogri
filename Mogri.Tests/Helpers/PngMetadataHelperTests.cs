@@ -223,6 +223,176 @@ public class PngMetadataHelperTests
         Assert.Contains("\"styles\":[\"Cinematic\"]", serializedPng);
     }
 
+    [Fact]
+    public async Task ReadSettingsFromStreamAsync_CorruptMdSettingsBeforeParameters_FallsBackToParameters()
+    {
+        // Arrange
+        const string legacy = "a dog in snow\n" +
+            "Negative prompt: blurry\n" +
+            "Steps: 22, CFG scale: 6.5, Seed: 777";
+        var png = CreateMinimalPng(
+            ("md_settings", "{not valid json"),
+            ("parameters", legacy));
+        await using var stream = new MemoryStream(png);
+
+        // Act
+        var result = await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal("a dog in snow", result.Prompt);
+        Assert.Equal("blurry", result.NegativePrompt);
+        Assert.Equal(22, result.Steps);
+        Assert.Equal(6.5, result.GuidanceScale);
+        Assert.Equal(777, result.Seed);
+    }
+
+    [Theory]
+    [InlineData(20u * 1024u * 1024u)]
+    [InlineData(uint.MaxValue)]
+    public async Task ReadSettingsFromStreamAsync_OversizedTextChunkHeader_ReturnsNullWithoutThrowing(uint claimedLength)
+    {
+        // Arrange
+        using var buffer = new MemoryStream();
+        buffer.Write(PngSignature);
+        Span<byte> lengthBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(lengthBytes, claimedLength);
+        buffer.Write(lengthBytes);
+        buffer.Write(Encoding.ASCII.GetBytes("tEXt"));
+        buffer.Position = 0;
+
+        // Act
+        var result = await PngMetadataHelper.ReadSettingsFromStreamAsync(buffer);
+
+        // Assert
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task ReadSettingsFromStreamAsync_NonSeekableChunkedStreamWithMdSettings_ReadsSettings()
+    {
+        // Arrange
+        var original = CreateMinimalPng();
+        var settings = new PromptSettings
+        {
+            Prompt = "a lighthouse",
+            NegativePrompt = "fog",
+            Steps = 18,
+            Seed = 404
+        };
+        var png = PngMetadataHelper.WriteSettings(original, settings);
+        await using var stream = new NonSeekableChunkedStream(png, maxReadSize: 3);
+
+        // Act
+        var result = await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal("a lighthouse", result.Prompt);
+        Assert.Equal("fog", result.NegativePrompt);
+        Assert.Equal(18, result.Steps);
+        Assert.Equal(404, result.Seed);
+    }
+
+    [Fact]
+    public async Task ReadSettingsFromStreamAsync_NonSeekableChunkedStreamWithLegacyParameters_ReadsSettings()
+    {
+        // Arrange
+        const string legacy = "mountain lake\n" +
+            "Negative prompt: clouds\n" +
+            "Steps: 24, CFG scale: 5.5, Seed: 808";
+        var png = CreateMinimalPng(("parameters", legacy));
+        await using var stream = new NonSeekableChunkedStream(png, maxReadSize: 3);
+
+        // Act
+        var result = await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal("mountain lake", result.Prompt);
+        Assert.Equal("clouds", result.NegativePrompt);
+        Assert.Equal(24, result.Steps);
+        Assert.Equal(5.5, result.GuidanceScale);
+        Assert.Equal(808, result.Seed);
+    }
+
+    [Fact]
+    public async Task ReadSettingsAsync_WhenCancellationRequested_ThrowsOperationCanceledException()
+    {
+        // Arrange
+        var tempFilePath = Path.Combine(Path.GetTempPath(), $"mogri-png-cancel-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(tempFilePath, CreateMinimalPng(("parameters", "a cat\nSteps: 10")));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        try
+        {
+            // Act & Assert
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                PngMetadataHelper.ReadSettingsAsync(tempFilePath, cts.Token));
+        }
+        finally
+        {
+            if (File.Exists(tempFilePath))
+            {
+                File.Delete(tempFilePath);
+            }
+        }
+    }
+
+    private sealed class NonSeekableChunkedStream : Stream
+    {
+        private readonly MemoryStream _inner;
+        private readonly int _maxReadSize;
+
+        public NonSeekableChunkedStream(byte[] data, int maxReadSize)
+        {
+            _inner = new MemoryStream(data, writable: false);
+            _maxReadSize = maxReadSize;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            return _inner.Read(buffer, offset, Math.Min(count, _maxReadSize));
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            return _inner.ReadAsync(buffer, offset, Math.Min(count, _maxReadSize), cancellationToken);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var sliced = buffer.Length > _maxReadSize ? buffer[.._maxReadSize] : buffer;
+            return _inner.ReadAsync(sliced, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class TestPromptStyleViewModel : IPromptStyleViewModel
     {
         public object? EntityId { get; set; }

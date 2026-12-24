@@ -31,6 +31,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private readonly IToastService _toastService;
     private readonly IHapticsService _hapticsService;
     private readonly IBackendConnectionSettingsService _connectionSettingsService;
+    private readonly IDeviceDisplay? _deviceDisplay;
 
     private PromptSettings _settings = new();
     private string? _resizedInitImage;
@@ -80,7 +81,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         IHapticsService hapticsService,
         INavigationService navigationService,
         ILoadingCoordinator loadingCoordinator,
-        IBackendConnectionSettingsService connectionSettingsService) : base(loadingCoordinator, navigationService)
+        IBackendConnectionSettingsService connectionSettingsService,
+        IDeviceDisplay? deviceDisplay = null) : base(loadingCoordinator, navigationService)
     {
         _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
@@ -93,6 +95,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _toastService = toastService ?? throw new ArgumentNullException(nameof(toastService));
         _hapticsService = hapticsService ?? throw new ArgumentNullException(nameof(hapticsService));
         _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
+        _deviceDisplay = deviceDisplay;
     }
 
     public override async Task OnNavigatedToAsync()
@@ -382,7 +385,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return;
         }
 
-        DeviceDisplay.Current.KeepScreenOn = true;
+        setKeepScreenOn(true);
 
         try
         {
@@ -444,13 +447,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
             settings.Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
 
-            var sanitizedPrompt = settings.Prompt.Replace(" ", "_").ToLower();
-            var length = Math.Min(sanitizedPrompt.Length, 90);
             var request = new GenerationTaskRequest
             {
                 Settings = settings,
                 TotalExpectedImages = expectedImageCount,
-                SanitizedPrompt = sanitizedPrompt[..length]
+                SanitizedPrompt = FileNameHelper.SanitizePrompt(settings.Prompt)
             };
 
             if (_settings.Model != null && !string.IsNullOrEmpty(_settings.Model.Key))
@@ -465,7 +466,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         {
             await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {e.Message}", "OK");
             IsGenerating = false;
-            DeviceDisplay.Current.KeepScreenOn = false;
+            setKeepScreenOn(false);
         }
     }
 
@@ -541,7 +542,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         finally
         {
             IsGenerating = false;
-            DeviceDisplay.Current.KeepScreenOn = false;
+            setKeepScreenOn(false);
             _generationTaskCoordinator.ClearLastResult();
         }
     }
@@ -561,7 +562,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return Task.FromResult((string.Empty, 0, 0));
         }
 
-        return GetResizedImageStringFromWidthAndHeightAsync((int)settings.Width, (int)settings.Height, sourceImageString, forceExactSize);
+        return GetResizedImageStringFromWidthAndHeightAsync((int)settings.Width, (int)settings.Height, sourceImageString, forceExactSize, filterImage);
     }
 
     private Task<(string ImageString, int ActualWidth, int ActualHeight)> GetResizedImageStringFromWidthAndHeightAsync(int width, int height, string sourceImageString, bool forceExactSize = false, bool filterImage = false)
@@ -573,7 +574,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
         return Task.Run(async () =>
         {
-            var stream = await _imageService.GetStreamFromContentTypeStringAsync(sourceImageString, CancellationToken.None);
+            using var stream = await _imageService.GetStreamFromContentTypeStringAsync(sourceImageString, CancellationToken.None);
             var result = _imageService.GetResizedImageStreamBytes(stream, width, height, forceExactSize, filterImage);
             if (result.Bytes == null ||
                 result.Bytes.Length == 0)
@@ -694,130 +695,151 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return;
         }
 
-        if (query.ContainsKey(NavigationParams.ForceReinitialize))
+        try
         {
-            _forceReinitialize = true;
-        }
-
-        if (query.TryGetValue(NavigationParams.PromptSettings, out var promptSettings) &&
-            promptSettings is PromptSettings settings)
-        {
-            // Validate that the model/resources exist in the current backend
-            _ = validateSettingsResourcesAsync(settings);
-
-            _settings = settings;
-            if (_settings.Model != null && !string.IsNullOrEmpty(_settings.Model.Key))
+            if (query.ContainsKey(NavigationParams.ForceReinitialize))
             {
-                var checkpointSettings = CheckpointSettings.FromPromptSettings(_settings);
-                _checkpointSettingsService.Save(_settings.Model.Key, checkpointSettings);
+                _forceReinitialize = true;
             }
 
-            Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
-            NegativePrompt = settings.NegativePrompt;
-
-            updateHasInitImage();
-        }
-
-        if (query.TryGetValue(NavigationParams.InitImgString, out var initImageParam))
-        {
-            _settings.InitImage = initImageParam as string;
-            _resizedInitImage = null;
-            _settings.Mask = null;
-            _resizedMaskImage = null;
-
-            if (query.TryGetValue(NavigationParams.InitImgThumbnail, out var initImageThumbnailParam))
+            if (query.TryGetValue(NavigationParams.PromptSettings, out var promptSettings) &&
+                promptSettings is PromptSettings settings)
             {
-                _settings.InitImageThumbnail = initImageThumbnailParam as string;
-            }
-            else
-            {
-                _settings.InitImageThumbnail = null;
-            }
+                // Validate that the model/resources exist in the current backend
+                _ = validateSettingsResourcesAsync(settings);
 
-            updateHasInitImage();
-        }
-
-        if (query.TryGetValue(NavigationParams.MaskImgString, out var maskImageParam))
-        {
-            _settings.Mask = maskImageParam as string;
-
-            updateHasInitImage();
-        }
-
-        if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageParam))
-        {
-            var imageString = canvasImageParam as string;
-            if (imageString != null)
-            {
-                var parameters = new Dictionary<string, object>
+                _settings = settings;
+                if (_settings.Model != null && !string.IsNullOrEmpty(_settings.Model.Key))
                 {
-                    {NavigationParams.CanvasImageString, imageString}
-                };
+                    var checkpointSettings = CheckpointSettings.FromPromptSettings(_settings);
+                    _checkpointSettingsService.Save(_settings.Model.Key, checkpointSettings);
+                }
 
-                await NavigationService.PopToRootAndGoToAsync("///CanvasPageTab", parameters);
+                Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
+                NegativePrompt = settings.NegativePrompt;
+
+                updateHasInitImage();
             }
-        }
 
-        double? requestedWidth = null, requestedHeight = null;
+            if (query.TryGetValue(NavigationParams.InitImgString, out var initImageParam))
+            {
+                _settings.InitImage = initImageParam as string;
+                _resizedInitImage = null;
+                _settings.Mask = null;
+                _resizedMaskImage = null;
 
-        if (query.TryGetValue(NavigationParams.ImageWidth, out var imageWidthParam))
-        {
-            if (imageWidthParam is float imageWidthFloat)
-            {
-                requestedWidth = imageWidthFloat;
-            }
-            else if (imageWidthParam is double imageWidthDouble)
-            {
-                requestedWidth = imageWidthDouble;
-            }
-        }
-
-        if (query.TryGetValue(NavigationParams.ImageHeight, out var imageHeightParam))
-        {
-            if (imageHeightParam is float imageHeightFloat)
-            {
-                requestedHeight = imageHeightFloat;
-            }
-            else if (imageHeightParam is double imageHeightDouble)
-            {
-                requestedHeight = imageHeightDouble;
-            }
-        }
-
-        if (requestedWidth != null && requestedHeight != null)
-        {
-            if (requestedWidth.Value != _settings.Width ||
-                requestedHeight.Value != _settings.Height)
-            {
-                var resChangeMessage = $"Would you like keep the resolution at {_settings.Width}x{_settings.Height} or CHANGE it to {requestedWidth.Value}x{requestedHeight.Value}?";
-                var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
-
-                if (resChangeResult)
+                if (query.TryGetValue(NavigationParams.InitImgThumbnail, out var initImageThumbnailParam))
                 {
-                    _settings.Width = requestedWidth.Value;
-                    _settings.Height = requestedHeight.Value;
+                    _settings.InitImageThumbnail = initImageThumbnailParam as string;
+                }
+                else
+                {
+                    _settings.InitImageThumbnail = null;
+                }
+
+                updateHasInitImage();
+            }
+
+            if (query.TryGetValue(NavigationParams.MaskImgString, out var maskImageParam))
+            {
+                _settings.Mask = maskImageParam as string;
+
+                updateHasInitImage();
+            }
+
+            if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageParam))
+            {
+                var imageString = canvasImageParam as string;
+                if (imageString != null)
+                {
+                    var parameters = new Dictionary<string, object>
+                    {
+                        {NavigationParams.CanvasImageString, imageString}
+                    };
+
+                    await NavigationService.PopToRootAndGoToAsync("///CanvasPageTab", parameters);
                 }
             }
-        }
 
-        if (query.TryGetValue(NavigationParams.Seed, out var seedParam) &&
-            seedParam is long seed)
+            double? requestedWidth = null, requestedHeight = null;
+
+            if (query.TryGetValue(NavigationParams.ImageWidth, out var imageWidthParam))
+            {
+                if (imageWidthParam is float imageWidthFloat)
+                {
+                    requestedWidth = imageWidthFloat;
+                }
+                else if (imageWidthParam is double imageWidthDouble)
+                {
+                    requestedWidth = imageWidthDouble;
+                }
+            }
+
+            if (query.TryGetValue(NavigationParams.ImageHeight, out var imageHeightParam))
+            {
+                if (imageHeightParam is float imageHeightFloat)
+                {
+                    requestedHeight = imageHeightFloat;
+                }
+                else if (imageHeightParam is double imageHeightDouble)
+                {
+                    requestedHeight = imageHeightDouble;
+                }
+            }
+
+            if (requestedWidth != null && requestedHeight != null)
+            {
+                if (requestedWidth.Value != _settings.Width ||
+                    requestedHeight.Value != _settings.Height)
+                {
+                    var resChangeMessage = $"Would you like keep the resolution at {_settings.Width}x{_settings.Height} or CHANGE it to {requestedWidth.Value}x{requestedHeight.Value}?";
+                    var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
+
+                    if (resChangeResult)
+                    {
+                        _settings.Width = requestedWidth.Value;
+                        _settings.Height = requestedHeight.Value;
+                    }
+                }
+            }
+
+            if (query.TryGetValue(NavigationParams.Seed, out var seedParam) &&
+                seedParam is long seed)
+            {
+                _settings.BatchSize = 1;
+                _settings.BatchCount = 1;
+                _settings.Seed = seed;
+            }
+
+            if (query.TryGetValue(NavigationParams.AppShareFileUri, out var appShareFileUriParam) &&
+                appShareFileUriParam is string imageUri)
+            {
+                query.TryGetValue(NavigationParams.AppShareContentType, out var appShareContentTypeParam);
+
+                await LoadSharedImage(imageUri, appShareContentTypeParam as string ?? "image/png");
+            }
+        }
+        catch (Exception ex)
         {
-            _settings.BatchSize = 1;
-            _settings.BatchCount = 1;
-            _settings.Seed = seed;
-        }
+            System.Diagnostics.Debug.WriteLine($"Error applying query attributes: {ex}");
 
-        if (query.TryGetValue(NavigationParams.AppShareFileUri, out var appShareFileUriParam) &&
-            appShareFileUriParam is string imageUri)
+            try
+            {
+                await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {ex.Message}", "OK");
+            }
+            catch (Exception alertEx)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error displaying query attribute error alert: {alertEx}");
+            }
+        }
+        finally
         {
-            query.TryGetValue(NavigationParams.AppShareContentType, out var appShareContentTypeParam);
-
-            await LoadSharedImage(imageUri, appShareContentTypeParam as string ?? "image/png");
+            if (!query.IsReadOnly)
+            {
+                // Workaround for https://github.com/dotnet/maui/issues/10294
+                query.Clear();
+            }
         }
-
-        // Workaround for https://github.com/dotnet/maui/issues/10294
-        query.Clear();
     }
 
     private async Task validateSettingsResourcesAsync(PromptSettings settings)
@@ -955,6 +977,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private void vibrate(HapticType type)
     {
         _hapticsService.Perform(type);
+    }
+
+    private void setKeepScreenOn(bool keepScreenOn)
+    {
+        (_deviceDisplay ?? DeviceDisplay.Current).KeepScreenOn = keepScreenOn;
     }
 
 }

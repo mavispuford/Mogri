@@ -70,7 +70,7 @@ public partial class ResultItemPopupViewModel : PopupBaseViewModel, IResultItemP
     {
         if (ResultItem == null) return;
 
-        var stream = await _fileService.GetFileStreamFromInternalStorageAsync(ResultItem.InternalUri);
+        using var stream = await _fileService.GetFileStreamFromInternalStorageAsync(ResultItem.InternalUri);
 
         if (stream == null) return;
 
@@ -112,7 +112,7 @@ public partial class ResultItemPopupViewModel : PopupBaseViewModel, IResultItemP
         {
             using (var memoryStream = new MemoryStream())
             {
-                var stream = await _fileService.GetFileStreamFromInternalStorageAsync(ResultItem.InternalUri);
+                using var stream = await _fileService.GetFileStreamFromInternalStorageAsync(ResultItem.InternalUri);
                 if (stream == null) return;
 
                 stream.CopyTo(memoryStream);

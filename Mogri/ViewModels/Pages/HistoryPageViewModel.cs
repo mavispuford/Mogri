@@ -81,6 +81,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
     public string EmptyViewText => IsVaultMode ? "Vault is empty." : "No items found.";
 
+    private readonly object _searchDebounceLock = new();
     private CancellationTokenSource? _searchDebounceCts;
 
     partial void OnSearchTextChanged(string? value)
@@ -88,14 +89,29 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         var searchVersion = ++_searchVersion;
         clearSelection();
 
-        cancelSearchDebounce();
         var cts = new CancellationTokenSource();
-        _searchDebounceCts = cts;
         var token = cts.Token;
-
-        Task.Delay(500, token).ContinueWith(async t =>
+        CancellationTokenSource? previousCts;
+        lock (_searchDebounceLock)
         {
-            if (t.IsCanceled || token.IsCancellationRequested) return;
+            previousCts = _searchDebounceCts;
+            _searchDebounceCts = cts;
+        }
+
+        if (previousCts != null)
+        {
+            previousCts.Cancel();
+            previousCts.Dispose();
+        }
+
+        _ = debounceSearchAsync(searchVersion, cts, token);
+    }
+
+    private async Task debounceSearchAsync(int searchVersion, CancellationTokenSource cts, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(500, token);
 
             await _mainThreadService.InvokeOnMainThreadAsync(async () =>
             {
@@ -124,7 +140,32 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
                     _semaphore.Release();
                 }
             });
-        });
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when rapid typing or navigation supersedes the pending search.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error debouncing history search: {ex}");
+        }
+        finally
+        {
+            var ownsCts = false;
+            lock (_searchDebounceLock)
+            {
+                if (ReferenceEquals(_searchDebounceCts, cts))
+                {
+                    _searchDebounceCts = null;
+                    ownsCts = true;
+                }
+            }
+
+            if (ownsCts)
+            {
+                cts.Dispose();
+            }
+        }
     }
 
     partial void OnSelectedItemsChanged(IList<Object>? value)
@@ -134,14 +175,18 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
     private void cancelSearchDebounce()
     {
-        if (_searchDebounceCts == null)
+        CancellationTokenSource? cts;
+        lock (_searchDebounceLock)
         {
-            return;
+            cts = _searchDebounceCts;
+            _searchDebounceCts = null;
         }
 
-        _searchDebounceCts.Cancel();
-        _searchDebounceCts.Dispose();
-        _searchDebounceCts = null;
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     public ICommand? HideBottomPanelCommand { get; set; }
@@ -212,7 +257,10 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
             }
             finally
             {
-                IsLoading = false;
+                await _mainThreadService.InvokeOnMainThreadAsync(() =>
+                {
+                    IsLoading = false;
+                });
             }
         });
     }

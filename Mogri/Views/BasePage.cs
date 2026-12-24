@@ -54,6 +54,8 @@ public class BasePage : ContentPage
     }
 
     private readonly StatusBarBehavior? _statusBarBehavior;
+    private bool _isAppearing;
+    private int _statusBarUpdateVersion;
 
     public BasePage()
     {
@@ -145,12 +147,24 @@ public class BasePage : ContentPage
 
     private async void updateStatusBarBehavior(AppTheme appTheme)
     {
-        if (_statusBarBehavior != null)
+        try
         {
+            if (_statusBarBehavior == null)
+            {
+                return;
+            }
+
 #pragma warning disable CA1416
             _statusBarBehavior.StatusBarStyle = StatusBarStyle;
             _statusBarBehavior.StatusBarColor = appTheme == AppTheme.Dark ? DarkStatusBarColor : LightStatusBarColor;
 #pragma warning restore CA1416
+
+            if (!_isAppearing)
+            {
+                return;
+            }
+
+            var updateVersion = ++_statusBarUpdateVersion;
 
             // WORKAROUND - Just setting the style/color doesn't seem to fully work in some cases,
             // so we remove the behavior, wait a bit, and re-add it.
@@ -158,7 +172,19 @@ public class BasePage : ContentPage
 
             await Task.Delay(50);
 
-            Behaviors.Add(_statusBarBehavior);
+            if (!_isAppearing || updateVersion != _statusBarUpdateVersion || Handler == null)
+            {
+                return;
+            }
+
+            if (!Behaviors.Contains(_statusBarBehavior))
+            {
+                Behaviors.Add(_statusBarBehavior);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error updating status bar behavior: {ex}");
         }
     }
 
@@ -179,11 +205,13 @@ public class BasePage : ContentPage
         try
         {
             base.OnAppearing();
+            _isAppearing = true;
 
             if (Application.Current != null)
             {
                 updateToolBarColor();
                 updateStatusBarBehavior(Application.Current.RequestedTheme);
+                Application.Current.RequestedThemeChanged -= OnRequestedThemeChanged;
                 Application.Current.RequestedThemeChanged += OnRequestedThemeChanged;
             }
 
@@ -202,6 +230,8 @@ public class BasePage : ContentPage
     {
         try
         {
+            _isAppearing = false;
+            _statusBarUpdateVersion++;
             base.OnDisappearing();
 
             if (_statusBarBehavior != null)

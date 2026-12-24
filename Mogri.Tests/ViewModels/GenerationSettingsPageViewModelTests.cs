@@ -286,9 +286,10 @@ public class GenerationSettingsPageViewModelTests
     }
 
     [Fact]
-    public async Task ConfirmSettings_WhenSaveThrows_HidesLoadingAndDoesNotNavigateBack()
+    public async Task ConfirmSettings_WhenSaveThrows_HidesLoadingShowsAlertAndDoesNotNavigateBack()
     {
         // Arrange
+        var callOrder = new List<string>();
         var model = CreateModel("sd_xl_base_1.0.safetensors");
         var settings = new PromptSettings
         {
@@ -316,11 +317,17 @@ public class GenerationSettingsPageViewModelTests
             .ThrowsAsync(new InvalidOperationException("Save failed"));
 
         var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Error", It.Is<string>(message => message.Contains("Save failed", StringComparison.Ordinal)), "OK"))
+            .Callback(() => callOrder.Add("Alert"))
+            .Returns(Task.CompletedTask);
         var navigationService = new Mock<INavigationService>();
         var loadingCoordinator = new Mock<ILoadingCoordinator>();
         loadingCoordinator.Setup(service => service.ShowAsync(It.IsAny<string?>()))
+            .Callback(() => callOrder.Add("Show"))
             .Returns(Task.CompletedTask);
         loadingCoordinator.Setup(service => service.HideAsync())
+            .Callback(() => callOrder.Add("Hide"))
             .Returns(Task.CompletedTask);
 
         var presetService = new Mock<IPresetService>();
@@ -339,9 +346,15 @@ public class GenerationSettingsPageViewModelTests
         });
         await viewModel.OnNavigatedToAsync();
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.ConfirmSettingsCommand.ExecuteAsync(null));
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(["Show", "Hide", "Alert"], callOrder);
         loadingCoordinator.Verify(service => service.HideAsync(), Times.Once);
+        popupService.Verify(
+            service => service.DisplayAlertAsync("Error", It.Is<string>(message => message.Contains("Save failed", StringComparison.Ordinal)), "OK"),
+            Times.Once);
         navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
     }
 

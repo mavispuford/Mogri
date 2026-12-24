@@ -112,9 +112,19 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
         LoadActions();
     }
 
+    private void disposeItems()
+    {
+        foreach (var item in Items)
+        {
+            item.Dispose();
+        }
+
+        Items.Clear();
+    }
+
     private void LoadActions()
     {
-        Items.Clear();
+        disposeItems();
         if (_sourceActions == null && _sourceTextElements == null) return;
 
         var orderedItems = new List<(long Order, CanvasActionViewModel? CanvasAction, TextElementViewModel? TextElement)>();
@@ -140,11 +150,11 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
 
             if (entry.CanvasAction != null)
             {
-                item.InitWith(entry.CanvasAction, OnDeleteItem, OnDuplicateItem);
+                item.InitWith(entry.CanvasAction, OnDeleteItemAsync, OnDuplicateItem);
             }
             else if (entry.TextElement != null)
             {
-                item.InitWith(entry.TextElement, OnDeleteItem, OnDuplicateItem);
+                item.InitWith(entry.TextElement, OnDeleteItemAsync, OnDuplicateItem);
             }
             else
             {
@@ -230,47 +240,61 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
         return Math.Max(nextCanvasActionOrder, nextTextOrder);
     }
 
-    private async void OnDeleteItem(ICanvasHistoryItemViewModel item)
+    private async Task OnDeleteItemAsync(ICanvasHistoryItemViewModel item)
     {
-        if (item.TextElement != null)
+        try
         {
-            if (_onTextDeleteCallback != null)
+            if (item.TextElement != null)
             {
-                await _onTextDeleteCallback.Invoke(item.TextElement);
-            }
-            else
-            {
-                _sourceTextElements?.Remove(item.TextElement);
-            }
-
-            LoadActions();
-            return;
-        }
-
-        if (item.CanvasAction != null && _sourceActions != null)
-        {
-            if (item.IsSnapshot && item.CanvasAction is SnapshotCanvasActionViewModel snapshotAction)
-            {
-                if (_onSnapshotDeleteCallback != null)
+                if (_onTextDeleteCallback != null)
                 {
-                    await _onSnapshotDeleteCallback.Invoke(snapshotAction);
+                    await _onTextDeleteCallback.Invoke(item.TextElement);
                 }
-                Items.Remove(item);
-                LoadActions(); // Reload to update "IsDeletable" for the next topmost snapshot
+                else
+                {
+                    _sourceTextElements?.Remove(item.TextElement);
+                }
+
+                LoadActions();
                 return;
             }
 
-            if (_onActionDeleteCallback != null)
+            if (item.CanvasAction != null && _sourceActions != null)
             {
-                await _onActionDeleteCallback.Invoke(item.CanvasAction);
+                if (item.IsSnapshot && item.CanvasAction is SnapshotCanvasActionViewModel snapshotAction)
+                {
+                    if (_onSnapshotDeleteCallback != null)
+                    {
+                        await _onSnapshotDeleteCallback.Invoke(snapshotAction);
+                    }
+                    LoadActions(); // Reload to update "IsDeletable" for the next topmost snapshot
+                    return;
+                }
+
+                if (_onActionDeleteCallback != null)
+                {
+                    await _onActionDeleteCallback.Invoke(item.CanvasAction);
+                }
+                else if (_sourceActions.Remove(item.CanvasAction))
+                {
+                    (item.CanvasAction as IDisposable)?.Dispose();
+                }
+
+                // Reload to ensure valid state
+                LoadActions();
             }
-            else if (_sourceActions.Remove(item.CanvasAction))
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error deleting canvas history item: {ex}");
+            try
             {
-                (item.CanvasAction as IDisposable)?.Dispose();
+                await _popupService.DisplayAlertAsync("Error", "Failed to delete item.", "OK");
             }
-            
-            // Reload to ensure valid state
-            LoadActions();
+            catch (Exception alertEx)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error showing delete failure alert: {alertEx}");
+            }
         }
     }
 
@@ -298,7 +322,7 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
                 await _canvasHistoryService.ClearAllAsync();
             }
             
-            Items.Clear();
+            disposeItems();
 
             await ClosePopupAsync();
         }
@@ -329,6 +353,22 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
     private async Task Close()
     {
         await ClosePopupAsync();
+    }
+
+    public override Task OnDisappearingAsync()
+    {
+        disposeItems();
+        WeakReferenceMessenger.Default.UnregisterAll(this);
+        _sourceActions = null;
+        _sourceTextElements = null;
+        _onSnapshotDeleteCallback = null;
+        _onActionDeleteCallback = null;
+        _onActionDuplicateCallback = null;
+        _onTextDeleteCallback = null;
+        _onTextDuplicateCallback = null;
+        _onClearAllCallback = null;
+
+        return base.OnDisappearingAsync();
     }
 
 }

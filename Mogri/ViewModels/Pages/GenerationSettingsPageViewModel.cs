@@ -383,6 +383,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         await LoadingCoordinator.ShowAsync("Saving...");
 
         var savedSuccessfully = false;
+        Exception? saveException = null;
         try
         {
             mapPropertiesToSettings();
@@ -436,9 +437,19 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             await _stableDiffusionService.SaveSettingsAsync(_settings);
             savedSuccessfully = true;
         }
+        catch (Exception ex)
+        {
+            saveException = ex;
+        }
         finally
         {
             await LoadingCoordinator.HideAsync();
+        }
+
+        if (saveException != null)
+        {
+            await _popupService.DisplayAlertAsync("Error", $"Failed to save settings: {saveException.Message}", "OK");
+            return;
         }
 
         if (savedSuccessfully)

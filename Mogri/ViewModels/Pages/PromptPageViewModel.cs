@@ -65,6 +65,12 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
         NegativePrompt = string.Empty;
         SelectedPromptStyles.Clear();
         SelectedLoras.Clear();
+
+        if (_settings != null)
+        {
+            _settings.PromptStyles = new List<IPromptStyleViewModel>();
+            _settings.Loras = new List<ILoraViewModel>();
+        }
     }
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -99,13 +105,16 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
             return;
         }
 
+        var configuredStyles = _settings.PromptStyles?.ToList();
+        var configuredLoras = _settings.Loras?.ToList();
+
         try
         {
             await Task.WhenAll(
                 Task.Run(async () =>
                 {
                     var promptStyleEntities = await _promptStyleService.GetAllAsync();
-                    AvailablePromptStyles = promptStyleEntities.Select(entity =>
+                    var availablePromptStyles = promptStyleEntities.Select(entity =>
                     {
                         var promptStyle = _serviceProvider.GetRequiredService<IPromptStyleViewModel>();
                         promptStyle.EntityId = entity.Id;
@@ -115,49 +124,33 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
                         return promptStyle;
                     }).ToList();
 
-                    if (_settings.PromptStyles?.Any() == true)
+                    var matchingStyles = configuredStyles is { Count: > 0 }
+                        ? availablePromptStyles
+                            .Where(a => configuredStyles.Any(p => p.Name.Equals(a.Name, StringComparison.Ordinal)))
+                            .ToList()
+                        : new List<IPromptStyleViewModel>();
+
+                    await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
-                        var matchingStyles = AvailablePromptStyles
-                            .Where(a => _settings.PromptStyles.Any(p => p.Name.Equals(a.Name, StringComparison.Ordinal)))
-                            .ToList();
-
-                        await _mainThreadService.InvokeOnMainThreadAsync(() =>
-                        {
-                            foreach (var style in SelectedPromptStyles.Where(l => !matchingStyles.Any(ms => ms.Name == l.Name)).ToList())
-                            {
-                                SelectedPromptStyles.Remove(style);
-                            }
-
-                            foreach (var style in matchingStyles.Where(s => !SelectedPromptStyles.Any(sl => sl.Name == s.Name)).ToList())
-                            {
-                                SelectedPromptStyles.Add(style);
-                            }
-                        });
-                    }
+                        AvailablePromptStyles = availablePromptStyles;
+                        reconcileCollection(SelectedPromptStyles, matchingStyles, style => style.Name);
+                    });
                 }),
                 Task.Run(async () =>
                 {
-                    AvailableLoras = await _stableDiffusionService.GetLorasAsync();
+                    var availableLoras = await _stableDiffusionService.GetLorasAsync() ?? new List<ILoraViewModel>();
 
-                    if (_settings.Loras?.Any() == true)
+                    var matchingLoras = configuredLoras is { Count: > 0 }
+                        ? availableLoras
+                            .SelectMany(a => configuredLoras.Where(p => p.Name.Equals(a.Name, StringComparison.Ordinal)))
+                            .ToList()
+                        : new List<ILoraViewModel>();
+
+                    await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
-                        var matchingLoras = AvailableLoras
-                            .SelectMany(a => _settings.Loras.Where(p => p.Name.Equals(a.Name, StringComparison.Ordinal)))
-                            .ToList();
-
-                        await _mainThreadService.InvokeOnMainThreadAsync(() =>
-                        {
-                            foreach (var lora in SelectedLoras.Where(l => !matchingLoras.Any(ml => ml.Name == l.Name)).ToList())
-                            {
-                                SelectedLoras.Remove(lora);
-                            }
-
-                            foreach (var lora in matchingLoras.Where(l => !SelectedLoras.Any(sl => sl.Name == l.Name)).ToList())
-                            {
-                                SelectedLoras.Add(lora);
-                            }
-                        });
-                    }
+                        AvailableLoras = availableLoras;
+                        reconcileCollection(SelectedLoras, matchingLoras, lora => lora.Name);
+                    });
                 }));
         }
         catch (Exception ex)
@@ -279,6 +272,50 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
         Prompt = _settings.Prompt != PromptPlaceholder ? _settings.Prompt : string.Empty;
         NegativePrompt = _settings.NegativePrompt;
+    }
+
+    private static void reconcileCollection<T>(
+        ObservableCollection<T> target,
+        IReadOnlyList<T> desired,
+        Func<T, string> keySelector)
+    {
+        var desiredKeys = desired
+            .Select(keySelector)
+            .ToHashSet(StringComparer.Ordinal);
+
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!desiredKeys.Contains(keySelector(target[i])))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        foreach (var item in desired)
+        {
+            var key = keySelector(item);
+            var existingIndex = -1;
+            for (var i = 0; i < target.Count; i++)
+            {
+                if (string.Equals(keySelector(target[i]), key, StringComparison.Ordinal))
+                {
+                    existingIndex = i;
+                    break;
+                }
+            }
+
+            if (existingIndex >= 0)
+            {
+                if (!ReferenceEquals(target[existingIndex], item))
+                {
+                    target[existingIndex] = item;
+                }
+            }
+            else
+            {
+                target.Add(item);
+            }
+        }
     }
 
 }

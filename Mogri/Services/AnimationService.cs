@@ -9,13 +9,32 @@ namespace Mogri.Services;
 /// </summary>
 public class AnimationService : IAnimationService
 {
+    private readonly Func<Page?> _getCurrentPage;
+    private readonly Action<Action> _beginInvokeOnMainThread;
+
+    public AnimationService()
+        : this(() => Shell.Current?.CurrentPage, MainThread.BeginInvokeOnMainThread)
+    {
+    }
+
+    internal AnimationService(Func<Page?> getCurrentPage, Action<Action> beginInvokeOnMainThread)
+    {
+        _getCurrentPage = getCurrentPage ?? throw new ArgumentNullException(nameof(getCurrentPage));
+        _beginInvokeOnMainThread = beginInvokeOnMainThread ?? throw new ArgumentNullException(nameof(beginInvokeOnMainThread));
+    }
+
     public void AnimateProgress(float start, float end, Action<float> onUpdate)
     {
         ArgumentNullException.ThrowIfNull(onUpdate);
 
-        MainThread.BeginInvokeOnMainThread(() =>
+        _beginInvokeOnMainThread(() =>
         {
-            var page = getCurrentPage();
+            var page = _getCurrentPage();
+            if (page == null)
+            {
+                onUpdate(end);
+                return;
+            }
 
             page.AbortAnimation("ProgressAnimation");
 
@@ -26,10 +45,5 @@ public class AnimationService : IAnimationService
 
             animation.Commit(page, "ProgressAnimation", length: 500);
         });
-    }
-
-    private static Page getCurrentPage()
-    {
-        return Shell.Current?.CurrentPage ?? throw new InvalidOperationException("Current page is not available.");
     }
 }

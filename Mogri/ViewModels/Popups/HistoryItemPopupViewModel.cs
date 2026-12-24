@@ -20,6 +20,9 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
     private readonly IToastService _toastService;
     private readonly IMainThreadService _mainThreadService;
 
+    private readonly object _loadImageCtsLock = new();
+    private CancellationTokenSource? _loadImageCts;
+    private volatile bool _isClosed;
     private IList<IHistoryItemViewModel>? _historyItems;
     private Task _imageLoadTask = Task.CompletedTask;
 
@@ -83,25 +86,95 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
 
     partial void OnHistoryItemChanged(IHistoryItemViewModel? value)
     {
-        _imageLoadTask = value == null ? Task.CompletedTask : LoadImageAsync(value);
+        cancelImageLoad();
+
+        if (value == null || _isClosed)
+        {
+            _imageLoadTask = Task.CompletedTask;
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        lock (_loadImageCtsLock)
+        {
+            _loadImageCts = cts;
+        }
+
+        _imageLoadTask = LoadImageAsync(value, cts, token);
     }
 
-    private async Task LoadImageAsync(IHistoryItemViewModel currentItem)
+    private void cancelImageLoad()
     {
-        // Delay to allow the UI to settle (e.g. keyboard hiding, popup animation)
-        await Task.Delay(100);
-
-        if (!string.IsNullOrEmpty(currentItem.FileName))
+        CancellationTokenSource? cts;
+        lock (_loadImageCtsLock)
         {
-            SKBitmapImageSource? imageSource = null;
+            cts = _loadImageCts;
+            _loadImageCts = null;
+        }
+
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
+    private void replaceFullImageSource(SKBitmapImageSource? newSource)
+    {
+        var oldSource = FullImageSource as SKBitmapImageSource;
+        var oldBitmap = oldSource?.Bitmap;
+        var newBitmap = newSource?.Bitmap;
+
+        FullImageSource = newSource;
+
+        if (oldSource != null && !ReferenceEquals(oldSource, newSource))
+        {
+            oldSource.Bitmap = null;
+        }
+
+        if (oldBitmap != null && !ReferenceEquals(oldBitmap, newBitmap))
+        {
+            oldBitmap.Dispose();
+        }
+    }
+
+    private static void disposeImageSourceBitmap(SKBitmapImageSource? source)
+    {
+        if (source == null)
+        {
+            return;
+        }
+
+        var bitmap = source.Bitmap;
+        source.Bitmap = null;
+        bitmap?.Dispose();
+    }
+
+    private async Task LoadImageAsync(IHistoryItemViewModel currentItem, CancellationTokenSource cts, CancellationToken token)
+    {
+        SKBitmapImageSource? imageSource = null;
+
+        try
+        {
+            // Delay to allow the UI to settle (e.g. keyboard hiding, popup animation)
+            await Task.Delay(100, token);
+
+            if (string.IsNullOrEmpty(currentItem.FileName))
+            {
+                return;
+            }
+
             int? actualWidth = null;
             int? actualHeight = null;
 
             await Task.Run(async () =>
             {
+                token.ThrowIfCancellationRequested();
+
                 using var fileStream = await _fileService.GetFileStreamFromInternalStorageAsync(currentItem.FileName);
 
-                if (fileStream == null)
+                if (fileStream == null || token.IsCancellationRequested)
                 {
                     return;
                 }
@@ -134,37 +207,92 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
 
             await _mainThreadService.InvokeOnMainThreadAsync(() =>
             {
-                if (HistoryItem == currentItem)
+                if (!_isClosed && !token.IsCancellationRequested && ReferenceEquals(HistoryItem, currentItem))
                 {
                     ApplyActualDimensions(currentItem.Settings, actualWidth, actualHeight);
 
                     if (imageSource != null)
                     {
-                        FullImageSource = imageSource;
+                        replaceFullImageSource(imageSource);
+                        imageSource = null;
                     }
                 }
             });
 
-            if (currentItem.Settings == null)
+            if (currentItem.Settings == null && !_isClosed && !token.IsCancellationRequested)
             {
                 _ = Task.Run(async () =>
                 {
-                    using var imageFileStream = await _fileService.GetFileStreamFromInternalStorageAsync(currentItem.FileName);
-                    if (imageFileStream == null) return;
-
-                    var imageInfoSettings = await _stableDiffusionService.GetImageInfoAsync(imageFileStream);
-                    ApplyActualDimensions(imageInfoSettings, actualWidth, actualHeight);
-
-                    await _mainThreadService.InvokeOnMainThreadAsync(() =>
+                    try
                     {
-                        currentItem.Settings = imageInfoSettings;
+                        if (_isClosed || token.IsCancellationRequested) return;
 
-                        // On iOS, we have to manually call this for the binding to pick up the change
-                        OnPropertyChanged(nameof(HistoryItem));
-                    });
+                        using var imageFileStream = await _fileService.GetFileStreamFromInternalStorageAsync(currentItem.FileName);
+                        if (imageFileStream == null || _isClosed || token.IsCancellationRequested) return;
+
+                        var imageInfoSettings = await _stableDiffusionService.GetImageInfoAsync(imageFileStream);
+                        ApplyActualDimensions(imageInfoSettings, actualWidth, actualHeight);
+
+                        await _mainThreadService.InvokeOnMainThreadAsync(() =>
+                        {
+                            if (_isClosed || token.IsCancellationRequested) return;
+
+                            currentItem.Settings = imageInfoSettings;
+
+                            if (ReferenceEquals(HistoryItem, currentItem))
+                            {
+                                // On iOS, we have to manually call this for the binding to pick up the change
+                                OnPropertyChanged(nameof(HistoryItem));
+                            }
+                        });
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected when swiping or closing the popup cancels loading.
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Error loading history item image info: {ex}");
+                    }
                 });
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Expected when swiping or closing the popup cancels loading.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error loading history item image: {ex}");
+        }
+        finally
+        {
+            disposeImageSourceBitmap(imageSource);
+
+            var ownsCts = false;
+            lock (_loadImageCtsLock)
+            {
+                if (ReferenceEquals(_loadImageCts, cts))
+                {
+                    _loadImageCts = null;
+                    ownsCts = true;
+                }
+            }
+
+            if (ownsCts)
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    public override Task OnDisappearingAsync()
+    {
+        _isClosed = true;
+        cancelImageLoad();
+        replaceFullImageSource(null);
+
+        return base.OnDisappearingAsync();
     }
 
     private static void ApplyActualDimensions(PromptSettings? settings, int? actualWidth, int? actualHeight)
@@ -248,7 +376,7 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
     {
         if (HistoryItem == null) return;
 
-        var stream = await _fileService.GetFileStreamFromInternalStorageAsync(HistoryItem.FileName);
+        using var stream = await _fileService.GetFileStreamFromInternalStorageAsync(HistoryItem.FileName);
 
         if (stream == null) return;
 
@@ -365,7 +493,7 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
         {
             using (var memoryStream = new MemoryStream())
             {
-                var stream = await _fileService.GetFileStreamFromInternalStorageAsync(HistoryItem.FileName);
+                using var stream = await _fileService.GetFileStreamFromInternalStorageAsync(HistoryItem.FileName);
                 if (stream == null) return;
 
                 stream.CopyTo(memoryStream);

@@ -1,10 +1,12 @@
 using System.Runtime.CompilerServices;
 using Moq;
 using Mogri.Coordinators;
+using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 using Mogri.Platforms.iOS.Coordinators;
+using SkiaSharp;
 using Xunit;
 
 namespace Mogri.Tests.Coordinators;
@@ -108,11 +110,152 @@ public class GenerationTaskCoordinatorTests
         imageGenerationCoordinator.Verify(c => c.CancelAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_WhenBatchReturnsFewerSeedsThanImages_RecordsSequentialSeedsInMetadata(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var response = CreateGenerationResponse(imageCount: 3, seeds: [100]);
+        var coordinator = CreateCoordinator(useIosCoordinator, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: 100);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([100L, 101L, 102L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(3, savedFiles.Count);
+        Assert.Equal(100L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(101L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+        Assert.Equal(102L, (await ReadSettingsAsync(savedFiles[2].Bytes))?.Seed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_WhenRandomRequestSeedAndSingleReturnedSeed_IncrementsFromReturnedSeed(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var response = CreateGenerationResponse(imageCount: 3, seeds: [987654]);
+        var coordinator = CreateCoordinator(useIosCoordinator, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: -1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([987654L, 987655L, 987656L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(987654L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(987655L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+        Assert.Equal(987656L, (await ReadSettingsAsync(savedFiles[2].Bytes))?.Seed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_WhenSeedsListIsEmpty_FallsBackToSequentialRequestSeed(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var response = CreateGenerationResponse(imageCount: 3, seeds: []);
+        var coordinator = CreateCoordinator(useIosCoordinator, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: 500);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([500L, 501L, 502L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(500L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(501L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+        Assert.Equal(502L, (await ReadSettingsAsync(savedFiles[2].Bytes))?.Seed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_WhenSeedsNullAndRequestSeedIsRandom_PreservesRandomSeed(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var response = CreateGenerationResponse(imageCount: 2, seeds: null);
+        var coordinator = CreateCoordinator(useIosCoordinator, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: -1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([-1L, -1L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(-1L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(-1L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_WhenBackendReturnsAllSeeds_UsesExactReturnedSeeds(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var response = CreateGenerationResponse(imageCount: 3, seeds: [10, 20, 30]);
+        var coordinator = CreateCoordinator(useIosCoordinator, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: 1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([10L, 20L, 30L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(10L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(20L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+        Assert.Equal(30L, (await ReadSettingsAsync(savedFiles[2].Bytes))?.Seed);
+    }
+
+    [Fact]
+    public void ResolveImageSeed_WhenIncrementWouldOverflowLongMaxValue_ReturnsBaseSeedWithoutOverflow()
+    {
+        // Arrange & Act
+        var fromReturnedSeed = GenerationTaskResultHelper.ResolveImageSeed([long.MaxValue], 0, responseImageIndex: 2, overallImageIndex: 2);
+        var fromRequestSeed = GenerationTaskResultHelper.ResolveImageSeed(null, long.MaxValue, responseImageIndex: 1, overallImageIndex: 1);
+
+        // Assert
+        Assert.Equal(long.MaxValue, fromReturnedSeed);
+        Assert.Equal(long.MaxValue, fromRequestSeed);
+    }
+
     private static IGenerationTaskCoordinator CreateCoordinator(
         bool useIosCoordinator,
-        IImageGenerationCoordinator imageGenerationCoordinator)
+        IImageGenerationCoordinator imageGenerationCoordinator,
+        List<(string FileName, byte[] Bytes)>? savedFiles = null)
     {
         var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.WriteFileToInternalStorageAsync(It.IsAny<string>(), It.IsAny<byte[]>()))
+            .ReturnsAsync((string fileName, byte[] bytes) =>
+            {
+                savedFiles?.Add((fileName, bytes));
+                return $"/cache/{fileName}";
+            });
+
         var imageService = new Mock<IImageService>();
 
         return useIosCoordinator
@@ -120,11 +263,53 @@ public class GenerationTaskCoordinatorTests
             : new GenerationTaskCoordinator(imageGenerationCoordinator, fileService.Object, imageService.Object);
     }
 
-    private static GenerationTaskRequest CreateRequest() => new()
+    private static IImageGenerationCoordinator CreateSingleResponseCoordinator(ApiResponse response)
     {
-        Settings = new PromptSettings(),
+        var mock = new Mock<IImageGenerationCoordinator>();
+        mock.Setup(c => c.SubmitImageRequestAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Returns((PromptSettings _, CancellationToken _) => SingleResponseStreamAsync(response));
+        return mock.Object;
+    }
+
+    private static GenerationTaskRequest CreateRequest(long seed = -1) => new()
+    {
+        Settings = new PromptSettings { Seed = seed },
         SanitizedPrompt = "test"
     };
+
+    private static ApiResponse CreateGenerationResponse(int imageCount, List<long>? seeds)
+    {
+        var pngBase64 = CreateTinyPngBase64();
+        return new ApiResponse
+        {
+            Progress = 1.0,
+            ResponseObject = new GenerationResponse
+            {
+                Images = Enumerable.Repeat(pngBase64, imageCount).ToList(),
+                Seeds = seeds
+            }
+        };
+    }
+
+    private static string CreateTinyPngBase64()
+    {
+        using var bitmap = new SKBitmap(1, 1);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        return Convert.ToBase64String(data.ToArray());
+    }
+
+    private static async Task<PromptSettings?> ReadSettingsAsync(byte[] pngBytes)
+    {
+        using var stream = new MemoryStream(pngBytes);
+        return await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
+    }
+
+    private static async IAsyncEnumerable<ApiResponse> SingleResponseStreamAsync(ApiResponse response)
+    {
+        await Task.CompletedTask;
+        yield return response;
+    }
 
     private static async IAsyncEnumerable<ApiResponse> WaitForCancellationStreamAsync(
         TaskCompletionSource<bool> started,
