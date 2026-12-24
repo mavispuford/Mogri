@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using LiteDB;
 using Mogri.Helpers;
@@ -11,156 +12,315 @@ using Microsoft.Maui.Storage;
 
 namespace Mogri.Services;
 
-public class HistoryService : IHistoryService
+/// <summary>
+/// Stores and reconciles generation history metadata in a synchronized LiteDB database.
+/// </summary>
+public class HistoryService : IHistoryService, IDisposable
 {
     private readonly string _dbPath;
+    private readonly string? _cacheDirectory;
     private readonly IFileService _fileService;
+    private readonly SemaphoreSlim _dbLock = new(1, 1);
+    private readonly SemaphoreSlim _initLock = new(1, 1);
+    private LiteDatabase? _database;
+    private bool _indexesEnsured;
     private const string CollectionName = "history";
 
-    public HistoryService(IFileService fileService, string? dbPath = null)
+    public HistoryService(IFileService fileService, string? dbPath = null, string? cacheDirectory = null)
     {
         _dbPath = dbPath ?? Path.Combine(FileSystem.AppDataDirectory, "history.db");
+        _cacheDirectory = cacheDirectory;
         _fileService = fileService;
     }
 
-    private LiteDatabase GetDatabase()
+    private LiteDatabase getDatabaseLocked()
     {
-        return new LiteDatabase(_dbPath);
+        return _database ??= new LiteDatabase(_dbPath);
     }
 
-    public async Task<bool> InitializeAsync()
+    private ILiteCollection<HistoryEntity> getCollectionLocked(LiteDatabase db)
     {
-        return await Task.Run(async () =>
+        var col = db.GetCollection<HistoryEntity>(CollectionName);
+        if (!_indexesEnsured)
         {
-            using var db = GetDatabase();
-            var col = db.GetCollection<HistoryEntity>(CollectionName);
-            bool hasChanges = false;
-
-            // Ensure indexes
             col.DropIndex(nameof(HistoryEntity.UserPrompt));
             col.EnsureIndex(x => x.ImageFileName);
             col.EnsureIndex(x => x.CreatedAt);
             col.EnsureIndex(x => x.IsHidden);
+            _indexesEnsured = true;
+        }
 
-            // Get all files from cache directory (source of truth)
-            var cacheDir = FileSystem.CacheDirectory;
-            if (!Directory.Exists(cacheDir))
-                return false;
+        return col;
+    }
 
-            // Use EnumerateFiles for lower memory footprint, though we still need to realize a list for comparison
-            // But projection helps.
-            var imageFiles = Directory.GetFiles(cacheDir, "*.png");
+    private async Task<T> executeWithDbLockAsync<T>(Func<LiteDatabase, T> operation)
+    {
+        await _dbLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => operation(getDatabaseLocked())).ConfigureAwait(false);
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+    }
 
-            // Files on disk map
-            var diskFilesMap = new Dictionary<string, FileInfo>();
-            foreach (var f in imageFiles)
+    private async Task executeWithDbLockAsync(Action<LiteDatabase> operation)
+    {
+        await _dbLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() => operation(getDatabaseLocked())).ConfigureAwait(false);
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+    }
+
+    public async Task<bool> InitializeAsync()
+    {
+        await _initLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // Phase 0: Scan cache directory outside the DB lock.
+            var (cacheDir, diskFilesMap) = await Task.Run(() =>
             {
-                if (!Path.GetFileName(f).StartsWith(Constants.ThumbnailPrefix))
+                var resolvedCacheDir = _cacheDirectory ?? FileSystem.CacheDirectory;
+                if (!Directory.Exists(resolvedCacheDir))
                 {
-                    diskFilesMap[f] = new FileInfo(f);
+                    return (resolvedCacheDir, (Dictionary<string, FileInfo>?)null);
                 }
-            }
 
-            // Projection - read only ImageFileName from DB to avoid loading full prompts/history into memory
-            // We map ImageFileName -> Id
-            var dbEntries = col.Query()
-                .Select(x => new { x.ImageFileName, x.Id })
-                .ToEnumerable()
-                .ToDictionary(x => x.ImageFileName, x => x.Id);
-
-            // 1. Prune: Remove DB entries that don't exist on disk
-            var toRemove = new List<ObjectId>();
-            foreach (var kvp in dbEntries)
-            {
-                if (!diskFilesMap.ContainsKey(kvp.Key))
+                var filesMap = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
+                foreach (var filePath in Directory.EnumerateFiles(resolvedCacheDir, "*.png"))
                 {
-                    toRemove.Add(kvp.Value);
-                }
-            }
-
-            if (toRemove.Count > 0)
-            {
-                hasChanges = true;
-                foreach (var id in toRemove)
-                {
-                    col.Delete(id);
-                }
-            }
-
-            // 2. Insert: Add new files to DB
-            foreach (var kvp in diskFilesMap)
-            {
-                var filePath = kvp.Key;
-                if (!dbEntries.ContainsKey(filePath))
-                {
-                    try
+                    var fileName = Path.GetFileName(filePath);
+                    if (!fileName.StartsWith(Constants.ThumbnailPrefix, StringComparison.Ordinal))
                     {
-                        var fileInfo = kvp.Value;
-                        // Avoid holding DB lock during IO
+                        filesMap[fileName] = new FileInfo(filePath);
                     }
-                    catch
+                }
+
+                return (resolvedCacheDir, filesMap);
+            }).ConfigureAwait(false);
+
+            if (diskFilesMap == null)
+            {
+                return false;
+            }
+
+            // Phase 1: Reconcile, deduplicate, migrate relative filenames, and prune inside DB lock.
+            var (hasChanges, missingFiles) = await executeWithDbLockAsync(db =>
+            {
+                var col = getCollectionLocked(db);
+                var rawRows = db.GetCollection(CollectionName)
+                    .Query()
+                    .Select("{ _id: $._id, ImageFileName: $.ImageFileName, ThumbnailFileName: $.ThumbnailFileName, IsHidden: $.IsHidden }")
+                    .ToList();
+
+                var toRemove = new List<ObjectId>();
+                var toMigrate = new List<(ObjectId Id, string ImageFileName, string ThumbnailFileName, bool IsHidden)>();
+                var knownFileNames = new HashSet<string>(StringComparer.Ordinal);
+                var groupedRows = new Dictionary<string, List<(ObjectId Id, string ImageFileName, string ThumbnailFileName, bool IsHidden)>>(StringComparer.Ordinal);
+
+                foreach (var row in rawRows)
+                {
+                    if (!row.TryGetValue("_id", out var idValue) || idValue.IsNull)
                     {
                         continue;
                     }
+
+                    var id = idValue.AsObjectId;
+                    var rawImageFileName = row.TryGetValue(nameof(HistoryEntity.ImageFileName), out var imageValue) && imageValue.IsString
+                        ? imageValue.AsString
+                        : string.Empty;
+                    var rawThumbnailFileName = row.TryGetValue(nameof(HistoryEntity.ThumbnailFileName), out var thumbnailValue) && thumbnailValue.IsString
+                        ? thumbnailValue.AsString
+                        : string.Empty;
+                    var isHidden = row.TryGetValue(nameof(HistoryEntity.IsHidden), out var hiddenValue) && hiddenValue.IsBoolean && hiddenValue.AsBoolean;
+
+                    var normalizedName = Path.GetFileName(rawImageFileName);
+                    if (string.IsNullOrWhiteSpace(normalizedName))
+                    {
+                        toRemove.Add(id);
+                        continue;
+                    }
+
+                    if (!groupedRows.TryGetValue(normalizedName, out var group))
+                    {
+                        group = new List<(ObjectId, string, string, bool)>();
+                        groupedRows[normalizedName] = group;
+                    }
+
+                    group.Add((id, rawImageFileName, rawThumbnailFileName, isHidden));
                 }
-            }
 
-            // Process insertions in batch to minimize DB lock time and ensure transaction safety
-            var newEntities = new List<HistoryEntity>();
-
-            foreach (var kvp in diskFilesMap)
-            {
-                var filePath = kvp.Key;
-                if (!dbEntries.ContainsKey(filePath))
+                foreach (var kvp in groupedRows)
                 {
+                    var normalizedName = kvp.Key;
+                    var group = kvp.Value;
+
+                    if (!diskFilesMap.ContainsKey(normalizedName))
+                    {
+                        foreach (var entry in group)
+                        {
+                            toRemove.Add(entry.Id);
+                        }
+                        continue;
+                    }
+
+                    knownFileNames.Add(normalizedName);
+                    // Fail closed: if any duplicate entry was hidden in Vault, keep it hidden.
+                    var effectiveIsHidden = group.Any(entry => entry.IsHidden);
+                    var expectedThumbnailName = Constants.ThumbnailPrefix + normalizedName;
+
+                    var survivor = group
+                        .OrderByDescending(entry => entry.IsHidden)
+                        .ThenByDescending(entry => string.Equals(entry.ImageFileName, normalizedName, StringComparison.Ordinal))
+                        .First();
+
+                    foreach (var entry in group)
+                    {
+                        if (entry.Id != survivor.Id)
+                        {
+                            toRemove.Add(entry.Id);
+                        }
+                    }
+
+                    if (!string.Equals(survivor.ImageFileName, normalizedName, StringComparison.Ordinal) ||
+                        !string.Equals(survivor.ThumbnailFileName, expectedThumbnailName, StringComparison.Ordinal) ||
+                        survivor.IsHidden != effectiveIsHidden)
+                    {
+                        toMigrate.Add((survivor.Id, normalizedName, expectedThumbnailName, effectiveIsHidden));
+                    }
+                }
+
+                var phaseChanges = false;
+                if (toRemove.Count > 0 || toMigrate.Count > 0)
+                {
+                    db.BeginTrans();
                     try
                     {
-                        var fileInfo = kvp.Value;
-                        string positive = "";
-                        string negative = "";
-
-                        var settings = await PngMetadataHelper.ReadSettingsAsync(filePath);
-                        if (settings != null)
+                        foreach (var id in toRemove)
                         {
-                            positive = settings.Prompt;
-                            negative = settings.NegativePrompt;
+                            col.Delete(id);
                         }
 
-                        var entity = new HistoryEntity
+                        foreach (var migration in toMigrate)
                         {
-                            Id = ObjectId.NewObjectId(),
-                            ImageFileName = filePath,
-                            ThumbnailFileName = Path.Combine(cacheDir, Constants.ThumbnailPrefix + fileInfo.Name), // Approximate, standard naming convention
-                            UserPrompt = positive,
-                            NegativePrompt = negative,
-                            CreatedAt = fileInfo.CreationTime
-                        };
-                        newEntities.Add(entity);
+                            var storedItem = col.FindById(migration.Id);
+                            if (storedItem == null)
+                            {
+                                continue;
+                            }
+
+                            storedItem.ImageFileName = migration.ImageFileName;
+                            storedItem.ThumbnailFileName = migration.ThumbnailFileName;
+                            storedItem.IsHidden = migration.IsHidden;
+                            col.Update(storedItem);
+                        }
+
+                        db.Commit();
+                        phaseChanges = true;
                     }
-                    catch (Exception ex)
+                    catch
                     {
-                        System.Diagnostics.Debug.WriteLine($"Failed to process history file {filePath}: {ex}");
+                        db.Rollback();
+                        throw;
                     }
+                }
+
+                var filesToRead = diskFilesMap
+                    .Where(kvp => !knownFileNames.Contains(kvp.Key))
+                    .ToList();
+
+                return (phaseChanges, filesToRead);
+            }).ConfigureAwait(false);
+
+            // Phase 2: Read PNG metadata outside the DB lock.
+            var newEntities = new List<HistoryEntity>();
+            foreach (var kvp in missingFiles)
+            {
+                var fileName = kvp.Key;
+                var fileInfo = kvp.Value;
+
+                try
+                {
+                    var positive = string.Empty;
+                    var negative = string.Empty;
+
+                    var settings = await PngMetadataHelper.ReadSettingsAsync(fileInfo.FullName).ConfigureAwait(false);
+                    if (settings != null)
+                    {
+                        positive = settings.Prompt;
+                        negative = settings.NegativePrompt;
+                    }
+
+                    newEntities.Add(new HistoryEntity
+                    {
+                        Id = ObjectId.NewObjectId(),
+                        ImageFileName = fileName,
+                        ThumbnailFileName = Constants.ThumbnailPrefix + fileName,
+                        UserPrompt = positive,
+                        NegativePrompt = negative,
+                        CreatedAt = fileInfo.CreationTime
+                    });
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Failed to process history file {fileInfo.FullName}: {ex}");
                 }
             }
 
+            // Phase 3: Insert new entities inside DB lock, skipping any deleted or inserted concurrently.
             if (newEntities.Count > 0)
             {
-                hasChanges = true;
-                col.InsertBulk(newEntities);
+                var insertedAny = await executeWithDbLockAsync(db =>
+                {
+                    var col = getCollectionLocked(db);
+                    var entitiesToInsert = newEntities
+                        .Where(entity => File.Exists(Path.Combine(cacheDir, entity.ImageFileName)) &&
+                                         !col.Exists(x => x.ImageFileName == entity.ImageFileName))
+                        .ToList();
+
+                    if (entitiesToInsert.Count == 0)
+                    {
+                        return false;
+                    }
+
+                    db.BeginTrans();
+                    try
+                    {
+                        col.InsertBulk(entitiesToInsert);
+                        db.Commit();
+                        return true;
+                    }
+                    catch
+                    {
+                        db.Rollback();
+                        throw;
+                    }
+                }).ConfigureAwait(false);
+
+                hasChanges |= insertedAny;
             }
 
             return hasChanges;
-        });
+        }
+        finally
+        {
+            _initLock.Release();
+        }
     }
 
     public Task<IEnumerable<HistoryEntity>> SearchAsync(string query, int skip, int take, bool isHidden = false)
     {
-        return Task.Run(() =>
+        return executeWithDbLockAsync(db =>
         {
-            using var db = GetDatabase();
-            var col = db.GetCollection<HistoryEntity>(CollectionName);
-            var result = Enumerable.Empty<HistoryEntity>();
+            var col = getCollectionLocked(db);
+            IEnumerable<HistoryEntity> result;
             var hiddenFilter = CreateHiddenFilter(isHidden);
 
             if (string.IsNullOrWhiteSpace(query))
@@ -211,7 +371,7 @@ public class HistoryService : IHistoryService
                     .Select(x => x.Item);
             }
 
-            // Materialize list before disposing DB
+            // Materialize list while holding DB lock
             return (IEnumerable<HistoryEntity>)result.ToList();
         });
     }
@@ -228,59 +388,123 @@ public class HistoryService : IHistoryService
 
     public Task SetItemsHiddenAsync(IEnumerable<HistoryEntity> items, bool isHidden)
     {
-        return Task.Run(() =>
+        if (items is null)
         {
-            using var db = GetDatabase();
-            var col = db.GetCollection<HistoryEntity>(CollectionName);
+            return Task.CompletedTask;
+        }
 
-            if (items is null)
+        var itemList = items.Where(item => item?.Id is not null).ToList();
+        if (itemList.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        return executeWithDbLockAsync(db =>
+        {
+            var col = getCollectionLocked(db);
+            var updatedItems = new List<HistoryEntity>();
+
+            db.BeginTrans();
+            try
             {
-                return;
+                foreach (var item in itemList)
+                {
+                    var storedItem = col.FindById(item.Id);
+                    if (storedItem is null)
+                    {
+                        continue;
+                    }
+
+                    storedItem.IsHidden = isHidden;
+                    col.Update(storedItem);
+                    updatedItems.Add(item);
+                }
+
+                db.Commit();
+            }
+            catch
+            {
+                db.Rollback();
+                throw;
             }
 
-            foreach (var item in items)
+            foreach (var item in updatedItems)
             {
-                if (item is null || item.Id is null)
-                {
-                    continue;
-                }
-
                 item.IsHidden = isHidden;
-                var storedItem = col.FindById(item.Id);
-                if (storedItem is null)
-                {
-                    continue;
-                }
-
-                storedItem.IsHidden = isHidden;
-                col.Update(storedItem);
             }
         });
     }
 
     public async Task DeleteItemsAsync(IEnumerable<HistoryEntity> items)
     {
-        // Delete files first
-        foreach (var item in items)
+        if (items is null)
+        {
+            return;
+        }
+
+        var itemList = items.Where(item => item is not null).ToList();
+        if (itemList.Count == 0)
+        {
+            return;
+        }
+
+        // Delete files first outside DB lock
+        foreach (var item in itemList)
         {
             if (_fileService != null)
             {
-                await _fileService.DeleteFileFromInternalStorageAsync(item.ImageFileName);
-                await _fileService.DeleteFileFromInternalStorageAsync(item.ThumbnailFileName);
+                if (!string.IsNullOrWhiteSpace(item.ImageFileName))
+                {
+                    await _fileService.DeleteFileFromInternalStorageAsync(item.ImageFileName).ConfigureAwait(false);
+                }
+
+                if (!string.IsNullOrWhiteSpace(item.ThumbnailFileName))
+                {
+                    await _fileService.DeleteFileFromInternalStorageAsync(item.ThumbnailFileName).ConfigureAwait(false);
+                }
             }
         }
 
-        // Then delete from DB (offload to thread pool as LiteDB is sync)
-        await Task.Run(() =>
+        // Then delete from DB inside a single transaction
+        await executeWithDbLockAsync(db =>
         {
-            using var db = GetDatabase();
-            var col = db.GetCollection<HistoryEntity>(CollectionName);
+            var col = getCollectionLocked(db);
 
-            foreach (var item in items)
+            db.BeginTrans();
+            try
             {
-                col.Delete(item.Id);
+                foreach (var item in itemList)
+                {
+                    if (item.Id is not null)
+                    {
+                        col.Delete(item.Id);
+                    }
+                }
+
+                db.Commit();
             }
-        });
+            catch
+            {
+                db.Rollback();
+                throw;
+            }
+        }).ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        // Keep semaphores alive so Android Activity recreation in the same process can reopen the DB safely.
+        _dbLock.Wait();
+        try
+        {
+            _database?.Dispose();
+            _database = null;
+            _indexesEnsured = false;
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
     }
 
     private bool IsWholeWordMatch(string text, string lowerQuery)

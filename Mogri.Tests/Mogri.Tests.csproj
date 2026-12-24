@@ -43,10 +43,13 @@
     <Compile Include="..\Mogri\Interfaces\Coordinators\IImageGenerationCoordinator.cs" Link="Shared\Interfaces\Coordinators\IImageGenerationCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ILoadingCoordinator.cs" Link="Shared\Interfaces\Coordinators\ILoadingCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\IPresetService.cs" Link="Shared\Interfaces\Services\IPresetService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IPromptStyleService.cs" Link="Shared\Interfaces\Services\IPromptStyleService.cs" />
+    <Compile Include="..\Mogri\Models\PromptStyleEntity.cs" Link="Shared\Models\PromptStyleEntity.cs" />
     <Compile Include="..\Mogri\Services\BackendConnectionSettingsService.cs" Link="Shared\Services\BackendConnectionSettingsService.cs" />
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" Link="Shared\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" />
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
     <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />
+    <Compile Include="..\Mogri\Services\PromptStyleService.cs" Link="Shared\Services\PromptStyleService.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasWorkflowCoordinator.cs" Link="Shared\Coordinators\CanvasWorkflowCoordinator.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationImageStateChangedEventArgs.cs" Link="Shared\Models\CanvasSegmentationImageStateChangedEventArgs.cs" />
     <Compile Include="..\Mogri\Models\CanvasSegmentationInvertRequest.cs" Link="Shared\Models\CanvasSegmentationInvertRequest.cs" />
