@@ -13,7 +13,7 @@ This page describes the ComfyUI-specific setup, supported features, resource dis
 
 For the network configuration details on the ComfyUI side, see the [ComfyUI LAN guide](https://comfyui-wiki.com/en/faq/how-to-access-comfyui-on-lan).
 
-Mogri can also send an optional custom authentication header to a local ComfyUI server. Comfy Cloud uses the API key configured for the Comfy Cloud backend. Connection settings are saved per backend, and sensitive credentials (custom auth header values and Comfy Cloud API keys) are stored in platform secure storage and isolated to their respective backend.
+Mogri can also send an optional custom authentication header to a local ComfyUI server (applied to both HTTP and WebSocket connections). Comfy Cloud uses the API key configured for the Comfy Cloud backend. Connection settings, model type, and selected model preferences are stored separately per backend (ComfyUI vs Comfy Cloud), and sensitive credentials (custom auth header values and Comfy Cloud API keys) are stored in platform secure storage and isolated to their respective backend.
 
 ## Supported Workflows
 
@@ -24,7 +24,9 @@ Mogri generates the following ComfyUI workflows:
 | Text to image | Loads the selected checkpoint or diffusion model, encodes the positive and negative prompts, samples a new latent image, decodes it, and saves the result. |
 | Image to image | Uploads the source image, encodes it with the selected VAE, and uses the denoising strength during sampling. |
 | Inpainting | Uploads the source image and mask, applies the mask to the encoded latent, and samples only the masked region. A configured mask blur is applied before upload. |
-| Zero-denoise source | When an uploaded source image has denoising strength set to `0`, Mogri skips diffusion and saves the source image directly. This also applies to an inpainting request; the mask is not used because no diffusion pass occurs. |
+| Zero-denoise source | When an uploaded source image has denoising strength set to `0`, Mogri skips diffusion and saves a single direct-source image (ignoring batch count and batch size). This also applies to an inpainting request; the mask is not used because no diffusion pass occurs. |
+
+**Batch handling:** `BatchCount` submits sequential workflow iterations over a reused WebSocket connection (reusing any uploaded source/mask images) and reports combined progress across all batches. Fixed seeds increment per batch iteration while random seeds (`-1`) generate a fresh seed per batch. `BatchSize` sets `EmptyLatentImage.batch_size` for text-to-image workflows and inserts a `RepeatLatentBatch` node for image-to-image and inpainting workflows when `BatchSize > 1`.
 
 Normal generation requests use ComfyUI's `SaveImage` node, so generated output continues through Mogri's existing progress, cancellation, and image-download flow.
 
@@ -110,7 +112,7 @@ For a local ComfyUI request, Mogri:
 2. Uploads source images and masks through `/api/upload/image` when needed.
 3. Submits the generated workflow to `/api/prompt`.
 4. Listens for progress and completion through ComfyUI's WebSocket endpoint.
-5. Downloads `SaveImage` output through `/api/view` and returns it to the app.
+5. Downloads `SaveImage` output through `/api/view` (URL-encoding `filename`, `subfolder`, and `type`) and returns it to the app.
 
 Cancellation is sent through ComfyUI's interrupt endpoint. The workflow still ends in `SaveImage`, including when native upscaling is enabled, so upscaled results use the same output-download path as other generations.
 

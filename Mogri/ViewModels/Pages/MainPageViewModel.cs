@@ -396,7 +396,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 return;
             }
 
-            for (var i = 0; i < settings.BatchCount * settings.BatchSize; i++)
+            var expectedImageCount = settings.GetExpectedImageCount(_stableDiffusionService.Capabilities);
+            for (var i = 0; i < expectedImageCount; i++)
             {
                 var resultItem = _serviceProvider.GetService<IResultItemViewModel>();
                 if (resultItem == null)
@@ -448,7 +449,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             var request = new GenerationTaskRequest
             {
                 Settings = settings,
-                TotalExpectedImages = settings.BatchCount * settings.BatchSize,
+                TotalExpectedImages = expectedImageCount,
                 SanitizedPrompt = sanitizedPrompt[..length]
             };
 

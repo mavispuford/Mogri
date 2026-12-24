@@ -61,6 +61,21 @@ public record BackendCapabilities
     /// </summary>
     public bool SupportsTextEncoders { get; init; }
 
+    /// <summary>
+    /// Gets whether the backend supports generating multiple sequential batches (<c>BatchCount</c>).
+    /// </summary>
+    public bool SupportsBatchCount { get; init; }
+
+    /// <summary>
+    /// Gets whether the backend supports generating multiple images per batch (<c>BatchSize</c>) for img2img and inpainting.
+    /// </summary>
+    public bool SupportsImg2ImgBatchSize { get; init; }
+
+    /// <summary>
+    /// Gets whether img2img/inpaint requests with zero denoising strength return a single direct-source image.
+    /// </summary>
+    public bool UsesDirectSourceOnZeroDenoise { get; init; }
+
     public static BackendCapabilities None => new();
 
     public static BackendCapabilities Full => new()
@@ -75,6 +90,8 @@ public record BackendCapabilities
         SupportsLoras = true,
         SupportsSchedulers = true,
         SupportsVaes = true,
-        SupportsTextEncoders = true
+        SupportsTextEncoders = true,
+        SupportsBatchCount = true,
+        SupportsImg2ImgBatchSize = true
     };
 }

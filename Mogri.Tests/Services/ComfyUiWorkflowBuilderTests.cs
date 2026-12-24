@@ -350,6 +350,147 @@ public class ComfyUiWorkflowBuilderTests
         Assert.Equal("VAELoader", GetClassType(workflow, "3"));
     }
 
+    [Theory]
+    [InlineData(ModelType.SD15)]
+    [InlineData(ModelType.SDXL)]
+    public void BuildTextToImageWorkflow_StandardModelWithSingleLora_ChainsLoraClipOutputToTextEncoders(ModelType modelType)
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.ModelType = modelType;
+        settings.Loras.Add(CreateLora("style.safetensors", 0.75));
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(settings);
+
+        // Assert
+        Assert.Equal("LoraLoader", GetClassType(workflow, "2"));
+        Assert.Equal(new object[] { "1", 0 }, GetInput(workflow, "2", "model"));
+        Assert.Equal(new object[] { "1", 1 }, GetInput(workflow, "2", "clip"));
+        Assert.Equal(0.75, GetInput(workflow, "2", "strength_clip"));
+        Assert.Equal("CLIPTextEncode", GetClassType(workflow, "3"));
+        Assert.Equal(new object[] { "2", 1 }, GetInput(workflow, "3", "clip"));
+        Assert.Equal("CLIPTextEncode", GetClassType(workflow, "4"));
+        Assert.Equal(new object[] { "2", 1 }, GetInput(workflow, "4", "clip"));
+        Assert.Equal(new object[] { "2", 0 }, GetInput(workflow, "6", "model"));
+    }
+
+    [Fact]
+    public void BuildTextToImageWorkflow_StandardModelWithMultipleLoras_ChainsModelAndClipSequentially()
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.Loras.Add(CreateLora("first.safetensors", 0.6));
+        settings.Loras.Add(CreateLora("second.safetensors", 0.9));
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(settings);
+
+        // Assert
+        Assert.Equal("LoraLoader", GetClassType(workflow, "2"));
+        Assert.Equal(new object[] { "1", 0 }, GetInput(workflow, "2", "model"));
+        Assert.Equal(new object[] { "1", 1 }, GetInput(workflow, "2", "clip"));
+        Assert.Equal("LoraLoader", GetClassType(workflow, "3"));
+        Assert.Equal(new object[] { "2", 0 }, GetInput(workflow, "3", "model"));
+        Assert.Equal(new object[] { "2", 1 }, GetInput(workflow, "3", "clip"));
+        Assert.Equal("CLIPTextEncode", GetClassType(workflow, "4"));
+        Assert.Equal(new object[] { "3", 1 }, GetInput(workflow, "4", "clip"));
+        Assert.Equal("CLIPTextEncode", GetClassType(workflow, "5"));
+        Assert.Equal(new object[] { "3", 1 }, GetInput(workflow, "5", "clip"));
+        Assert.Equal(new object[] { "3", 0 }, GetInput(workflow, "7", "model"));
+    }
+
+    [Fact]
+    public void BuildImageToImageWorkflow_WithBatchSizeGreaterThanOne_InsertsRepeatLatentBatch()
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.DenoisingStrength = 0.6;
+        settings.BatchSize = 3;
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildImageToImageWorkflow(settings, "source.png");
+
+        // Assert
+        Assert.Equal("VAEEncode", GetClassType(workflow, "5"));
+        Assert.Equal("RepeatLatentBatch", GetClassType(workflow, "6"));
+        Assert.Equal(new object[] { "5", 0 }, GetInput(workflow, "6", "samples"));
+        Assert.Equal(3, GetInput(workflow, "6", "amount"));
+        Assert.Equal("KSampler", GetClassType(workflow, "7"));
+        Assert.Equal(new object[] { "6", 0 }, GetInput(workflow, "7", "latent_image"));
+    }
+
+    [Fact]
+    public void BuildImageToImageWorkflow_WithBatchSizeOne_OmitsRepeatLatentBatch()
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.DenoisingStrength = 0.6;
+        settings.BatchSize = 1;
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildImageToImageWorkflow(settings, "source.png");
+
+        // Assert
+        Assert.False(ContainsClassType(workflow, "RepeatLatentBatch"));
+        Assert.Equal("KSampler", GetClassType(workflow, "6"));
+        Assert.Equal(new object[] { "5", 0 }, GetInput(workflow, "6", "latent_image"));
+    }
+
+    [Fact]
+    public void BuildInpaintingWorkflow_WithBatchSizeGreaterThanOne_InsertsRepeatLatentBatchAfterNoiseMask()
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.DenoisingStrength = 0.6;
+        settings.BatchSize = 4;
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildInpaintingWorkflow(settings, "source.png", "mask.png");
+
+        // Assert
+        Assert.Equal("SetLatentNoiseMask", GetClassType(workflow, "8"));
+        Assert.Equal("RepeatLatentBatch", GetClassType(workflow, "9"));
+        Assert.Equal(new object[] { "8", 0 }, GetInput(workflow, "9", "samples"));
+        Assert.Equal(4, GetInput(workflow, "9", "amount"));
+        Assert.Equal("KSampler", GetClassType(workflow, "10"));
+        Assert.Equal(new object[] { "9", 0 }, GetInput(workflow, "10", "latent_image"));
+    }
+
+    [Fact]
+    public void BuildInpaintingWorkflow_WithBatchSizeOne_OmitsRepeatLatentBatch()
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.DenoisingStrength = 0.6;
+        settings.BatchSize = 1;
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildInpaintingWorkflow(settings, "source.png", "mask.png");
+
+        // Assert
+        Assert.False(ContainsClassType(workflow, "RepeatLatentBatch"));
+        Assert.Equal("KSampler", GetClassType(workflow, "9"));
+        Assert.Equal(new object[] { "8", 0 }, GetInput(workflow, "9", "latent_image"));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-2)]
+    public void BuildTextToImageWorkflow_WithNonPositiveBatchSize_ClampsToOne(int batchSize)
+    {
+        // Arrange
+        var settings = CreateStandardSettings();
+        settings.BatchSize = batchSize;
+
+        // Act
+        var (workflow, _) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(settings);
+
+        // Assert
+        Assert.Equal("EmptyLatentImage", GetClassType(workflow, "4"));
+        Assert.Equal(1, GetInput(workflow, "4", "batch_size"));
+    }
+
     private static PromptSettings CreateKreaSettings(string modelKey)
     {
         return new PromptSettings

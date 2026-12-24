@@ -220,6 +220,22 @@ public class PromptSettings
         }
     }
 
+    /// <summary>
+    /// Returns the number of output images the active backend is expected to produce for these settings.
+    /// </summary>
+    public int GetExpectedImageCount(BackendCapabilities? capabilities)
+    {
+        var hasInitImage = !string.IsNullOrWhiteSpace(InitImage);
+        if (hasInitImage && DenoisingStrength <= 0 && capabilities?.UsesDirectSourceOnZeroDenoise == true)
+        {
+            return 1;
+        }
+
+        var effectiveBatchCount = capabilities?.SupportsBatchCount == false ? 1 : Math.Max(1, BatchCount);
+        var effectiveBatchSize = hasInitImage && capabilities?.SupportsImg2ImgBatchSize == false ? 1 : Math.Max(1, BatchSize);
+        return effectiveBatchCount * effectiveBatchSize;
+    }
+
     public PromptSettings Clone()
     {
         return new PromptSettings

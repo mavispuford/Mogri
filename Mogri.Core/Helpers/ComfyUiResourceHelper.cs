@@ -95,6 +95,53 @@ public static class ComfyUiResourceHelper
     }
 
     /// <summary>
+    /// Builds a properly URL-encoded ComfyUI <c>/api/view</c> endpoint URL for an output image.
+    /// </summary>
+    public static string BuildViewImageEndpoint(string filename, string? subfolder = null, string? type = null)
+    {
+        var escapedFilename = Uri.EscapeDataString(filename ?? string.Empty);
+        var resolvedType = string.IsNullOrWhiteSpace(type) ? "output" : type;
+        var escapedType = Uri.EscapeDataString(resolvedType);
+
+        if (!string.IsNullOrEmpty(subfolder))
+        {
+            var escapedSubfolder = Uri.EscapeDataString(subfolder);
+            return $"/api/view?filename={escapedFilename}&subfolder={escapedSubfolder}&type={escapedType}";
+        }
+
+        return $"/api/view?filename={escapedFilename}&type={escapedType}";
+    }
+
+    /// <summary>
+    /// Builds a properly URL-encoded ComfyUI <c>/api/view</c> endpoint URL for the specified output image reference.
+    /// </summary>
+    public static string BuildViewImageEndpoint(Models.ComfyUiOutputImage image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        return BuildViewImageEndpoint(image.Filename, image.Subfolder, image.Type);
+    }
+
+    /// <summary>
+    /// Returns the preference key used to persist the active model type for the specified Comfy backend.
+    /// </summary>
+    public static string GetModelTypePreferenceKey(bool isComfyCloud)
+    {
+        return isComfyCloud
+            ? Constants.PreferenceKeys.ComfyCloudModelType
+            : Constants.PreferenceKeys.ComfyUiModelType;
+    }
+
+    /// <summary>
+    /// Returns the preference key used to persist the selected model key for the specified Comfy backend.
+    /// </summary>
+    public static string GetSelectedModelPreferenceKey(bool isComfyCloud)
+    {
+        return isComfyCloud
+            ? Constants.PreferenceKeys.ComfyCloudSelectedModel
+            : Constants.PreferenceKeys.ComfyUiSelectedModel;
+    }
+
+    /// <summary>
     /// Parses a LoRA base model from ComfyUI metadata JSON, falling back to path or filename hints.
     /// </summary>
     public static LoraBaseModel ParseLoraBaseModel(string? metadataJson, string loraName)

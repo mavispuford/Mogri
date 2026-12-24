@@ -222,6 +222,158 @@ public class PromptSettingsTests
         Assert.Null(settings.DistilledCfgScale);
     }
 
+    [Fact]
+    public void GetExpectedImageCount_WithFullCapabilities_ReturnsBatchCountTimesBatchSize()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            BatchCount = 3,
+            BatchSize = 2
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(BackendCapabilities.Full);
+
+        // Assert
+        Assert.Equal(6, result);
+    }
+
+    [Fact]
+    public void GetExpectedImageCount_WithNullCapabilities_ReturnsBatchCountTimesBatchSize()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            BatchCount = 2,
+            BatchSize = 4
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(null);
+
+        // Assert
+        Assert.Equal(8, result);
+    }
+
+    [Fact]
+    public void GetExpectedImageCount_WhenBatchCountUnsupported_ClampsBatchCountToOne()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            BatchCount = 4,
+            BatchSize = 3
+        };
+        var capabilities = new BackendCapabilities
+        {
+            SupportsBatchCount = false,
+            SupportsImg2ImgBatchSize = true
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(capabilities);
+
+        // Assert
+        Assert.Equal(3, result);
+    }
+
+    [Fact]
+    public void GetExpectedImageCount_Img2ImgWhenImg2ImgBatchSizeUnsupported_ClampsBatchSizeToOne()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            InitImage = "source.png",
+            DenoisingStrength = 0.5,
+            BatchCount = 3,
+            BatchSize = 4
+        };
+        var capabilities = new BackendCapabilities
+        {
+            SupportsBatchCount = true,
+            SupportsImg2ImgBatchSize = false
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(capabilities);
+
+        // Assert
+        Assert.Equal(3, result);
+    }
+
+    [Fact]
+    public void GetExpectedImageCount_Txt2ImgWhenImg2ImgBatchSizeUnsupported_StillMultipliesBatchSize()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            BatchCount = 3,
+            BatchSize = 4
+        };
+        var capabilities = new BackendCapabilities
+        {
+            SupportsBatchCount = true,
+            SupportsImg2ImgBatchSize = false
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(capabilities);
+
+        // Assert
+        Assert.Equal(12, result);
+    }
+
+    [Fact]
+    public void GetExpectedImageCount_ZeroDenoiseImg2ImgWithDirectSource_ReturnsOne()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            InitImage = "source.png",
+            DenoisingStrength = 0,
+            BatchCount = 3,
+            BatchSize = 4
+        };
+        var capabilities = new BackendCapabilities
+        {
+            SupportsBatchCount = true,
+            SupportsImg2ImgBatchSize = true,
+            UsesDirectSourceOnZeroDenoise = true
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(capabilities);
+
+        // Assert
+        Assert.Equal(1, result);
+    }
+
+    [Fact]
+    public void GetExpectedImageCount_ZeroDenoiseImg2ImgWithoutDirectSource_ReturnsBatchProduct()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            InitImage = "source.png",
+            DenoisingStrength = 0,
+            BatchCount = 3,
+            BatchSize = 4
+        };
+        var capabilities = new BackendCapabilities
+        {
+            SupportsBatchCount = true,
+            SupportsImg2ImgBatchSize = true,
+            UsesDirectSourceOnZeroDenoise = false
+        };
+
+        // Act
+        var result = settings.GetExpectedImageCount(capabilities);
+
+        // Assert
+        Assert.Equal(12, result);
+    }
+
     private static PromptSettings CreatePopulatedPromptSettings()
     {
         return new PromptSettings

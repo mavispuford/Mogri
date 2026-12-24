@@ -6,8 +6,6 @@ namespace Mogri.Services.ComfyUi;
 
 public static class ComfyUiWorkflowBuilder
 {
-    private static readonly Random Random = new();
-
     public static (Dictionary<string, object> Workflow, long Seed) BuildTextToImageWorkflow(
         PromptSettings settings,
         IReadOnlyCollection<string>? diffusionModels = null)
@@ -160,6 +158,7 @@ public static class ComfyUiWorkflowBuilder
                     loraInputs["strength_clip"] = lora.Strength;
                     loraInputs["clip"] = new object[] { currentClipOutput[0], currentClipOutput[1] };
                     AddNode(workflow, loraNodeId, "LoraLoader", loraInputs);
+                    currentClipOutput = new object[] { loraNodeId, 1 };
                 }
                 
                 currentModelOutput = new object[] { loraNodeId, 0 };
@@ -216,6 +215,7 @@ public static class ComfyUiWorkflowBuilder
 
         // Latent Source
         string latentNodeId;
+        var batchSize = Math.Max(1, settings.BatchSize);
         
         if (mode == "txt2img")
         {
@@ -224,7 +224,7 @@ public static class ComfyUiWorkflowBuilder
              {
                  ["width"] = (int)settings.Width, 
                  ["height"] = (int)settings.Height,
-                 ["batch_size"] = settings.BatchSize
+                 ["batch_size"] = batchSize
              });
              nodeIdCounter++;
         }
@@ -281,11 +281,23 @@ public static class ComfyUiWorkflowBuilder
                 });
             }
             nodeIdCounter++;
+
+            if (batchSize > 1)
+            {
+                var repeatLatentNodeId = nodeIdCounter.ToString();
+                AddNode(workflow, repeatLatentNodeId, "RepeatLatentBatch", new Dictionary<string, object>
+                {
+                    ["samples"] = new object[] { latentNodeId, 0 },
+                    ["amount"] = batchSize
+                });
+                latentNodeId = repeatLatentNodeId;
+                nodeIdCounter++;
+            }
         }
 
         // KSampler
         var kSamplerNodeId = nodeIdCounter.ToString();
-        long seed = settings.Seed == -1 ? Random.NextInt64(0, long.MaxValue) : (long)settings.Seed;
+        long seed = settings.Seed == -1 ? Random.Shared.NextInt64(0, long.MaxValue) : (long)settings.Seed;
         var denoise = mode == "txt2img" ? 1.0f : Math.Min(Math.Max((float)settings.DenoisingStrength, 0.01f), 1.0f);
         
         AddNode(workflow, kSamplerNodeId, "KSampler", new Dictionary<string, object>

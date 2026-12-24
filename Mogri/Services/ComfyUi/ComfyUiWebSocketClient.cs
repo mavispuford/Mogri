@@ -1,47 +1,52 @@
 using System.Net.WebSockets;
 using System.Text;
+using Mogri.Helpers;
 using Mogri.Models;
 using Newtonsoft.Json.Linq;
 
 namespace Mogri.Services.ComfyUi;
 
+/// <summary>
+/// Manages WebSocket connections to ComfyUI / Comfy Cloud and streams prompt progress, previews, and execution outputs.
+/// </summary>
 public class ComfyUiWebSocketClient
 {
     private readonly string _baseUrl;
     private readonly string _clientId;
     private readonly string? _apiKey;
+    private readonly string? _authHeaderName;
+    private readonly string? _authHeaderValue;
     private ClientWebSocket? _ws;
 
-    public ComfyUiWebSocketClient(string baseUrl, string clientId, string? apiKey = null)
+    public ComfyUiWebSocketClient(
+        string baseUrl,
+        string clientId,
+        string? apiKey = null,
+        string? authHeaderName = null,
+        string? authHeaderValue = null)
     {
-        _baseUrl = baseUrl.Replace("https://", "wss://").Replace("http://", "ws://").TrimEnd('/');
+        _baseUrl = baseUrl;
         _clientId = clientId;
         _apiKey = apiKey;
+        _authHeaderName = authHeaderName;
+        _authHeaderValue = authHeaderValue;
     }
 
     public async Task ConnectAsync(CancellationToken cancellationToken)
     {
         if (_ws != null && _ws.State == WebSocketState.Open) return;
 
+        _ws?.Dispose();
         _ws = new ClientWebSocket();
-        
-        if (!string.IsNullOrEmpty(_apiKey))
+
+        var authHeader = ComfyUiWebSocketHelper.GetWebSocketAuthHeader(_apiKey, _authHeaderName, _authHeaderValue);
+        if (authHeader.HasValue)
         {
-            _ws.Options.SetRequestHeader("X-API-Key", _apiKey);
+            _ws.Options.SetRequestHeader(authHeader.Value.Name, authHeader.Value.Value);
         }
 
-        var uriBuilder = new UriBuilder($"{_baseUrl}/ws");
-        var query = $"clientId={_clientId}";
-        uriBuilder.Query = query;
-
-        try
-        {
-            await _ws.ConnectAsync(uriBuilder.Uri, cancellationToken);
-        }
-        catch
-        {
-             throw; 
-        }
+        var wsUri = ComfyUiWebSocketHelper.BuildWebSocketUri(_baseUrl, _clientId);
+        await _ws.ConnectAsync(wsUri, cancellationToken);
     }
 
     public async IAsyncEnumerable<ApiResponse> ListenForPromptAsync(string promptId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
@@ -53,7 +58,8 @@ public class ComfyUiWebSocketClient
         }
 
         var buffer = new byte[1024 * 1024]; // 1MB buffer
-        var outputImages = new List<string>();
+        var outputImages = new List<ComfyUiOutputImage>();
+        var lastProgress = 0.0;
 
         while (_ws != null && _ws.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
         {
@@ -108,15 +114,14 @@ public class ComfyUiWebSocketClient
                 if (type == "status")
                 {
                     // Global status, containing queue size etc. Not specific to prompt.
-                    // Could use for "waiting" state?
                     var status = data?["status"] as JObject;
                     var execInfo = status?["exec_info"] as JObject;
                     var queueRemaining = execInfo?["queue_remaining"]?.Value<int>() ?? 0;
                     
                     yield return new ApiResponse 
                     { 
-                        ResponseObject = new ProgressResponse { Progress = 0, EtaRelative = queueRemaining },
-                        Progress = 0
+                        ResponseObject = new ProgressResponse { Progress = lastProgress, EtaRelative = queueRemaining },
+                        Progress = lastProgress
                     };
                     continue;
                 }
@@ -128,10 +133,11 @@ public class ComfyUiWebSocketClient
                     var msgPromptId = data?["prompt_id"]?.ToString();
                     if (msgPromptId == promptId)
                     {
+                        lastProgress = Math.Max(lastProgress, 0.01);
                         yield return new ApiResponse 
                         { 
-                            ResponseObject = new ProgressResponse { Progress = 0.01 },
-                            Progress = 0.01 
+                            ResponseObject = new ProgressResponse { Progress = lastProgress },
+                            Progress = lastProgress 
                         };
                     }
                 }
@@ -141,14 +147,16 @@ public class ComfyUiWebSocketClient
                     if (msgPromptId == promptId)
                     {
                         var value = data?["value"]?.Value<double>() ?? 0;
-                        var max = data?["max"]?.Value<double>() ?? 1;
-                        var progress = Math.Min(value / max, 0.99);
-
-                        yield return new ApiResponse 
-                        { 
-                            ResponseObject = new ProgressResponse { Progress = progress },
-                            Progress = progress 
-                        };
+                        var max = data?["max"]?.Value<double>() ?? 0;
+                        if (ComfyUiWebSocketHelper.TryCalculateProgress(value, max, out var progress))
+                        {
+                            lastProgress = progress;
+                            yield return new ApiResponse 
+                            { 
+                                ResponseObject = new ProgressResponse { Progress = progress },
+                                Progress = progress 
+                            };
+                        }
                     }
                 }
                 else if (type == "executing")
@@ -161,9 +169,10 @@ public class ComfyUiWebSocketClient
                         if (string.IsNullOrEmpty(node))
                         {
                             // Execution finished!
+                            lastProgress = 1.0;
                             yield return new ApiResponse 
                             { 
-                                ResponseObject = new GenerationResponse { Images = outputImages },
+                                ResponseObject = new ComfyUiExecutionOutput(outputImages),
                                 Progress = 1.0 
                             };
                             yield break; // Done
@@ -185,11 +194,11 @@ public class ComfyUiWebSocketClient
                                 foreach (var img in images)
                                 {
                                     var filename = img["filename"]?.ToString();
-                                    // Store full info if needed, but for now filename
-                                    // We might need "subfolder" and "type" too for retrieval
                                     if (!string.IsNullOrEmpty(filename))
                                     {
-                                        outputImages.Add(filename);
+                                        var subfolder = img["subfolder"]?.ToString() ?? string.Empty;
+                                        var imageType = img["type"]?.ToString() ?? "output";
+                                        outputImages.Add(new ComfyUiOutputImage(filename, subfolder, imageType));
                                     }
                                 }
                             }
@@ -206,23 +215,21 @@ public class ComfyUiWebSocketClient
                          throw new Exception($"ComfyUI Error: {exMsg}");
                     }
                 }
-                 else if (type == "execution_interrupted")
+                else if (type == "execution_interrupted")
                 {
                     var msgPromptId = data?["prompt_id"]?.ToString();
                     if (msgPromptId == promptId)
                     {
-                        // Yield partial results or just stop
-                         yield return new ApiResponse 
+                        yield return new ApiResponse 
                         { 
-                            ResponseObject = new ProgressResponse { IsInterrupted = true },
-                            Progress = 0 
+                            ResponseObject = new ProgressResponse { IsInterrupted = true, Progress = lastProgress },
+                            Progress = lastProgress 
                         };
-                        // Should probably yield whatever images we have if any?
-                        if (outputImages.Any())
+                        if (outputImages.Count > 0)
                         {
                             yield return new ApiResponse 
                             { 
-                                ResponseObject = new GenerationResponse { Images = outputImages },
+                                ResponseObject = new ComfyUiExecutionOutput(outputImages),
                                 Progress = 1.0 
                             };
                         }
@@ -232,50 +239,18 @@ public class ComfyUiWebSocketClient
             }
             else if (result.MessageType == WebSocketMessageType.Binary)
             {
-                // Binary preview image
-                // Format: 4 bytes event type (integer), followed by image data
-                // Event type 1 = PREVIEW_IMAGE
-                
                 var bytes = memoryStream.ToArray();
-                if (bytes.Length > 8) // Header check
+                if (ComfyUiWebSocketHelper.TryExtractBinaryPreviewImage(bytes, out var base64))
                 {
-                     // First 4 bytes are big-endian integer for type
-                     // But offset might be different (8 bytes prefix in some docs?)
-                     // "Binary messages start with a 4-byte big-endian unsigned integer indicating the type of the binary message."
-                     // 1: PREVIEW_IMAGE
-                     // 2: UNCOMPRESSED_PREVIEW_IMAGE
-                     
-                     // Read first 4 bytes
-                     int type = (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
-                     
-                     if (type == 1) // PREVIEW_IMAGE (JPEG)
-                     {
-                         // Image data starts at offset 8? Or 4?
-                         // "The visible binary message is: 4 bytes (type) + ... image data"
-                         // Actually typically it's type (4) + image_type (4)? No, just type + data usually.
-                         // Let's assume offset 4 or 8.
-                         // But wait, the preview image also contains metadata?
-                         // ComfyUI JS client: 
-                         // const view = new DataView(event.data.slice(0, 4));
-                         // const type = view.getUint32(0);
-                         
-                         // If type === 1:
-                         // const imageBlob = new Blob([event.data.slice(8)], { type: 'image/jpeg' });
-                         // So offset is 8.
-                         
-                         var imageData = new byte[bytes.Length - 8];
-                         Array.Copy(bytes, 8, imageData, 0, imageData.Length);
-                         var base64 = Convert.ToBase64String(imageData);
-                         
-                         yield return new ApiResponse
-                         {
-                             ResponseObject = new ProgressResponse 
-                             { 
-                                 Progress = 0, // Keep last progress? or just update image
-                                 CurrentImage = base64 
-                             }
-                         };
-                     }
+                    yield return new ApiResponse
+                    {
+                        ResponseObject = new ProgressResponse 
+                        { 
+                            Progress = lastProgress,
+                            CurrentImage = base64 
+                        },
+                        Progress = lastProgress
+                    };
                 }
             }
         }

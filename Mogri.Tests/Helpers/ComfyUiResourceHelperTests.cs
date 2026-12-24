@@ -1,5 +1,6 @@
 using Mogri.Enums;
 using Mogri.Helpers;
+using Mogri.Models;
 using Xunit;
 
 namespace Mogri.Tests.Helpers;
@@ -311,5 +312,66 @@ public class ComfyUiResourceHelperTests
         // Assert
         Assert.False(success);
         Assert.Equal(LoraBaseModel.SDXL, result);
+    }
+
+    [Theory]
+    [InlineData("my image #1 %20&+.png", "", "output", "/api/view?filename=my%20image%20%231%20%2520%26%2B.png&type=output")]
+    [InlineData("café.png", "dir a/b#c", "temp", "/api/view?filename=caf%C3%A9.png&subfolder=dir%20a%2Fb%23c&type=temp")]
+    [InlineData("out.png", null, null, "/api/view?filename=out.png&type=output")]
+    [InlineData("out.png", "", "  ", "/api/view?filename=out.png&type=output")]
+    public void BuildViewImageEndpoint_WithSpecialCharactersAndOptionalFields_ReturnsEncodedEndpoint(
+        string filename,
+        string? subfolder,
+        string? type,
+        string expected)
+    {
+        // Arrange
+
+        // Act
+        var result = ComfyUiResourceHelper.BuildViewImageEndpoint(filename, subfolder, type);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void BuildViewImageEndpoint_WithOutputImageRecord_UsesRecordProperties()
+    {
+        // Arrange
+        var image = new ComfyUiOutputImage("result 1.png", "batch/sub", "temp");
+
+        // Act
+        var result = ComfyUiResourceHelper.BuildViewImageEndpoint(image);
+
+        // Assert
+        Assert.Equal("/api/view?filename=result%201.png&subfolder=batch%2Fsub&type=temp", result);
+    }
+
+    [Theory]
+    [InlineData(false, Constants.PreferenceKeys.ComfyUiModelType)]
+    [InlineData(true, Constants.PreferenceKeys.ComfyCloudModelType)]
+    public void GetModelTypePreferenceKey_ByBackend_ReturnsIsolatedPreferenceKey(bool isComfyCloud, string expectedKey)
+    {
+        // Arrange
+
+        // Act
+        var result = ComfyUiResourceHelper.GetModelTypePreferenceKey(isComfyCloud);
+
+        // Assert
+        Assert.Equal(expectedKey, result);
+    }
+
+    [Theory]
+    [InlineData(false, Constants.PreferenceKeys.ComfyUiSelectedModel)]
+    [InlineData(true, Constants.PreferenceKeys.ComfyCloudSelectedModel)]
+    public void GetSelectedModelPreferenceKey_ByBackend_ReturnsIsolatedPreferenceKey(bool isComfyCloud, string expectedKey)
+    {
+        // Arrange
+
+        // Act
+        var result = ComfyUiResourceHelper.GetSelectedModelPreferenceKey(isComfyCloud);
+
+        // Assert
+        Assert.Equal(expectedKey, result);
     }
 }

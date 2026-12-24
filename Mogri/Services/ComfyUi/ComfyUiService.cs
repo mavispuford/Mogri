@@ -15,6 +15,7 @@ using Mogri.Services.ComfyUi;
 using Mogri.ViewModels;
 using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Http.HttpClientLibrary;
+using Microsoft.Maui.Storage;
 using Newtonsoft.Json.Linq;
 using PromptRequest = Mogri.Clients.ComfyUi.Models.PromptRequest;
 using PromptRequest_prompt = Mogri.Clients.ComfyUi.Models.PromptRequest_prompt;
@@ -32,10 +33,13 @@ public class ComfyUiService : IImageGenerationBackend
     private readonly IServiceProvider _serviceProvider;
     private readonly ILoraMetadataCacheService _loraMetadataCacheService;
     private readonly IBackendConnectionSettingsService _connectionSettingsService;
+    private readonly IPreferences _preferences;
     private ComfyUiClient? _client;
     private HttpClient? _httpClient;
     private string? _baseUrl;
     private string? _apiKey;
+    private string? _authHeaderName;
+    private string? _authHeaderValue;
     
     // Cached resources
     private List<IModelViewModel> _models = new();
@@ -91,7 +95,10 @@ public class ComfyUiService : IImageGenerationBackend
         SupportsLoras = true,
         SupportsSchedulers = true,
         SupportsVaes = true,
-        SupportsTextEncoders = true
+        SupportsTextEncoders = true,
+        SupportsBatchCount = true,
+        SupportsImg2ImgBatchSize = true,
+        UsesDirectSourceOnZeroDenoise = true
     };
 
     public ComfyUiService(
@@ -99,11 +106,27 @@ public class ComfyUiService : IImageGenerationBackend
         IServiceProvider serviceProvider,
         ILoraMetadataCacheService loraMetadataCacheService,
         IBackendConnectionSettingsService connectionSettingsService)
+        : this(
+            httpClientFactory,
+            serviceProvider,
+            loraMetadataCacheService,
+            connectionSettingsService,
+            Preferences.Default)
+    {
+    }
+
+    public ComfyUiService(
+        IHttpClientFactory httpClientFactory,
+        IServiceProvider serviceProvider,
+        ILoraMetadataCacheService loraMetadataCacheService,
+        IBackendConnectionSettingsService connectionSettingsService,
+        IPreferences preferences)
     {
         _httpClientFactory = httpClientFactory;
         _serviceProvider = serviceProvider;
         _loraMetadataCacheService = loraMetadataCacheService ?? throw new ArgumentNullException(nameof(loraMetadataCacheService));
         _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
+        _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -113,6 +136,8 @@ public class ComfyUiService : IImageGenerationBackend
         _httpClient = null;
         _baseUrl = null;
         _apiKey = null;
+        _authHeaderName = null;
+        _authHeaderValue = null;
         resetLoraMetadataState();
 
         try
@@ -164,6 +189,17 @@ public class ComfyUiService : IImageGenerationBackend
             _httpClient.DefaultRequestHeaders.Accept.ParseAdd("application/json");
 
             BackendConnectionHelper.ConfigureComfyClientHeaders(_httpClient, UsesComfyCloudApiKey, connectionSettings);
+
+            if (!UsesComfyCloudApiKey)
+            {
+                var trimmedHeaderName = (connectionSettings.AuthHeaderName ?? string.Empty).Trim();
+                var trimmedHeaderValue = (connectionSettings.AuthHeaderValue ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(trimmedHeaderName) && !string.IsNullOrEmpty(trimmedHeaderValue))
+                {
+                    _authHeaderName = trimmedHeaderName;
+                    _authHeaderValue = trimmedHeaderValue;
+                }
+            }
 
             var loadedLoraCache = await _loraMetadataCacheService.LoadAsync(_baseUrl, cancellationToken);
             lock (_loraMetadataSync)
@@ -410,120 +446,155 @@ public class ComfyUiService : IImageGenerationBackend
             }
         }
 
-        // 2. Build Workflow
-        Dictionary<string, object> workflow;
-        long seed = -1;
-        if (mode == "inpaint" && imageFilename != null && maskFilename != null)
-        {
-            (workflow, seed) = ComfyUiWorkflowBuilder.BuildInpaintingWorkflow(
-                settings,
-                imageFilename,
-                maskFilename,
-                _diffusionModels);
-        }
-        else if (mode == "img2img" && imageFilename != null)
-        {
-            (workflow, seed) = ComfyUiWorkflowBuilder.BuildImageToImageWorkflow(
-                settings,
-                imageFilename,
-                _diffusionModels);
-        }
-        else
-        {
-            (workflow, seed) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(settings, _diffusionModels);
-        }
-
-        // 3. Connect to WebSocket
+        // 2. Connect to WebSocket once and reuse across sequential batches
+        var batchCount = isDirectSourceRequest ? 1 : Math.Max(1, settings.BatchCount);
         var clientId = Guid.NewGuid().ToString();
-        var wsClient = new ComfyUiWebSocketClient(_baseUrl, clientId, _apiKey);
+        var wsClient = new ComfyUiWebSocketClient(_baseUrl, clientId, _apiKey, _authHeaderName, _authHeaderValue);
         await wsClient.ConnectAsync(cancellationToken);
-        
-        // 4. Submit Workflow
-        PromptRequest promptRequest = new PromptRequest 
-        { 
-             Prompt = new PromptRequest_prompt 
-             {
-                 AdditionalData = workflow
-             },
-             AdditionalData = new Dictionary<string, object> 
-             {
-                 { "client_id", clientId }
-             }
-        };
 
-        string? promptId = null;
-        try
+        var allImages = new List<string>();
+        var allSeeds = new List<long>();
+        var isInterrupted = false;
+
+        // 3. Submit and monitor each sequential batch iteration
+        for (var batchIndex = 0; batchIndex < batchCount; batchIndex++)
         {
-            var response = await _client.Api.Prompt.PostAsync(promptRequest, cancellationToken: cancellationToken);
-            promptId = response?.PromptId?.ToString();
-        }
-        catch (Microsoft.Kiota.Abstractions.ApiException apiEx)
-        {
-            var errorContent = "ComfyUI API Error";
-            if (apiEx.ResponseStatusCode == 400)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var iterationSettings = settings.Clone();
+            if (!isDirectSourceRequest)
             {
-                 errorContent = $"Invalid Workflow (400): {apiEx.Message}";
-            }
-            throw new Exception(errorContent, apiEx);
-        }
-        catch (Exception ex)
-        {
-             Debug.WriteLine($"Failed to submit workflow: {ex.Message}");
-             throw new Exception($"Failed to submit workflow: {ex.Message}", ex);
-        }
-
-        if (string.IsNullOrEmpty(promptId))
-        {
-            throw new Exception("Failed to submit workflow: No prompt_id returned.");
-        }
-
-        // 5. Listen for Progress
-        // Note: We cannot use try-catch around yield return. Exceptions will bubble up to caller.
-        bool receivedFinalResponse = false;
-        bool isInterrupted = false;
-        
-        // We can capture the enumerator to handle clean-up if needed, but simple foreach is fine.
-        // If an exception occurs in Listener, it will propagate.
-        
-        await foreach (var progress in wsClient.ListenForPromptAsync(promptId, cancellationToken))
-        {
-            if (progress.ResponseObject is ProgressResponse progResponse)
-            {
-               if (progResponse.IsInterrupted)
-               {
-                   isInterrupted = true;
-               }
+                iterationSettings.Seed = ComfyUiWebSocketHelper.GetBatchIterationSeed(settings.Seed, batchIndex);
             }
 
-            // If completed, we need to download images before yielding
-            if (progress.ResponseObject is GenerationResponse genResponse)
+            Dictionary<string, object> workflow;
+            long seed;
+            if (mode == "inpaint" && imageFilename != null && maskFilename != null)
             {
-                receivedFinalResponse = true;
-                // Include the seed used
-                genResponse.Seeds = new List<long> { seed };
+                (workflow, seed) = ComfyUiWorkflowBuilder.BuildInpaintingWorkflow(
+                    iterationSettings,
+                    imageFilename,
+                    maskFilename,
+                    _diffusionModels);
+            }
+            else if (mode == "img2img" && imageFilename != null)
+            {
+                (workflow, seed) = ComfyUiWorkflowBuilder.BuildImageToImageWorkflow(
+                    iterationSettings,
+                    imageFilename,
+                    _diffusionModels);
+            }
+            else
+            {
+                (workflow, seed) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(iterationSettings, _diffusionModels);
+            }
 
-                if (genResponse.Images != null && genResponse.Images.Count > 0)
+            var promptRequest = new PromptRequest
+            {
+                Prompt = new PromptRequest_prompt
                 {
-                    var loadedImages = new List<string>();
-                    foreach (var filename in genResponse.Images)
+                    AdditionalData = workflow
+                },
+                AdditionalData = new Dictionary<string, object>
+                {
+                    { "client_id", clientId }
+                }
+            };
+
+            string? promptId = null;
+            try
+            {
+                var response = await _client.Api.Prompt.PostAsync(promptRequest, cancellationToken: cancellationToken);
+                promptId = response?.PromptId?.ToString();
+            }
+            catch (Microsoft.Kiota.Abstractions.ApiException apiEx)
+            {
+                var errorContent = "ComfyUI API Error";
+                if (apiEx.ResponseStatusCode == 400)
+                {
+                    errorContent = $"Invalid Workflow (400): {apiEx.Message}";
+                }
+                throw new Exception(errorContent, apiEx);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to submit workflow: {ex.Message}");
+                throw new Exception($"Failed to submit workflow: {ex.Message}", ex);
+            }
+
+            if (string.IsNullOrEmpty(promptId))
+            {
+                throw new Exception("Failed to submit workflow: No prompt_id returned.");
+            }
+
+            // Note: We cannot use try-catch around yield return. Exceptions will bubble up to caller.
+            var receivedBatchFinalResponse = false;
+
+            await foreach (var progress in wsClient.ListenForPromptAsync(promptId, cancellationToken))
+            {
+                if (progress.ResponseObject is ProgressResponse progResponse)
+                {
+                    if (progResponse.IsInterrupted)
                     {
-                        var base64 = await DownloadImageAsBase64Async(filename, cancellationToken);
+                        isInterrupted = true;
+                        yield return progress;
+                    }
+                    else
+                    {
+                        var scaledProgress = ComfyUiWebSocketHelper.ScaleBatchProgress(batchIndex, batchCount, progResponse.Progress);
+                        progResponse.Progress = scaledProgress;
+                        progress.Progress = scaledProgress;
+                        yield return progress;
+                    }
+                }
+                else if (progress.ResponseObject is ComfyUiExecutionOutput executionOutput)
+                {
+                    receivedBatchFinalResponse = true;
+
+                    foreach (var outputImage in executionOutput.Images)
+                    {
+                        var base64 = await DownloadImageAsBase64Async(outputImage, cancellationToken);
                         if (base64 != null)
                         {
-                            loadedImages.Add(base64);
+                            allImages.Add(base64);
+                            allSeeds.Add(seed);
                         }
                     }
-                    
-                    genResponse.Images = loadedImages;
                 }
             }
-            
-            yield return progress;
+
+            if (!receivedBatchFinalResponse && !isInterrupted && !cancellationToken.IsCancellationRequested)
+            {
+                throw new Exception("Connection closed unexpectedly before generation completed.");
+            }
+
+            if (isInterrupted || cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            if (batchIndex < batchCount - 1)
+            {
+                var nextBatchProgress = ComfyUiWebSocketHelper.ScaleBatchProgress(batchIndex + 1, batchCount, 0.0);
+                yield return new ApiResponse
+                {
+                    ResponseObject = new ProgressResponse { Progress = nextBatchProgress },
+                    Progress = nextBatchProgress
+                };
+            }
         }
 
-        if (!receivedFinalResponse && !isInterrupted && !cancellationToken.IsCancellationRequested)
+        if (!isInterrupted || allImages.Count > 0)
         {
-            throw new Exception("Connection closed unexpectedly before generation completed.");
+            yield return new ApiResponse
+            {
+                ResponseObject = new GenerationResponse
+                {
+                    Images = allImages,
+                    Seeds = allSeeds
+                },
+                Progress = 1.0
+            };
         }
     }
 
@@ -860,14 +931,12 @@ public class ComfyUiService : IImageGenerationBackend
         }
     }
 
-    private async Task<string?> DownloadImageAsBase64Async(string filename, CancellationToken cancellationToken)
+    private async Task<string?> DownloadImageAsBase64Async(ComfyUiOutputImage outputImage, CancellationToken cancellationToken)
     {
         try
         {
-            // GET /api/view?filename=...&type=output
-            // Make sure we handle potential encoding/structure if filename has subfolder?
-            // "filename" from executed event usually is just filename, unless subfolder is specified
-            var response = await _httpClient!.GetAsync($"/api/view?filename={filename}&type=output", cancellationToken);
+            var endpoint = ComfyUiResourceHelper.BuildViewImageEndpoint(outputImage);
+            var response = await _httpClient!.GetAsync(endpoint, cancellationToken);
             
             if (response.IsSuccessStatusCode)
             {
@@ -875,13 +944,13 @@ public class ComfyUiService : IImageGenerationBackend
                  return Convert.ToBase64String(bytes);
             }
             
-            Console.WriteLine($"Image download failed for {filename}: {response.ReasonPhrase}");
+            Console.WriteLine($"Image download failed for {outputImage.Filename}: {response.ReasonPhrase}");
             return null;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Failed to download image: {filename}, {ex.Message}");
-            Console.WriteLine($"Failed to download image: {filename}, {ex.Message}");
+            Debug.WriteLine($"Failed to download image: {outputImage.Filename}, {ex.Message}");
+            Console.WriteLine($"Failed to download image: {outputImage.Filename}, {ex.Message}");
             return null; // Return null to skip this image but continue processing if others succeeded
         }
     }
@@ -1307,7 +1376,7 @@ public class ComfyUiService : IImageGenerationBackend
             return null;
         }
 
-        var selectedModelKey = Preferences.Default.Get(GetSelectedModelPreferenceKey(), string.Empty);
+        var selectedModelKey = _preferences.Get(GetSelectedModelPreferenceKey(), string.Empty);
         if (!string.IsNullOrWhiteSpace(selectedModelKey))
         {
             var selectedModel = _models.FirstOrDefault(m => m.Key == selectedModelKey);
@@ -1324,26 +1393,29 @@ public class ComfyUiService : IImageGenerationBackend
 
     public Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default)
     {
-        return Task.FromResult((ModelType)Preferences.Default.Get(Constants.PreferenceKeys.ComfyUiModelType, (int)ModelType.SDXL));
+        return Task.FromResult((ModelType)_preferences.Get(GetModelTypePreferenceKey(), (int)ModelType.SDXL));
     }
 
     public Task SaveSettingsAsync(PromptSettings settings, CancellationToken cancellationToken = default)
     {
-        Preferences.Default.Set(Constants.PreferenceKeys.ComfyUiModelType, (int)settings.ModelType);
+        _preferences.Set(GetModelTypePreferenceKey(), (int)settings.ModelType);
 
         if (settings.Model != null && !string.IsNullOrWhiteSpace(settings.Model.Key))
         {
-            Preferences.Default.Set(GetSelectedModelPreferenceKey(), settings.Model.Key);
+            _preferences.Set(GetSelectedModelPreferenceKey(), settings.Model.Key);
         }
 
         return Task.CompletedTask;
     }
 
+    private string GetModelTypePreferenceKey()
+    {
+        return ComfyUiResourceHelper.GetModelTypePreferenceKey(UsesComfyCloudApiKey);
+    }
+
     private string GetSelectedModelPreferenceKey()
     {
-        return UsesComfyCloudApiKey
-            ? Constants.PreferenceKeys.ComfyCloudSelectedModel
-            : Constants.PreferenceKeys.ComfyUiSelectedModel;
+        return ComfyUiResourceHelper.GetSelectedModelPreferenceKey(UsesComfyCloudApiKey);
     }
 
     public async Task<bool> CancelAsync(CancellationToken cancellationToken = default)
