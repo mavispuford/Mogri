@@ -1,22 +1,29 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
 using Mogri.Models;
-using Mogri.Helpers;
 
 namespace Mogri.ViewModels;
 
+/// <summary>
+/// Coordinates Essentials and collapsible Advanced generation settings, presets, and model-first defaults.
+/// </summary>
 public partial class GenerationSettingsPageViewModel : PageViewModel, IGenerationSettingsPageViewModel
 {
     private readonly IImageGenerationCoordinator _stableDiffusionService;
     private readonly IPopupService _popupService;
     private readonly IPresetService _presetService;
+    private readonly ICheckpointSettingsService _checkpointSettingsService;
 
     private PromptSettings _settings = new();
+    private bool _isInitializing;
+    private bool _isSyncingModelType;
+    private bool _isSyncingBatch;
 
     [ObservableProperty]
     public partial List<IModelViewModel> AvailableModelValues { get; set; } = new();
@@ -29,6 +36,24 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
     [ObservableProperty]
     public partial List<string> AvailableUpscalerValues { get; set; } = new();
+
+    [ObservableProperty]
+    public partial double ImagesCount { get; set; } = 1;
+
+    [ObservableProperty]
+    public partial string ImagesSummaryText { get; set; } = "1";
+
+    [ObservableProperty]
+    public partial string AdvancedBatchSummary { get; set; } = "Total: 1 image";
+
+    [ObservableProperty]
+    public partial bool IsImagesControlVisible { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsBatchCountVisible { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsBatchSizeVisible { get; set; } = true;
 
     [ObservableProperty]
     public partial string? BatchCount { get; set; }
@@ -53,6 +78,9 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
     [ObservableProperty]
     public partial string? DistilledCfgScalePlaceholder { get; set; }
+
+    [ObservableProperty]
+    public partial string DistilledCfgScaleLabel { get; set; } = "Distilled CFG:";
 
     [ObservableProperty]
     public partial bool IsDistilledCfgScaleVisible { get; set; }
@@ -90,7 +118,22 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     public partial string? SeedPlaceholder { get; set; }
 
     [ObservableProperty]
+    public partial bool IsSeedLocked { get; set; }
+
+    [ObservableProperty]
+    public partial string LockedSeedDisplayText { get; set; } = string.Empty;
+
+    [ObservableProperty]
     public partial bool EnableUpscaling { get; set; }
+
+    [ObservableProperty]
+    public partial string UpscalingSubtitle { get; set; } = "Pixel upscale model";
+
+    [ObservableProperty]
+    public partial bool IsUpscalerVisible { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsUpscaleLevelVisible { get; set; }
 
     [ObservableProperty]
     public partial string? Upscaler { get; set; }
@@ -119,6 +162,17 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     [ObservableProperty]
     public partial List<ModelType> AvailableModelTypes { get; set; } = Enum.GetValues(typeof(ModelType)).Cast<ModelType>().ToList();
 
+    public List<ModelTypeOption> AvailableModelTypeOptions { get; }
+
+    [ObservableProperty]
+    public partial ModelTypeOption? SelectedModelTypeOption { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsAdvancedExpanded { get; set; }
+
+    [ObservableProperty]
+    public partial string AdvancedSummaryText { get; set; } = string.Empty;
+
     [ObservableProperty]
     public partial List<string> AvailableSchedulers { get; set; } = new();
 
@@ -138,129 +192,31 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     public partial string? TextEncoder { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPresets))]
     public partial List<string> AvailablePresets { get; set; } = new();
+
+    public bool HasPresets => AvailablePresets.Count > 0;
 
     [ObservableProperty]
     public partial BackendCapabilities CurrentCapabilities { get; set; } = BackendCapabilities.None;
-
-    private bool _isInitializing;
-
-    async partial void OnSelectedModelTypeChanged(ModelType value)
-    {
-        if (_isInitializing) return;
-
-        try
-        {
-            var profile = GenerationProfile.GetDefault(value);
-
-            var previousInitializingState = _isInitializing;
-            _isInitializing = true;
-            try
-            {
-                Model = FindModelForType(value);
-            }
-            finally
-            {
-                _isInitializing = previousInitializingState;
-            }
-
-            Steps = profile.DefaultSteps.ToString();
-            CfgScale = profile.DefaultCfg.ToString();
-            DistilledCfgScale = profile.DefaultDistilledCfg?.ToString();
-
-            var defaultWidth = profile.DefaultWidth.ToString();
-            var defaultHeight = profile.DefaultHeight.ToString();
-
-            if (Width != defaultWidth || Height != defaultHeight)
-            {
-                var resChangeMessage = $"Would you like to keep the resolution at {Width}x{Height} or CHANGE it to {defaultWidth}x{defaultHeight}?";
-                var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
-
-                if (resChangeResult)
-                {
-                    Width = defaultWidth;
-                    Height = defaultHeight;
-                }
-            }
-
-            Sampler = profile.DefaultSampler;
-            Scheduler = profile.DefaultScheduler;
-
-            if (!string.IsNullOrEmpty(profile.DefaultVae))
-            {
-                Vae = ModelResourceHelper.FindMatch(AvailableVaes, profile.DefaultVae) ?? "Automatic";
-            }
-            else
-            {
-                Vae = "Automatic";
-            }
-
-            if (!string.IsNullOrEmpty(profile.DefaultTextEncoder))
-            {
-                TextEncoder = ModelResourceHelper.FindMatch(AvailableTextEncoders, profile.DefaultTextEncoder) ?? "None";
-            }
-            else
-            {
-                TextEncoder = "None";
-            }
-
-            UpdateResourceVisibility(value);
-            IsDistilledCfgScaleVisible = CurrentCapabilities.SupportsDistilledCfgScale &&
-                GenerationProfile.GetDefault(value).DefaultDistilledCfg.HasValue;
-            IsSeamlessVisible = CurrentCapabilities.SupportsSeamless && value == ModelType.SDXL;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Error in OnSelectedModelTypeChanged: {ex}");
-        }
-    }
-
-    partial void OnModelChanged(IModelViewModel? value)
-    {
-        if (_isInitializing || value == null) return;
-
-        string savedVae;
-        if (TryGetPreference($"Vae_{value.Key}", "Automatic", out savedVae))
-        {
-            Vae = ModelResourceHelper.FindMatch(AvailableVaes, savedVae) ?? "Automatic";
-        }
-        else
-        {
-            var profile = GenerationProfile.GetDefault(SelectedModelType);
-            savedVae = profile.DefaultVae ?? "Automatic";
-            Vae = ModelResourceHelper.FindMatch(AvailableVaes, savedVae) ?? "Automatic";
-        }
-
-        string savedTextEncoder;
-        if (TryGetPreference($"TextEncoder_{value.Key}", "None", out savedTextEncoder))
-        {
-            SetTextEncoderFromSavedValue(savedTextEncoder);
-        }
-        else
-        {
-            var profile = GenerationProfile.GetDefault(SelectedModelType);
-            savedTextEncoder = profile.DefaultTextEncoder ?? "None";
-            SetTextEncoderFromSavedValue(savedTextEncoder);
-        }
-    }
 
     public GenerationSettingsPageViewModel(
         IImageGenerationCoordinator stableDiffusionService,
         IPopupService popupService,
         INavigationService navigationService,
         ILoadingCoordinator loadingCoordinator,
-        IPresetService presetService) : base(loadingCoordinator, navigationService)
+        IPresetService presetService,
+        ICheckpointSettingsService checkpointSettingsService) : base(loadingCoordinator, navigationService)
     {
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
         _presetService = presetService ?? throw new ArgumentNullException(nameof(presetService));
+        _checkpointSettingsService = checkpointSettingsService ?? throw new ArgumentNullException(nameof(checkpointSettingsService));
 
-        var upscaleLevelValues = new List<string>
-        {
-            "2","4"
-        };
+        AvailableModelTypeOptions = ModelTypeHelper.CreateOptions();
+        SelectedModelTypeOption = findModelTypeOption(SelectedModelType);
 
-        AvailableUpscaleLevelValues = upscaleLevelValues;
+        AvailableUpscaleLevelValues = new List<string> { "2", "4" };
 
         var defaultSettings = new PromptSettings();
         StepsPlaceholder = defaultSettings.Steps.ToString();
@@ -268,6 +224,291 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         DistilledCfgScalePlaceholder = defaultSettings.DistilledCfgScale?.ToString();
         SeedPlaceholder = defaultSettings.Seed.ToString();
         UpscaleStepsPlaceholder = defaultSettings.UpscaleSteps.ToString();
+
+        updateDerivedState();
+    }
+
+    partial void OnSelectedModelTypeOptionChanged(ModelTypeOption? value)
+    {
+        if (_isSyncingModelType || value == null)
+        {
+            return;
+        }
+
+        _isSyncingModelType = true;
+        try
+        {
+            SelectedModelType = value.Value;
+        }
+        finally
+        {
+            _isSyncingModelType = false;
+        }
+    }
+
+    partial void OnSelectedModelTypeChanged(ModelType value)
+    {
+        syncModelTypeOption(value);
+
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        var shouldReplaceModel = Model == null ||
+            (ModelTypeHelper.TryInferFromModelIdentity(Model.Key, Model.DisplayName, out var currentInferred) &&
+             currentInferred != value);
+
+        if (shouldReplaceModel)
+        {
+            _isInitializing = true;
+            try
+            {
+                Model = findModelForType(value);
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
+        }
+
+        var profile = GenerationProfile.GetDefault(value);
+        Steps = profile.DefaultSteps.ToString();
+        CfgScale = profile.DefaultCfg.ToString();
+        DistilledCfgScale = profile.DefaultDistilledCfg?.ToString();
+        Width = profile.DefaultWidth.ToString();
+        Height = profile.DefaultHeight.ToString();
+        Sampler = profile.DefaultSampler;
+        Scheduler = profile.DefaultScheduler;
+        Vae = resolveVae(profile.DefaultVae);
+        TextEncoder = resolveTextEncoder(profile.DefaultTextEncoder, value);
+
+        if (value != ModelType.SDXL)
+        {
+            EnableTiling = false;
+        }
+
+        updateDerivedState();
+    }
+
+    partial void OnModelChanged(IModelViewModel? value)
+    {
+        if (_isInitializing || value == null)
+        {
+            return;
+        }
+
+        var savedCheckpoint = _checkpointSettingsService.Load(value.Key);
+        var targetModelType = SelectedModelType;
+
+        if (savedCheckpoint?.ModelType is ModelType savedModelType)
+        {
+            targetModelType = savedModelType;
+        }
+        else if (ModelTypeHelper.TryInferFromModelIdentity(value.Key, value.DisplayName, out var inferredModelType))
+        {
+            targetModelType = inferredModelType;
+        }
+
+        var modelTypeChanged = targetModelType != SelectedModelType;
+        var profile = GenerationProfile.GetDefault(targetModelType);
+
+        _isInitializing = true;
+        try
+        {
+            SelectedModelType = targetModelType;
+            syncModelTypeOption(targetModelType);
+
+            if (savedCheckpoint != null)
+            {
+                Steps = savedCheckpoint.Steps.ToString();
+                CfgScale = savedCheckpoint.GuidanceScale.ToString();
+                DistilledCfgScale = savedCheckpoint.DistilledCfgScale?.ToString();
+                Width = savedCheckpoint.Width.ToString();
+                Height = savedCheckpoint.Height.ToString();
+                BatchCount = savedCheckpoint.BatchCount.ToString();
+                BatchSize = savedCheckpoint.BatchSize.ToString();
+                EnableTiling = savedCheckpoint.EnableTiling;
+
+                Sampler = !string.IsNullOrWhiteSpace(savedCheckpoint.Sampler) &&
+                    (AvailableSamplerValues.Count == 0 || AvailableSamplerValues.Contains(savedCheckpoint.Sampler))
+                        ? savedCheckpoint.Sampler
+                        : profile.DefaultSampler;
+
+                Scheduler = !string.IsNullOrWhiteSpace(savedCheckpoint.Scheduler) &&
+                    (AvailableSchedulers.Count == 0 || AvailableSchedulers.Contains(savedCheckpoint.Scheduler))
+                        ? savedCheckpoint.Scheduler
+                        : profile.DefaultScheduler;
+
+                if (savedCheckpoint.Vae != null)
+                {
+                    Vae = resolveVae(savedCheckpoint.Vae);
+                }
+                else if (tryGetPreference($"Vae_{value.Key}", "Automatic", out var prefVae))
+                {
+                    Vae = resolveVae(prefVae);
+                }
+                else
+                {
+                    Vae = resolveVae(profile.DefaultVae);
+                }
+
+                if (savedCheckpoint.TextEncoder != null)
+                {
+                    TextEncoder = resolveTextEncoder(savedCheckpoint.TextEncoder, targetModelType, fallbackToProfile: true);
+                }
+                else if (tryGetPreference($"TextEncoder_{value.Key}", "None", out var prefTextEncoder))
+                {
+                    TextEncoder = resolveTextEncoder(prefTextEncoder, targetModelType, fallbackToProfile: true);
+                }
+                else
+                {
+                    TextEncoder = resolveTextEncoder(profile.DefaultTextEncoder, targetModelType);
+                }
+            }
+            else
+            {
+                if (modelTypeChanged)
+                {
+                    Steps = profile.DefaultSteps.ToString();
+                    CfgScale = profile.DefaultCfg.ToString();
+                    DistilledCfgScale = profile.DefaultDistilledCfg?.ToString();
+                    Width = profile.DefaultWidth.ToString();
+                    Height = profile.DefaultHeight.ToString();
+                    Sampler = profile.DefaultSampler;
+                    Scheduler = profile.DefaultScheduler;
+
+                    if (targetModelType != ModelType.SDXL)
+                    {
+                        EnableTiling = false;
+                    }
+                }
+
+                if (tryGetPreference($"Vae_{value.Key}", "Automatic", out var savedVae))
+                {
+                    Vae = resolveVae(savedVae);
+                }
+                else
+                {
+                    Vae = resolveVae(profile.DefaultVae);
+                }
+
+                if (tryGetPreference($"TextEncoder_{value.Key}", "None", out var savedTextEncoder))
+                {
+                    TextEncoder = resolveTextEncoder(savedTextEncoder, targetModelType, fallbackToProfile: true);
+                }
+                else
+                {
+                    TextEncoder = resolveTextEncoder(profile.DefaultTextEncoder, targetModelType);
+                }
+            }
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+
+        updateDerivedState();
+    }
+
+    partial void OnImagesCountChanged(double value)
+    {
+        if (_isInitializing || _isSyncingBatch)
+        {
+            return;
+        }
+
+        _isSyncingBatch = true;
+        try
+        {
+            var rounded = Math.Clamp((int)Math.Round(value), 1, 9);
+            if (IsBatchCountVisible)
+            {
+                BatchCount = rounded.ToString();
+                BatchSize = "1";
+            }
+            else
+            {
+                BatchCount = "1";
+                BatchSize = rounded.ToString();
+            }
+
+            updateBatchLabels();
+        }
+        finally
+        {
+            _isSyncingBatch = false;
+        }
+    }
+
+    partial void OnBatchCountChanged(string? value)
+    {
+        if (_isInitializing || _isSyncingBatch)
+        {
+            return;
+        }
+
+        syncImagesFromBatch();
+    }
+
+    partial void OnBatchSizeChanged(string? value)
+    {
+        if (_isInitializing || _isSyncingBatch)
+        {
+            return;
+        }
+
+        syncImagesFromBatch();
+    }
+
+    partial void OnEnableUpscalingChanged(bool value)
+    {
+        if (!_isInitializing && value && string.IsNullOrWhiteSpace(Upscaler) && AvailableUpscalerValues.Count > 0)
+        {
+            Upscaler = AvailableUpscalerValues[0];
+        }
+
+        updateUpscalingVisibility();
+    }
+
+    partial void OnSeedChanged(string? value)
+    {
+        updateSeedState();
+    }
+
+    partial void OnSamplerChanged(string? value)
+    {
+        updateAdvancedSummary();
+    }
+
+    partial void OnSchedulerChanged(string? value)
+    {
+        updateAdvancedSummary();
+    }
+
+    partial void OnDistilledCfgScaleChanged(string? value)
+    {
+        updateAdvancedSummary();
+    }
+
+    partial void OnIsDistilledCfgScaleVisibleChanged(bool value)
+    {
+        updateAdvancedSummary();
+    }
+
+    partial void OnEnableTilingChanged(bool value)
+    {
+        updateAdvancedSummary();
+    }
+
+    partial void OnIsSeamlessVisibleChanged(bool value)
+    {
+        updateAdvancedSummary();
+    }
+
+    partial void OnCurrentCapabilitiesChanged(BackendCapabilities value)
+    {
+        updateDerivedState();
     }
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -293,15 +534,12 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             CurrentCapabilities = _stableDiffusionService.Capabilities;
 
             var samplers = await _stableDiffusionService.GetSamplersAsync();
-
             AvailableSamplerValues = samplers.Select(s => s.Key).ToList();
 
             var upscalers = await _stableDiffusionService.GetUpscalersAsync();
-
             AvailableUpscalerValues = upscalers.Select(u => u.Name).ToList();
 
             var models = await _stableDiffusionService.GetModelsAsync();
-
             if (_settings.Model != null &&
                 !models.Any(model => ModelIdentityHelper.AreEquivalent(
                     model.DisplayName,
@@ -315,7 +553,6 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             AvailableModelValues = models;
 
             var schedulers = await _stableDiffusionService.GetSchedulersAsync();
-
             AvailableSchedulers = schedulers;
 
             if (CurrentCapabilities.SupportsVaes)
@@ -339,6 +576,18 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     }
 
     [RelayCommand]
+    private void ToggleAdvanced()
+    {
+        IsAdvancedExpanded = !IsAdvancedExpanded;
+    }
+
+    [RelayCommand]
+    private void RandomizeSeed()
+    {
+        Seed = string.Empty;
+    }
+
+    [RelayCommand]
     private async Task ResetValues()
     {
         var result = await _popupService.DisplayAlertAsync("Confirm Reset", "Are you sure you would like to reset back to defaults?", "RESET", "Cancel");
@@ -349,26 +598,36 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
 
         var defaultSettings = new PromptSettings();
-        CfgScale = defaultSettings.GuidanceScale.ToString();
-        EnableUpscaling = defaultSettings.EnableUpscaling;
-        Height = defaultSettings.Height.ToString();
-        BatchCount = defaultSettings.BatchCount.ToString();
-        BatchSize = defaultSettings.BatchSize.ToString();
-        EnableTiling = defaultSettings.EnableTiling;
-        Model = defaultSettings.Model;
-        Sampler = defaultSettings.Sampler;
-        Scheduler = defaultSettings.Scheduler;
-
         var profile = GenerationProfile.GetDefault(SelectedModelType);
-        Vae = ModelResourceHelper.FindMatch(AvailableVaes, profile.DefaultVae) ?? "Automatic";
-        TextEncoder = ModelResourceHelper.FindMatch(AvailableTextEncoders, profile.DefaultTextEncoder) ?? "None";
 
-        Seed = defaultSettings.Seed.ToString();
-        Steps = defaultSettings.Steps.ToString();
-        Upscaler = defaultSettings.Upscaler?.ToString();
-        UpscaleLevel = defaultSettings.UpscaleLevel.ToString();
-        UpscaleSteps = defaultSettings.UpscaleSteps.ToString();
-        Width = defaultSettings.Width.ToString();
+        _isInitializing = true;
+        try
+        {
+            CfgScale = defaultSettings.GuidanceScale.ToString();
+            DistilledCfgScale = profile.DefaultDistilledCfg?.ToString();
+            EnableUpscaling = defaultSettings.EnableUpscaling;
+            Height = defaultSettings.Height.ToString();
+            BatchCount = defaultSettings.BatchCount.ToString();
+            BatchSize = defaultSettings.BatchSize.ToString();
+            EnableTiling = defaultSettings.EnableTiling;
+            Model = defaultSettings.Model;
+            Sampler = defaultSettings.Sampler;
+            Scheduler = defaultSettings.Scheduler;
+            Vae = resolveVae(profile.DefaultVae);
+            TextEncoder = resolveTextEncoder(profile.DefaultTextEncoder, SelectedModelType);
+            Seed = formatSeedForDisplay(defaultSettings.Seed);
+            Steps = defaultSettings.Steps.ToString();
+            Upscaler = defaultSettings.Upscaler;
+            UpscaleLevel = defaultSettings.UpscaleLevel.ToString();
+            UpscaleSteps = defaultSettings.UpscaleSteps.ToString();
+            Width = defaultSettings.Width.ToString();
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+
+        updateDerivedState();
     }
 
     [RelayCommand]
@@ -388,45 +647,46 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         {
             mapPropertiesToSettings();
 
-            var currentModel = await _stableDiffusionService.GetSelectedModelAsync();
-
-            var modelChangeResult = currentModel?.Key == null;
-
-            if (currentModel != null &&
-                _settings.Model != null &&
-                _settings.Model.Key != currentModel.Key)
+            if (CurrentCapabilities.ReloadsGlobalCheckpointOnModelChange)
             {
-                var modelChangeMessage = $"Would you like to keep the current model ({currentModel.DisplayName}) or CHANGE it to \"{_settings.Model.DisplayName}\"?";
+                var currentModel = await _stableDiffusionService.GetSelectedModelAsync();
+                var modelChangeResult = currentModel?.Key == null;
 
-                modelChangeResult = await _popupService.DisplayAlertAsync("Confirm Model Change", modelChangeMessage, "CHANGE", "Keep");
-            }
-            else if (currentModel != null && _settings.Model != null && _settings.Model.Key == currentModel.Key)
-            {
-                modelChangeResult = true;
-            }
+                if (currentModel != null &&
+                    _settings.Model != null &&
+                    _settings.Model.Key != currentModel.Key)
+                {
+                    var modelChangeMessage = $"Would you like to keep the current model ({currentModel.DisplayName}) or CHANGE it to \"{_settings.Model.DisplayName}\"?";
 
-            if (!modelChangeResult)
-            {
-                // Keep currently selected model
-                _settings.Model = currentModel;
+                    modelChangeResult = await _popupService.DisplayAlertAsync("Confirm Model Change", modelChangeMessage, "CHANGE", "Keep");
+                }
+                else if (currentModel != null && _settings.Model != null && _settings.Model.Key == currentModel.Key)
+                {
+                    modelChangeResult = true;
+                }
+
+                if (!modelChangeResult)
+                {
+                    _settings.Model = currentModel;
+                }
             }
 
             if (_settings.Model != null)
             {
-                if (UsesAuxiliaryModelResources(_settings.ModelType) && !string.IsNullOrEmpty(_settings.Vae))
+                if (usesAuxiliaryModelResources(_settings.ModelType) && !string.IsNullOrEmpty(_settings.Vae))
                 {
                     Preferences.Default.Set($"Vae_{_settings.Model.Key}", _settings.Vae);
                 }
-                else if (!UsesAuxiliaryModelResources(_settings.ModelType))
+                else if (!usesAuxiliaryModelResources(_settings.ModelType))
                 {
                     removePreference($"Vae_{_settings.Model.Key}");
                 }
 
-                if (UsesAuxiliaryModelResources(_settings.ModelType) && !string.IsNullOrEmpty(_settings.TextEncoder))
+                if (usesAuxiliaryModelResources(_settings.ModelType) && !string.IsNullOrEmpty(_settings.TextEncoder))
                 {
                     Preferences.Default.Set($"TextEncoder_{_settings.Model.Key}", _settings.TextEncoder);
                 }
-                else if (!UsesAuxiliaryModelResources(_settings.ModelType))
+                else if (!usesAuxiliaryModelResources(_settings.ModelType))
                 {
                     removePreference($"TextEncoder_{_settings.Model.Key}");
                 }
@@ -458,7 +718,6 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
             await NavigationService.GoBackAsync(parameters);
         }
-
     }
 
     [RelayCommand]
@@ -466,7 +725,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     {
         var initImgString = !string.IsNullOrEmpty(_settings.InitImageThumbnail) ? _settings.InitImageThumbnail : _settings.InitImage;
 
-        var parameters = new Dictionary<string, object> {
+        var parameters = new Dictionary<string, object>
+        {
             { NavigationParams.Width, Width ?? "512" },
             { NavigationParams.Height, Height ?? "512" },
             { NavigationParams.InitImgString, initImgString ?? string.Empty }
@@ -490,10 +750,118 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
     }
 
+    [RelayCommand]
+    private async Task SavePreset()
+    {
+        var name = await _popupService.DisplayPromptAsync("Save Preset", "Enter a name for this preset:");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        mapPropertiesToSettings();
+        await _presetService.SavePresetAsync(name, _settings);
+        AvailablePresets = await _presetService.GetPresetsAsync();
+        await _popupService.DisplayAlertAsync("Success", "Preset saved successfully.", "OK");
+    }
+
+    [RelayCommand]
+    private async Task LoadPreset()
+    {
+        if (!HasPresets)
+        {
+            await _popupService.DisplayAlertAsync("No Presets", "No presets available to load.", "OK");
+            return;
+        }
+
+        var presets = AvailablePresets.ToArray();
+        var name = await _popupService.DisplayActionSheetAsync("Load Preset", "Cancel", null, presets);
+        if (string.IsNullOrEmpty(name) || name == "Cancel")
+        {
+            return;
+        }
+
+        var settings = await _presetService.LoadPresetAsync(name);
+        if (settings != null && _settings != null)
+        {
+            var currentPrompt = _settings.Prompt;
+            var currentNegativePrompt = _settings.NegativePrompt;
+            var currentPromptStyles = _settings.PromptStyles;
+            var currentLoras = _settings.Loras;
+
+            var currentInitImage = _settings.InitImage;
+            var currentMask = _settings.Mask;
+
+            _settings = settings;
+
+            if (!string.IsNullOrEmpty(currentPrompt))
+            {
+                _settings.Prompt = currentPrompt;
+            }
+
+            if (!string.IsNullOrEmpty(currentNegativePrompt))
+            {
+                _settings.NegativePrompt = currentNegativePrompt;
+            }
+
+            if (currentPromptStyles.Any())
+            {
+                _settings.PromptStyles = currentPromptStyles;
+            }
+
+            if (currentLoras.Any())
+            {
+                _settings.Loras = currentLoras;
+            }
+
+            if (!string.IsNullOrEmpty(currentInitImage))
+            {
+                _settings.InitImage = currentInitImage;
+            }
+
+            if (!string.IsNullOrEmpty(currentMask))
+            {
+                _settings.Mask = currentMask;
+            }
+
+            mapSettingsToProperties();
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeletePreset()
+    {
+        if (!HasPresets)
+        {
+            return;
+        }
+
+        try
+        {
+            var name = await _popupService.DisplayActionSheetAsync("Delete Preset", "Cancel", null, AvailablePresets.ToArray());
+            if (string.IsNullOrEmpty(name) || name == "Cancel")
+            {
+                return;
+            }
+
+            var confirmed = await _popupService.DisplayAlertAsync("Delete Preset", $"Are you sure you want to delete \"{name}\"?", "Delete", "Cancel");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _presetService.DeletePresetAsync(name);
+            AvailablePresets = await _presetService.GetPresetsAsync();
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to delete preset. Please try again.");
+        }
+    }
+
     public override bool OnBackButtonPressed()
     {
         ConfirmSettingsCommand.Execute(null);
-
         return true;
     }
 
@@ -518,21 +886,21 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
                 : null;
             Sampler = _settings.Sampler;
             Scheduler = _settings.Scheduler;
-            
+
             if (Model != null)
             {
                 if (_settings.Vae != null)
                 {
-                    Vae = ModelResourceHelper.FindMatch(AvailableVaes, _settings.Vae) ?? "Automatic";
+                    Vae = resolveVae(_settings.Vae);
                 }
-                else if (TryGetPreference($"Vae_{Model.Key}", "Automatic", out var savedVae))
+                else if (tryGetPreference($"Vae_{Model.Key}", "Automatic", out var savedVae))
                 {
-                    Vae = ModelResourceHelper.FindMatch(AvailableVaes, savedVae) ?? "Automatic";
+                    Vae = resolveVae(savedVae);
                 }
                 else
                 {
                     var profile = GenerationProfile.GetDefault(_settings.ModelType);
-                    Vae = ModelResourceHelper.FindMatch(AvailableVaes, profile.DefaultVae) ?? "Automatic";
+                    Vae = resolveVae(profile.DefaultVae);
                 }
 
                 if (_settings.TextEncoder != null)
@@ -544,14 +912,14 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
                             ? currentTextEncoder
                             : "None";
                 }
-                else if (TryGetPreference($"TextEncoder_{Model.Key}", "None", out var savedTextEncoder))
+                else if (tryGetPreference($"TextEncoder_{Model.Key}", "None", out var savedTextEncoder))
                 {
-                    TextEncoder = ModelResourceHelper.FindMatch(AvailableTextEncoders, savedTextEncoder) ?? "None";
+                    TextEncoder = resolveTextEncoder(savedTextEncoder, _settings.ModelType);
                 }
                 else
                 {
                     var profile = GenerationProfile.GetDefault(_settings.ModelType);
-                    TextEncoder = ModelResourceHelper.FindMatch(AvailableTextEncoders, profile.DefaultTextEncoder) ?? "None";
+                    TextEncoder = resolveTextEncoder(profile.DefaultTextEncoder, _settings.ModelType);
                 }
             }
             else
@@ -560,112 +928,20 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
                 TextEncoder = _settings.TextEncoder;
             }
 
-            Seed = _settings.Seed.ToString();
+            Seed = formatSeedForDisplay(_settings.Seed);
             SelectedModelType = _settings.ModelType;
-            UpdateResourceVisibility(SelectedModelType);
+            syncModelTypeOption(SelectedModelType);
             Steps = _settings.Steps.ToString();
-            Upscaler = _settings.Upscaler?.ToString();
+            Upscaler = _settings.Upscaler;
             UpscaleLevel = _settings.UpscaleLevel == 0 ? "2" : _settings.UpscaleLevel.ToString();
             UpscaleSteps = _settings.UpscaleSteps.ToString();
-            IsHiresFixStepsVisible = CurrentCapabilities.SupportsUpscaling &&
-                CurrentCapabilities.SupportsHiresFix &&
-                string.IsNullOrEmpty(_settings.InitImage);
             Width = _settings.Width.ToString();
 
-            IsDistilledCfgScaleVisible = CurrentCapabilities.SupportsDistilledCfgScale &&
-                GenerationProfile.GetDefault(SelectedModelType).DefaultDistilledCfg.HasValue;
-            IsSeamlessVisible = CurrentCapabilities.SupportsSeamless && SelectedModelType == ModelType.SDXL;
+            updateDerivedState();
         }
         finally
         {
             _isInitializing = false;
-        }
-    }
-
-    [RelayCommand]
-    private async Task SavePreset()
-    {
-        var name = await _popupService.DisplayPromptAsync("Save Preset", "Enter a name for this preset:");
-        if (string.IsNullOrWhiteSpace(name)) return;
-
-        mapPropertiesToSettings();
-        await _presetService.SavePresetAsync(name, _settings);
-        AvailablePresets = await _presetService.GetPresetsAsync();
-        await _popupService.DisplayAlertAsync("Success", "Preset saved successfully.", "OK");
-    }
-
-    [RelayCommand]
-    private async Task LoadPreset()
-    {
-        if (AvailablePresets == null || !AvailablePresets.Any())
-        {
-            await _popupService.DisplayAlertAsync("No Presets", "No presets available to load.", "OK");
-            return;
-        }
-
-        var presets = AvailablePresets.ToArray();
-        var name = await _popupService.DisplayActionSheetAsync("Load Preset", "Cancel", null, presets);
-        if (string.IsNullOrEmpty(name) || name == "Cancel") return;
-
-        var settings = await _presetService.LoadPresetAsync(name);
-        if (settings != null && _settings != null)
-        {
-
-            // Store Prompt Page property values
-            var currentPrompt = _settings.Prompt;
-            var currentNegativePrompt = _settings.NegativePrompt;
-            var currentPromptStyles = _settings.PromptStyles;
-            var currentLoras = _settings.Loras;
-
-            // Store Image to Image Settings Page property values
-            var currentInitImage = _settings.InitImage;
-            var currentMask = _settings.Mask;
-
-            _settings = settings;
-
-            #region Prompt Page
-
-            // Set the Prompt Page properties back if they were previously set
-
-            if (!string.IsNullOrEmpty(currentPrompt))
-            {
-                _settings.Prompt = currentPrompt;
-            }
-
-            if (!string.IsNullOrEmpty(currentNegativePrompt))
-            {
-                _settings.NegativePrompt = currentNegativePrompt;
-            }
-
-            if (currentPromptStyles.Any())
-            {
-                _settings.PromptStyles = currentPromptStyles;
-            }
-
-            if (currentLoras.Any())
-            {
-                _settings.Loras = currentLoras;
-            }
-
-            #endregion
-
-            #region Image to Image Settings
-
-            // Set the init image and mask if it was already set
-
-            if (!string.IsNullOrEmpty(currentInitImage))
-            {
-                _settings.InitImage = currentInitImage;
-            }
-
-            if (!string.IsNullOrEmpty(currentMask))
-            {
-                _settings.Mask = currentMask;
-            }
-
-            #endregion
-
-            mapSettingsToProperties();
         }
     }
 
@@ -709,11 +985,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
         _settings.Sampler = Sampler ?? "Euler a";
 
-        if (long.TryParse(Seed, out var pSeed) ||
-            long.TryParse(SeedPlaceholder, out pSeed))
-        {
-            _settings.Seed = pSeed;
-        }
+        _settings.Seed = long.TryParse(Seed, out var pSeed) ? pSeed : -1;
 
         if (int.TryParse(Steps, out var pSteps) ||
             int.TryParse(StepsPlaceholder, out pSteps))
@@ -740,7 +1012,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
         _settings.ModelType = SelectedModelType;
         _settings.Scheduler = Scheduler;
-        if (UsesAuxiliaryModelResources(_settings.ModelType))
+
+        if (usesAuxiliaryModelResources(_settings.ModelType))
         {
             _settings.Vae = Vae;
             _settings.TextEncoder = TextEncoder;
@@ -753,7 +1026,104 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
     }
 
-    private void UpdateResourceVisibility(ModelType modelType)
+    private void updateDerivedState()
+    {
+        updateResourceVisibility(SelectedModelType);
+        IsDistilledCfgScaleVisible = CurrentCapabilities.SupportsDistilledCfgScale &&
+            GenerationProfile.GetDefault(SelectedModelType).DefaultDistilledCfg.HasValue;
+        DistilledCfgScaleLabel = ModelTypeHelper.GetDistilledCfgLabel(SelectedModelType, CurrentCapabilities);
+        IsSeamlessVisible = CurrentCapabilities.SupportsSeamless && SelectedModelType == ModelType.SDXL;
+
+        updateBatchVisibility();
+        syncImagesFromBatch();
+        updateUpscalingVisibility();
+        updateSeedState();
+        updateAdvancedSummary();
+    }
+
+    private void updateBatchVisibility()
+    {
+        IsBatchCountVisible = CurrentCapabilities.SupportsBatchCount;
+        IsBatchSizeVisible = string.IsNullOrEmpty(_settings.InitImage) || CurrentCapabilities.SupportsImg2ImgBatchSize;
+        IsImagesControlVisible = IsBatchCountVisible || IsBatchSizeVisible;
+    }
+
+    private void syncImagesFromBatch()
+    {
+        if (_isSyncingBatch)
+        {
+            return;
+        }
+
+        _isSyncingBatch = true;
+        try
+        {
+            var batchCount = parseClampedBatchValue(BatchCount);
+            var batchSize = parseClampedBatchValue(BatchSize);
+            var effectiveBatchCount = IsBatchCountVisible ? batchCount : 1;
+            var effectiveBatchSize = IsBatchSizeVisible ? batchSize : 1;
+            var total = effectiveBatchCount * effectiveBatchSize;
+
+            ImagesCount = Math.Clamp(total, 1, 9);
+            ImagesSummaryText = ModelTypeHelper.FormatImagesSummary(batchCount, batchSize, IsBatchCountVisible, IsBatchSizeVisible);
+            AdvancedBatchSummary = total == 1
+                ? "Total: 1 image"
+                : $"Total: {total} images ({effectiveBatchCount} × {effectiveBatchSize})";
+        }
+        finally
+        {
+            _isSyncingBatch = false;
+        }
+    }
+
+    private void updateBatchLabels()
+    {
+        var batchCount = parseClampedBatchValue(BatchCount);
+        var batchSize = parseClampedBatchValue(BatchSize);
+        var effectiveBatchCount = IsBatchCountVisible ? batchCount : 1;
+        var effectiveBatchSize = IsBatchSizeVisible ? batchSize : 1;
+        var total = effectiveBatchCount * effectiveBatchSize;
+
+        ImagesSummaryText = ModelTypeHelper.FormatImagesSummary(batchCount, batchSize, IsBatchCountVisible, IsBatchSizeVisible);
+        AdvancedBatchSummary = total == 1
+            ? "Total: 1 image"
+            : $"Total: {total} images ({effectiveBatchCount} × {effectiveBatchSize})";
+    }
+
+    private void updateUpscalingVisibility()
+    {
+        var hasInitImage = !string.IsNullOrEmpty(_settings.InitImage);
+        UpscalingSubtitle = ModelTypeHelper.GetUpscalingSubtitle(CurrentCapabilities, hasInitImage);
+        IsUpscalerVisible = CurrentCapabilities.SupportsUpscaling && EnableUpscaling;
+        IsUpscaleLevelVisible = CurrentCapabilities.SupportsUpscaling &&
+            CurrentCapabilities.SupportsConfigurableUpscaleScale &&
+            EnableUpscaling;
+        IsHiresFixStepsVisible = CurrentCapabilities.SupportsUpscaling &&
+            CurrentCapabilities.SupportsHiresFix &&
+            !hasInitImage &&
+            EnableUpscaling;
+    }
+
+    private void updateSeedState()
+    {
+        IsSeedLocked = long.TryParse(Seed, out var parsedSeed) && parsedSeed >= 0;
+        LockedSeedDisplayText = IsSeedLocked ? $"Seed: {Seed?.Trim()}" : string.Empty;
+    }
+
+    private void updateAdvancedSummary()
+    {
+        AdvancedSummaryText = ModelTypeHelper.BuildAdvancedSummary(
+            SelectedModelType,
+            CurrentCapabilities,
+            Sampler,
+            Scheduler,
+            IsDistilledCfgScaleVisible,
+            DistilledCfgScale,
+            IsSeamlessVisible,
+            EnableTiling);
+    }
+
+    private void updateResourceVisibility(ModelType modelType)
     {
         var profile = GenerationProfile.GetDefault(modelType);
         IsVaeVisible = CurrentCapabilities.SupportsVaes &&
@@ -762,17 +1132,81 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             !string.IsNullOrWhiteSpace(profile.DefaultTextEncoder);
     }
 
-    private void SetTextEncoderFromSavedValue(string savedTextEncoder)
+    private void syncModelTypeOption(ModelType modelType)
     {
-        var savedTextEncoderMatch = ModelResourceHelper.FindMatch(AvailableTextEncoders, savedTextEncoder);
-        var isKreaModel = SelectedModelType is ModelType.Krea2Turbo or ModelType.Krea2Raw;
-        TextEncoder = savedTextEncoderMatch != null &&
-            (!isKreaModel || ModelResourceHelper.IsKreaTextEncoder(savedTextEncoderMatch))
-                ? savedTextEncoderMatch
-                : ModelResourceHelper.FindMatch(AvailableTextEncoders, GenerationProfile.GetDefault(SelectedModelType).DefaultTextEncoder) ?? "None";
+        if (_isSyncingModelType)
+        {
+            return;
+        }
+
+        _isSyncingModelType = true;
+        try
+        {
+            SelectedModelTypeOption = findModelTypeOption(modelType);
+        }
+        finally
+        {
+            _isSyncingModelType = false;
+        }
     }
 
-    private static bool TryGetPreference(string key, string defaultValue, out string value)
+    private ModelTypeOption? findModelTypeOption(ModelType modelType)
+    {
+        return AvailableModelTypeOptions.FirstOrDefault(option => option.Value == modelType);
+    }
+
+    private string resolveVae(string? requestedVae)
+    {
+        if (string.IsNullOrWhiteSpace(requestedVae))
+        {
+            return "Automatic";
+        }
+
+        return ModelResourceHelper.FindMatch(AvailableVaes, requestedVae) ?? "Automatic";
+    }
+
+    private string resolveTextEncoder(string? requestedTextEncoder, ModelType modelType, bool fallbackToProfile = false)
+    {
+        var matchedTextEncoder = ModelResourceHelper.FindMatch(AvailableTextEncoders, requestedTextEncoder);
+        var isKreaModel = modelType is ModelType.Krea2Turbo or ModelType.Krea2Raw;
+
+        if (matchedTextEncoder != null && (!isKreaModel || ModelResourceHelper.IsKreaTextEncoder(matchedTextEncoder)))
+        {
+            return matchedTextEncoder;
+        }
+
+        if (fallbackToProfile)
+        {
+            return ModelResourceHelper.FindMatch(AvailableTextEncoders, GenerationProfile.GetDefault(modelType).DefaultTextEncoder) ?? "None";
+        }
+
+        return "None";
+    }
+
+    private IModelViewModel? findModelForType(ModelType modelType)
+    {
+        if (AvailableModelValues.Count == 0)
+        {
+            return modelType is ModelType.ZImageTurbo or ModelType.Flux or ModelType.Krea2Turbo or ModelType.Krea2Raw
+                ? null
+                : Model;
+        }
+
+        return AvailableModelValues.FirstOrDefault(model =>
+            ModelTypeHelper.MatchesModelType(model.Key, model.DisplayName, modelType));
+    }
+
+    private static string formatSeedForDisplay(long seed)
+    {
+        return seed < 0 ? string.Empty : seed.ToString();
+    }
+
+    private static int parseClampedBatchValue(string? value)
+    {
+        return int.TryParse(value, out var parsed) ? Math.Clamp(parsed, 1, 9) : 1;
+    }
+
+    private static bool tryGetPreference(string key, string defaultValue, out string value)
     {
         try
         {
@@ -791,7 +1225,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         return false;
     }
 
-    private static bool UsesAuxiliaryModelResources(ModelType modelType)
+    private static bool usesAuxiliaryModelResources(ModelType modelType)
     {
         return modelType is not ModelType.SD15 and not ModelType.SDXL;
     }
@@ -807,36 +1241,4 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             // MAUI's portable reference assembly does not implement Preferences.
         }
     }
-
-    private IModelViewModel? FindModelForType(ModelType modelType)
-    {
-        if (AvailableModelValues.Count == 0)
-        {
-            return modelType is ModelType.ZImageTurbo or ModelType.Flux or ModelType.Krea2Turbo or ModelType.Krea2Raw
-                ? null
-                : Model;
-        }
-
-        return AvailableModelValues.FirstOrDefault(model => IsModelForType(model, modelType));
-    }
-
-    private static bool IsModelForType(IModelViewModel model, ModelType modelType)
-    {
-        var identity = $"{model.Key} {model.DisplayName}";
-        return modelType switch
-        {
-            ModelType.SD15 => ContainsAny(identity, "sd15", "sd1.5", "v1-5"),
-            ModelType.SDXL => ContainsAny(identity, "sdxl", "sd_xl"),
-            ModelType.ZImageTurbo => ContainsAny(identity, "zimage", "z_image"),
-            ModelType.Flux => identity.Contains("flux", StringComparison.OrdinalIgnoreCase),
-            ModelType.Krea2Turbo or ModelType.Krea2Raw => identity.Contains("krea", StringComparison.OrdinalIgnoreCase),
-            _ => false
-        };
-    }
-
-    private static bool ContainsAny(string value, params string[] candidates)
-    {
-        return candidates.Any(candidate => value.Contains(candidate, StringComparison.OrdinalIgnoreCase));
-    }
-
 }

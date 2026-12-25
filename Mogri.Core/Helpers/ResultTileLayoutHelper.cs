@@ -26,13 +26,15 @@ public static class ResultTileLayoutHelper
 
     /// <summary>
     /// Calculates the display width and height for a result tile using a 1-column layout for a single image
+    /// (constrained to <paramref name="containerHeight"/> when positive while preserving aspect ratio)
     /// and a 2-column layout for two or more images (including 5+).
     /// </summary>
     public static (double Width, double Height) CalculateTileSize(
         double containerWidth,
         int itemCount,
         double aspectRatio,
-        double columnSpacing = DefaultColumnSpacing)
+        double columnSpacing = DefaultColumnSpacing,
+        double containerHeight = 0)
     {
         if (double.IsNaN(containerWidth) || double.IsInfinity(containerWidth) ||
             containerWidth <= 0 || itemCount <= 0)
@@ -52,6 +54,18 @@ public static class ResultTileLayoutHelper
             ? 1.0
             : Math.Clamp(aspectRatio, MinAspectRatio, MaxAspectRatio);
 
-        return (tileWidth, tileWidth / safeRatio);
+        var tileHeight = tileWidth / safeRatio;
+
+        if (itemCount == 1 &&
+            !double.IsNaN(containerHeight) &&
+            !double.IsInfinity(containerHeight) &&
+            containerHeight > 0 &&
+            tileHeight > containerHeight)
+        {
+            tileHeight = containerHeight;
+            tileWidth = tileHeight * safeRatio;
+        }
+
+        return (tileWidth, tileHeight);
     }
 }

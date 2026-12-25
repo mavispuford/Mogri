@@ -1,13 +1,27 @@
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
+using Mogri.Models;
 
 namespace Mogri.Interfaces.ViewModels.Pages;
 
+/// <summary>
+/// Defines the bindable contract for the Generation Settings page.
+/// </summary>
 public interface IGenerationSettingsPageViewModel : IPageViewModel
 {
     ModelType SelectedModelType { get; set; }
 
     List<ModelType> AvailableModelTypes { get; set; }
+
+    List<ModelTypeOption> AvailableModelTypeOptions { get; }
+
+    ModelTypeOption? SelectedModelTypeOption { get; set; }
+
+    bool IsAdvancedExpanded { get; set; }
+
+    IRelayCommand ToggleAdvancedCommand { get; }
+
+    string AdvancedSummaryText { get; }
 
     List<string> AvailableSchedulers { get; set; }
 
@@ -20,6 +34,18 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
     List<string> AvailableUpscaleLevelValues { get; set; }
 
     List<string> AvailableUpscalerValues { get; set; }
+
+    double ImagesCount { get; set; }
+
+    string ImagesSummaryText { get; }
+
+    string AdvancedBatchSummary { get; }
+
+    bool IsImagesControlVisible { get; }
+
+    bool IsBatchCountVisible { get; }
+
+    bool IsBatchSizeVisible { get; }
 
     string? BatchCount { get; set; }
 
@@ -36,6 +62,8 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
     string? DistilledCfgScale { get; set; }
 
     string? DistilledCfgScalePlaceholder { get; set; }
+
+    string DistilledCfgScaleLabel { get; }
 
     bool IsDistilledCfgScaleVisible { get; set; }
 
@@ -55,7 +83,19 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 
     string? SeedPlaceholder { get; set; }
 
+    bool IsSeedLocked { get; }
+
+    string LockedSeedDisplayText { get; }
+
+    IRelayCommand RandomizeSeedCommand { get; }
+
     bool EnableUpscaling { get; set; }
+
+    string UpscalingSubtitle { get; }
+
+    bool IsUpscalerVisible { get; }
+
+    bool IsUpscaleLevelVisible { get; }
 
     string? Upscaler { get; set; }
 
@@ -83,9 +123,13 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 
     IAsyncRelayCommand LoadPresetCommand { get; }
 
+    IAsyncRelayCommand DeletePresetCommand { get; }
+
+    bool HasPresets { get; }
+
     List<string> AvailablePresets { get; set; }
 
-    Models.BackendCapabilities CurrentCapabilities { get; }
+    BackendCapabilities CurrentCapabilities { get; }
 
     List<string> AvailableVaes { get; set; }
 

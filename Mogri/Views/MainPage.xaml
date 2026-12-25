@@ -147,20 +147,24 @@
                 </ImageButton>
             </Grid>
 
-            <ScrollView Grid.Row="2" VerticalOptions="Fill" VerticalScrollBarVisibility="Never" HorizontalScrollBarVisibility="Never">
+            <ScrollView x:Name="ResultsScrollView"
+                        Grid.Row="2"
+                        Margin="0,6,0,0"
+                        VerticalOptions="Fill"
+                        VerticalScrollBarVisibility="Never"
+                        HorizontalScrollBarVisibility="Never">
                 <FlexLayout x:Name="ImageLayout"
                             BindableLayout.ItemsSource="{Binding Results}" 
                             HorizontalOptions="Fill"
-                            VerticalOptions="Fill"
+                            VerticalOptions="Center"
                             Wrap="Wrap"
                             JustifyContent="SpaceEvenly"
                             AlignItems="Start"
-                            AlignContent="Start">
+                            AlignContent="Center">
                     <BindableLayout.ItemTemplate>
                         <DataTemplate x:DataType="viewModels:IResultItemViewModel">
                             <controls:ImageResultControl Source="{Binding ImageSource}"
                                                          Scale="0"
-                                                         Margin="0,0,0,12"
                                                          IsLoading="{Binding IsLoading}"/>
                         </DataTemplate>
                     </BindableLayout.ItemTemplate>

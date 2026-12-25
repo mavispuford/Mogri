@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <views:BasePage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-                xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
                 xmlns:pages="clr-namespace:Mogri.Interfaces.ViewModels.Pages"
-                xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels"
+                xmlns:behaviors="clr-namespace:Mogri.Behaviors"
                 xmlns:views="clr-namespace:Mogri.Views"
                 x:Class="Mogri.Views.GenerationSettingsPage"
                 x:DataType="pages:IGenerationSettingsPageViewModel"
@@ -13,10 +12,24 @@
     <views:BasePage.Resources>
         <ResourceDictionary>
             <Style TargetType="Label" x:Key="SettingLabel" BasedOn="{StaticResource LabelHeader}">
-                <Setter Property="VerticalTextAlignment" Value="Center"/>
+                <Setter Property="VerticalTextAlignment" Value="Center" />
+            </Style>
+
+            <Style TargetType="Label" x:Key="SettingSubtitle" BasedOn="{StaticResource DefaultLabelStyle}">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+            </Style>
+
+            <Style TargetType="Border" x:Key="SectionCard">
+                <Setter Property="StrokeShape" Value="RoundRectangle 12" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}" />
+                <Setter Property="Padding" Value="16" />
             </Style>
         </ResourceDictionary>
     </views:BasePage.Resources>
+
     <Shell.TitleView>
         <Label Text="Generation Settings" Style="{StaticResource LabelTitleView}" />
     </Shell.TitleView>
@@ -25,7 +38,7 @@
         <ToolbarItem Command="{Binding ResetValuesCommand}"
                      Text="Reset">
             <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
+                <FontImageSource Glyph="&#xf053;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
     </views:BasePage.ToolbarItems>
@@ -34,200 +47,476 @@
           Padding="0"
           Margin="0">
         <ScrollView Grid.Row="0" Orientation="Vertical">
-            <VerticalStackLayout>
+            <VerticalStackLayout Padding="16" Spacing="14">
 
-                <Grid Padding="20, 20, 20, 0" ColumnDefinitions="*, *" ColumnSpacing="10">
-                    <Button Text="Load Preset" Command="{Binding LoadPresetCommand}" />
-                    <Button Grid.Column="1" Text="Save Preset" Command="{Binding SavePresetCommand}" />
+                <!-- Presets -->
+                <Grid ColumnDefinitions="*, *, Auto" ColumnSpacing="8">
+                    <Button Grid.Column="0"
+                            Text="Load Preset"
+                            Command="{Binding LoadPresetCommand}" />
+                    <Button Grid.Column="1"
+                            Text="Save Preset"
+                            Command="{Binding SavePresetCommand}" />
+                    <ImageButton Grid.Column="2"
+                                 WidthRequest="44"
+                                 HeightRequest="44"
+                                 Padding="8"
+                                 BackgroundColor="Transparent"
+                                 IsEnabled="{Binding HasPresets}"
+                                 Command="{Binding DeletePresetCommand}"
+                                 SemanticProperties.Description="Delete preset">
+                        <ImageButton.Source>
+                            <FontImageSource Glyph="&#xe872;"
+                                             FontFamily="{StaticResource IconFontRegular}"
+                                             Size="24"
+                                             Color="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}" />
+                        </ImageButton.Source>
+                        <ImageButton.Triggers>
+                            <DataTrigger TargetType="ImageButton" Binding="{Binding HasPresets}" Value="False">
+                                <Setter Property="Opacity" Value="0.35" />
+                            </DataTrigger>
+                        </ImageButton.Triggers>
+                    </ImageButton>
                 </Grid>
 
-                <Grid Padding="20"
-                      RowDefinitions="auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto"
-                      RowSpacing="10"
-                      ColumnSpacing="16"
-                      ColumnDefinitions="32,auto,*"
-                      HorizontalOptions="Fill">
+                <!-- Essentials -->
+                <Border Style="{StaticResource SectionCard}">
+                    <VerticalStackLayout Spacing="14">
 
-                    <Image Grid.Row="0" WidthRequest="32" HeightRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xf609;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="0" Grid.Column="1" Text="Batch Count:" Style="{StaticResource SettingLabel}" />
-                    <Label Grid.Row="0" Grid.Column="2" Text="{Binding BatchCount}" HorizontalOptions="End" VerticalTextAlignment="Center" FontSize="16" />
+                        <!-- Model -->
+                        <VerticalStackLayout Spacing="2">
+                            <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xf720;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Model:" Style="{StaticResource SettingLabel}" />
+                            </Grid>
+                            <Picker Title="Model"
+                                    ItemsSource="{Binding AvailableModelValues}"
+                                    ItemDisplayBinding="{Binding DisplayName}"
+                                    SelectedItem="{Binding Model}"
+                                    FontSize="16"
+                                    HorizontalTextAlignment="Start"
+                                    HorizontalOptions="Fill" />
+                        </VerticalStackLayout>
 
-                    <Slider Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" Minimum="1" Maximum="9" Value="{Binding BatchCount}" ValueChanged="Slider_ValueChanged" HeightRequest="50" />
+                        <!-- Size / Aspect Ratio -->
+                        <Grid ColumnDefinitions="28, *, auto, 20" ColumnSpacing="12" MinimumHeightRequest="44">
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding ShowResolutionSelectCommand}" />
+                            </Grid.GestureRecognizers>
+                            <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe85b;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Grid.Column="1" Text="Size:" Style="{StaticResource SettingLabel}" />
+                            <Label Grid.Column="2" VerticalTextAlignment="Center" HorizontalTextAlignment="End" FontSize="16">
+                                <Label.FormattedText>
+                                    <FormattedString>
+                                        <Span Text="{Binding Width}" />
+                                        <Span Text=" × " />
+                                        <Span Text="{Binding Height}" />
+                                    </FormattedString>
+                                </Label.FormattedText>
+                            </Label>
+                            <Image Grid.Column="3" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe5cc;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                                </Image.Source>
+                            </Image>
+                        </Grid>
 
-                    <Image Grid.Row="2" WidthRequest="32" HeightRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xf088;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="2" Grid.Column="1" Text="Batch Size:" Style="{StaticResource SettingLabel}" />
-                    <Label Grid.Row="2" Grid.Column="2" Text="{Binding BatchSize}" HorizontalOptions="End" VerticalTextAlignment="Center" FontSize="16" />
+                        <!-- Steps & CFG side-by-side -->
+                        <Grid ColumnDefinitions="*, *" ColumnSpacing="12">
+                            <Grid Grid.Column="0" ColumnDefinitions="32, auto, *" ColumnSpacing="8">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe040;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Steps:" Style="{StaticResource SettingLabel}" />
+                                <Entry Grid.Column="2"
+                                       Placeholder="{Binding StepsPlaceholder}"
+                                       Text="{Binding Steps}"
+                                       Keyboard="Numeric"
+                                       FontSize="16"
+                                       MaxLength="3"
+                                       HorizontalTextAlignment="End">
+                                    <Entry.Behaviors>
+                                        <behaviors:CursorToEndOnFocusBehavior />
+                                    </Entry.Behaviors>
+                                </Entry>
+                            </Grid>
 
-                    <Slider Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" Minimum="1" Maximum="9" Value="{Binding BatchSize}" ValueChanged="Slider_ValueChanged" HeightRequest="50" />
+                            <Grid Grid.Column="1" ColumnDefinitions="32, auto, *" ColumnSpacing="8">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe719;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="CFG:" Style="{StaticResource SettingLabel}" />
+                                <Entry Grid.Column="2"
+                                       Placeholder="{Binding CfgScalePlaceholder}"
+                                       Text="{Binding CfgScale}"
+                                       Keyboard="Numeric"
+                                       FontSize="16"
+                                       MaxLength="6"
+                                       HorizontalTextAlignment="End">
+                                    <Entry.Behaviors>
+                                        <behaviors:CursorToEndOnFocusBehavior />
+                                    </Entry.Behaviors>
+                                </Entry>
+                            </Grid>
+                        </Grid>
 
-                    <Image Grid.Row="4" WidthRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe040;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="4" Grid.Column="1" Text="Steps:" Style="{StaticResource SettingLabel}"/>
-                    <Entry Grid.Row="4" Grid.Column="2" Placeholder="{Binding StepsPlaceholder}" Text="{Binding Steps}" Keyboard="Numeric" FontSize="16" MaxLength="3" HorizontalTextAlignment="End" />
+                        <!-- Images (maps to Batch Count when Batch Size is 1) -->
+                        <VerticalStackLayout Spacing="2" IsVisible="{Binding IsImagesControlVisible}">
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe413;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Images:" Style="{StaticResource SettingLabel}" />
+                                <Label Grid.Column="2"
+                                       Text="{Binding ImagesSummaryText}"
+                                       HorizontalOptions="End"
+                                       VerticalTextAlignment="Center"
+                                       FontSize="16" />
+                            </Grid>
+                            <Slider Minimum="1"
+                                    Maximum="9"
+                                    Value="{Binding ImagesCount}"
+                                    ValueChanged="Slider_ValueChanged"
+                                    HeightRequest="44" />
+                        </VerticalStackLayout>
 
-                    <Image Grid.Row="5" WidthRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xeb5f;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="5" Grid.Column="1" Text="Cfg Scale:" Style="{StaticResource SettingLabel}"/>
-                    <Entry Grid.Row="5" Grid.Column="2" Placeholder="{Binding CfgScalePlaceholder}" Text="{Binding CfgScale}" Keyboard="Numeric" FontSize="16" MaxLength="6" HorizontalTextAlignment="End" />
+                        <!-- Upscaling + conditional sub-controls -->
+                        <VerticalStackLayout Spacing="10" IsVisible="{Binding CurrentCapabilities.SupportsUpscaling}">
+                            <Grid ColumnDefinitions="28, *, auto" ColumnSpacing="12">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe8c4;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Upscaling" Style="{StaticResource SettingLabel}" />
+                                    <Label Text="{Binding UpscalingSubtitle}" Style="{StaticResource SettingSubtitle}" />
+                                </VerticalStackLayout>
+                                <Switch Grid.Column="2"
+                                        IsToggled="{Binding EnableUpscaling}"
+                                        HorizontalOptions="End"
+                                        VerticalOptions="Center" />
+                            </Grid>
 
-                    <Image Grid.Row="6" WidthRequest="32" IsVisible="{Binding IsDistilledCfgScaleVisible}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xeb5f;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="6" Grid.Column="1" Text="Shift:" Style="{StaticResource SettingLabel}" IsVisible="{Binding IsDistilledCfgScaleVisible}"/>
-                    <Entry Grid.Row="6" Grid.Column="2" Placeholder="{Binding DistilledCfgScalePlaceholder}" Text="{Binding DistilledCfgScale}" Keyboard="Numeric" FontSize="16" MaxLength="6" HorizontalTextAlignment="End" IsVisible="{Binding IsDistilledCfgScaleVisible}"/>
+                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsUpscalerVisible}">
+                                <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
+                                    <Label Grid.Column="1" Text="Upscaler:" Style="{StaticResource SettingLabel}" />
+                                </Grid>
+                                <Picker Title="Upscaler"
+                                        ItemsSource="{Binding AvailableUpscalerValues}"
+                                        SelectedItem="{Binding Upscaler}"
+                                        FontSize="16"
+                                        HorizontalTextAlignment="Start"
+                                        HorizontalOptions="Fill" />
+                            </VerticalStackLayout>
 
-                    <Image Grid.Row="7" WidthRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe8e5;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="7" Grid.Column="1" Text="Type:" Style="{StaticResource SettingLabel}"/>
-                    <Picker Grid.Row="7" Grid.Column="2" Title="Type" ItemsSource="{Binding AvailableModelTypes}" SelectedItem="{Binding SelectedModelType}" FontSize="16" HorizontalTextAlignment="End" />
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12" IsVisible="{Binding IsUpscaleLevelVisible}">
+                                <Label Grid.Column="1" Text="Upscale Lvl:" Style="{StaticResource SettingLabel}" />
+                                <Picker Grid.Column="2"
+                                        Title="Level"
+                                        ItemsSource="{Binding AvailableUpscaleLevelValues}"
+                                        SelectedItem="{Binding UpscaleLevel}"
+                                        FontSize="16"
+                                        HorizontalOptions="Fill"
+                                        HorizontalTextAlignment="End" />
+                            </Grid>
 
-                    <Image Grid.Row="8" WidthRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xf720;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="8" Grid.Column="1" Text="Model:" Style="{StaticResource SettingLabel}"/>
-                    <ScrollView 
-                        Grid.Row="8" Grid.Column="2"
-                        Orientation="Horizontal"
-                        HorizontalOptions="End">
-                        <Picker Title="Model" 
-                                ItemsSource="{Binding AvailableModelValues}"
-                                ItemDisplayBinding="{Binding DisplayName}"
-                                SelectedItem="{Binding Model}" 
-                                FontSize="16" 
-                                HorizontalTextAlignment="End"
-                                HorizontalOptions="End"/>
-                    </ScrollView>
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12" IsVisible="{Binding IsHiresFixStepsVisible}">
+                                <Label Grid.Column="1" Text="Hires Fix Steps:" Style="{StaticResource SettingLabel}" />
+                                <Entry Grid.Column="2"
+                                       Placeholder="{Binding UpscaleStepsPlaceholder}"
+                                       Text="{Binding UpscaleSteps}"
+                                       Keyboard="Numeric"
+                                       FontSize="16"
+                                       MaxLength="3"
+                                       HorizontalTextAlignment="End">
+                                    <Entry.Behaviors>
+                                        <behaviors:CursorToEndOnFocusBehavior />
+                                    </Entry.Behaviors>
+                                </Entry>
+                            </Grid>
+                        </VerticalStackLayout>
 
-                    <Image Grid.Row="9" WidthRequest="32" IsVisible="{Binding IsVaeVisible}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe3b8;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="9" Grid.Column="1" Text="VAE:" Style="{StaticResource SettingLabel}" IsVisible="{Binding IsVaeVisible}"/>
-                    <ScrollView 
-                        Grid.Row="9" Grid.Column="2"
-                        Orientation="Horizontal"
-                        HorizontalOptions="End"
-                        IsVisible="{Binding IsVaeVisible}">
-                        <Picker Title="VAE" 
-                                ItemsSource="{Binding AvailableVaes}"
-                                SelectedItem="{Binding Vae}" 
-                                FontSize="16" 
-                                HorizontalTextAlignment="End"
-                                HorizontalOptions="End"/>
-                    </ScrollView>
+                        <!-- Locked Seed indicator -->
+                        <Border IsVisible="{Binding IsSeedLocked}"
+                                StrokeShape="RoundRectangle 10"
+                                StrokeThickness="1"
+                                Stroke="{AppThemeBinding Light={StaticResource LivingCoral}, Dark={StaticResource LivingCoral}}"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource Gray900}}"
+                                Padding="12,6">
+                            <Grid ColumnDefinitions="22, *, auto" ColumnSpacing="8" VerticalOptions="Center">
+                                <Image Grid.Column="0" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe3a5;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{StaticResource LivingCoral}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1"
+                                       Text="{Binding LockedSeedDisplayText}"
+                                       VerticalTextAlignment="Center"
+                                       FontSize="13"
+                                       LineBreakMode="TailTruncation" />
+                                <Button Grid.Column="2"
+                                        Text="Randomize"
+                                        Command="{Binding RandomizeSeedCommand}"
+                                        Padding="12,6"
+                                        MinimumHeightRequest="36"
+                                        FontSize="12" />
+                            </Grid>
+                        </Border>
 
-                    <Image Grid.Row="10" WidthRequest="32" IsVisible="{Binding IsTextEncoderVisible}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe86f;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="10" Grid.Column="1" Text="Text Encoder:" Style="{StaticResource SettingLabel}" IsVisible="{Binding IsTextEncoderVisible}"/>
-                    <ScrollView 
-                        Grid.Row="10" Grid.Column="2"
-                        Orientation="Horizontal"
-                        HorizontalOptions="End"
-                        IsVisible="{Binding IsTextEncoderVisible}">
-                        <Picker Title="Text Encoder" 
-                                ItemsSource="{Binding AvailableTextEncoders}"
-                                SelectedItem="{Binding TextEncoder}" 
-                                FontSize="16" 
-                                HorizontalTextAlignment="End"
-                                HorizontalOptions="End"/>
-                    </ScrollView>
+                    </VerticalStackLayout>
+                </Border>
 
-                    <Image Grid.Row="11" WidthRequest="32" IsVisible="{Binding CurrentCapabilities.SupportsSamplerList}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe8f4;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="11" Grid.Column="1" Text="Sampler:" Style="{StaticResource SettingLabel}" IsVisible="{Binding CurrentCapabilities.SupportsSamplerList}"/>
-                    <Picker Grid.Row="11" Grid.Column="2" Title="Sampler" ItemsSource="{Binding AvailableSamplerValues}" SelectedItem="{Binding Sampler}" FontSize="16" HorizontalTextAlignment="End" IsVisible="{Binding CurrentCapabilities.SupportsSamplerList}"/>
+                <!-- Collapsible Advanced -->
+                <Border Style="{StaticResource SectionCard}" Padding="0">
+                    <VerticalStackLayout Spacing="0">
 
-                    <Image Grid.Row="12" WidthRequest="32" IsVisible="{Binding CurrentCapabilities.SupportsSchedulers}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe924;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="12" Grid.Column="1" Text="Scheduler:" Style="{StaticResource SettingLabel}" IsVisible="{Binding CurrentCapabilities.SupportsSchedulers}"/>
-                    <Picker Grid.Row="12" Grid.Column="2" Title="Scheduler" ItemsSource="{Binding AvailableSchedulers}" SelectedItem="{Binding Scheduler}" FontSize="16" HorizontalTextAlignment="End" IsVisible="{Binding CurrentCapabilities.SupportsSchedulers}"/>
+                        <Grid Padding="16,14"
+                              ColumnDefinitions="*, 28"
+                              ColumnSpacing="12"
+                              MinimumHeightRequest="52">
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding ToggleAdvancedCommand}" />
+                            </Grid.GestureRecognizers>
+                            <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Advanced" Style="{StaticResource LabelHeaderBold}" />
+                                <Label Text="{Binding AdvancedSummaryText}"
+                                       Style="{StaticResource SettingSubtitle}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="2" />
+                            </VerticalStackLayout>
+                            <Image Grid.Column="1"
+                                   WidthRequest="24"
+                                   HeightRequest="24"
+                                   VerticalOptions="Center"
+                                   HorizontalOptions="End">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe5cf;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                                <Image.Triggers>
+                                    <DataTrigger TargetType="Image" Binding="{Binding IsAdvancedExpanded}" Value="True">
+                                        <Setter Property="Rotation" Value="180" />
+                                    </DataTrigger>
+                                </Image.Triggers>
+                            </Image>
+                        </Grid>
 
-                    <Image Grid.Row="13" WidthRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe85b;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="13" Grid.Column="1" Text="Width/Height:" Style="{StaticResource SettingLabel}">
-                        <Label.GestureRecognizers>
-                            <TapGestureRecognizer Command="{Binding ShowResolutionSelectCommand}"/>
-                        </Label.GestureRecognizers>
-                    </Label>
-                    <Label Grid.Row="13" Grid.Column="2" VerticalTextAlignment="Center" HorizontalTextAlignment="End" FontSize="16">
-                        <Label.FormattedText>
-                            <FormattedString>
-                                <Span Text="{Binding Width}" />
-                                <Span Text="x" />
-                                <Span Text="{Binding Height}" />
-                            </FormattedString>
-                        </Label.FormattedText>
-                        <Label.GestureRecognizers>
-                            <TapGestureRecognizer Command="{Binding ShowResolutionSelectCommand}"/>
-                        </Label.GestureRecognizers>
-                    </Label>
-                    
-                    <Image Grid.Row="14" WidthRequest="32">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe3a5;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="14" Grid.Column="1" Text="Seed:" Style="{StaticResource SettingLabel}"/>
-                    <Entry Grid.Row="14" Grid.Column="2" Placeholder="{Binding SeedPlaceholder}" Text="{Binding Seed}" Keyboard="Numeric" FontSize="16" HorizontalTextAlignment="End" />
+                        <VerticalStackLayout IsVisible="{Binding IsAdvancedExpanded}" Padding="16,0,16,16" Spacing="12">
+                            <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
 
-                    <Image Grid.Row="15" WidthRequest="32" IsVisible="{Binding CurrentCapabilities.SupportsUpscaling}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe8c4;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="15" Grid.Column="1" Text="Upscaling:" Style="{StaticResource SettingLabel}" IsVisible="{Binding CurrentCapabilities.SupportsUpscaling}"/>
-                    <Switch Grid.Row="15" Grid.Column="2" IsToggled="{Binding EnableUpscaling}" IsVisible="{Binding CurrentCapabilities.SupportsUpscaling}" HorizontalOptions="End" />
-                    <Label Grid.Row="16" Grid.Column="1" Text="Upscaler:" Style="{StaticResource SettingLabel}" IsVisible="{Binding CurrentCapabilities.SupportsUpscaling}"/>
-                    <Picker Grid.Row="16" Grid.Column="2" Title="Upscaler" ItemsSource="{Binding AvailableUpscalerValues}" SelectedItem="{Binding Upscaler}" FontSize="16" HorizontalTextAlignment="End" IsVisible="{Binding CurrentCapabilities.SupportsUpscaling}"/>
-                    <Label Grid.Row="17" Grid.Column="1" Text="Upscale Lvl:" Style="{StaticResource SettingLabel}" IsVisible="{Binding CurrentCapabilities.SupportsConfigurableUpscaleScale}"/>
-                    <Picker Grid.Row="17" Grid.Column="2" Title="Level" ItemsSource="{Binding AvailableUpscaleLevelValues}" SelectedItem="{Binding UpscaleLevel}" FontSize="16" HorizontalTextAlignment="End" IsVisible="{Binding CurrentCapabilities.SupportsConfigurableUpscaleScale}"/>
+                            <!-- Model Type override -->
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe574;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Model Type:" Style="{StaticResource SettingLabel}" />
+                                <Picker Grid.Column="2"
+                                        Title="Model Type"
+                                        ItemsSource="{Binding AvailableModelTypeOptions}"
+                                        ItemDisplayBinding="{Binding DisplayName}"
+                                        SelectedItem="{Binding SelectedModelTypeOption}"
+                                        FontSize="16"
+                                        HorizontalOptions="Fill"
+                                        HorizontalTextAlignment="End" />
+                            </Grid>
 
-                    <Label Grid.Row="18" Grid.Column="1" Text="Hires Fix Steps:" Style="{StaticResource SettingLabel}" IsVisible="{Binding IsHiresFixStepsVisible}"/>
-                    <Entry Grid.Row="18" Grid.Column="2" Placeholder="{Binding UpscaleStepsPlaceholder}" Text="{Binding UpscaleSteps}" Keyboard="Numeric" FontSize="16" HorizontalTextAlignment="End" IsVisible="{Binding IsHiresFixStepsVisible}"/>
+                            <!-- Distilled CFG / Flux Guidance / Shift -->
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12" IsVisible="{Binding IsDistilledCfgScaleVisible}">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe429;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="{Binding DistilledCfgScaleLabel}" Style="{StaticResource SettingLabel}" />
+                                <Entry Grid.Column="2"
+                                       Placeholder="{Binding DistilledCfgScalePlaceholder}"
+                                       Text="{Binding DistilledCfgScale}"
+                                       Keyboard="Numeric"
+                                       FontSize="16"
+                                       MaxLength="6"
+                                       HorizontalTextAlignment="End">
+                                    <Entry.Behaviors>
+                                        <behaviors:CursorToEndOnFocusBehavior />
+                                    </Entry.Behaviors>
+                                </Entry>
+                            </Grid>
 
-                    <Image Grid.Row="19" Grid.Column="0" WidthRequest="32" IsVisible="{Binding IsSeamlessVisible}">
-                        <Image.Source>
-                            <FontImageSource Glyph="&#xe421;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                        </Image.Source>
-                    </Image>
-                    <Label Grid.Row="19" Grid.Column="1" Text="Make Tiled:" Style="{StaticResource SettingLabel}" IsVisible="{Binding IsSeamlessVisible}"/>
-                    <Switch Grid.Row="19" Grid.Column="2" IsToggled="{Binding EnableTiling}" IsVisible="{Binding IsSeamlessVisible}" HorizontalOptions="End" />
+                            <!-- Sampler -->
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12" IsVisible="{Binding CurrentCapabilities.SupportsSamplerList}">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe268;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Sampler:" Style="{StaticResource SettingLabel}" />
+                                <Picker Grid.Column="2"
+                                        Title="Sampler"
+                                        ItemsSource="{Binding AvailableSamplerValues}"
+                                        SelectedItem="{Binding Sampler}"
+                                        FontSize="16"
+                                        HorizontalOptions="Fill"
+                                        HorizontalTextAlignment="End" />
+                            </Grid>
 
-                </Grid>
+                            <!-- Scheduler -->
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12" IsVisible="{Binding CurrentCapabilities.SupportsSchedulers}">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe6e1;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Scheduler:" Style="{StaticResource SettingLabel}" />
+                                <Picker Grid.Column="2"
+                                        Title="Scheduler"
+                                        ItemsSource="{Binding AvailableSchedulers}"
+                                        SelectedItem="{Binding Scheduler}"
+                                        FontSize="16"
+                                        HorizontalOptions="Fill"
+                                        HorizontalTextAlignment="End" />
+                            </Grid>
+
+                            <!-- Seed with Randomize button -->
+                            <Grid ColumnDefinitions="28, auto, *, 44" ColumnSpacing="8">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe3a5;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Seed:" Style="{StaticResource SettingLabel}" />
+                                <Entry Grid.Column="2"
+                                       Placeholder="Random (-1)"
+                                       Text="{Binding Seed}"
+                                       Keyboard="Numeric"
+                                       FontSize="16"
+                                       HorizontalTextAlignment="End">
+                                    <Entry.Behaviors>
+                                        <behaviors:CursorToEndOnFocusBehavior />
+                                    </Entry.Behaviors>
+                                </Entry>
+                                <ImageButton Grid.Column="3"
+                                             WidthRequest="44"
+                                             HeightRequest="44"
+                                             Padding="10"
+                                             BackgroundColor="Transparent"
+                                             Command="{Binding RandomizeSeedCommand}"
+                                             SemanticProperties.Description="Randomize seed">
+                                    <ImageButton.Source>
+                                        <FontImageSource Glyph="&#xeb40;"
+                                                         FontFamily="{StaticResource IconFontRegular}"
+                                                         Size="24"
+                                                         Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </ImageButton.Source>
+                                </ImageButton>
+                            </Grid>
+
+                            <!-- VAE -->
+                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVaeVisible}">
+                                <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
+                                    <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xeb77;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                        </Image.Source>
+                                    </Image>
+                                    <Label Grid.Column="1" Text="VAE:" Style="{StaticResource SettingLabel}" />
+                                </Grid>
+                                <Picker Title="VAE"
+                                        ItemsSource="{Binding AvailableVaes}"
+                                        SelectedItem="{Binding Vae}"
+                                        FontSize="16"
+                                        HorizontalTextAlignment="Start"
+                                        HorizontalOptions="Fill" />
+                            </VerticalStackLayout>
+
+                            <!-- Text Encoder -->
+                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsTextEncoderVisible}">
+                                <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
+                                    <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xe262;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                        </Image.Source>
+                                    </Image>
+                                    <Label Grid.Column="1" Text="Text Encoder:" Style="{StaticResource SettingLabel}" />
+                                </Grid>
+                                <Picker Title="Text Encoder"
+                                        ItemsSource="{Binding AvailableTextEncoders}"
+                                        SelectedItem="{Binding TextEncoder}"
+                                        FontSize="16"
+                                        HorizontalTextAlignment="Start"
+                                        HorizontalOptions="Fill" />
+                            </VerticalStackLayout>
+
+                            <!-- Batch Count -->
+                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsBatchCountVisible}">
+                                <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12">
+                                    <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xf609;" FontFamily="{StaticResource IconFontLight}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                        </Image.Source>
+                                    </Image>
+                                    <Label Grid.Column="1" Text="Batch Count:" Style="{StaticResource SettingLabel}" />
+                                    <Label Grid.Column="2" Text="{Binding BatchCount}" HorizontalOptions="End" VerticalTextAlignment="Center" FontSize="16" />
+                                </Grid>
+                                <Slider Minimum="1"
+                                        Maximum="9"
+                                        Value="{Binding BatchCount}"
+                                        ValueChanged="Slider_ValueChanged"
+                                        HeightRequest="44" />
+                            </VerticalStackLayout>
+
+                            <!-- Batch Size -->
+                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsBatchSizeVisible}">
+                                <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12">
+                                    <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xf088;" FontFamily="{StaticResource IconFontLight}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                        </Image.Source>
+                                    </Image>
+                                    <Label Grid.Column="1" Text="Batch Size:" Style="{StaticResource SettingLabel}" />
+                                    <Label Grid.Column="2" Text="{Binding BatchSize}" HorizontalOptions="End" VerticalTextAlignment="Center" FontSize="16" />
+                                </Grid>
+                                <Slider Minimum="1"
+                                        Maximum="9"
+                                        Value="{Binding BatchSize}"
+                                        ValueChanged="Slider_ValueChanged"
+                                        HeightRequest="44" />
+                            </VerticalStackLayout>
+
+                            <Label Text="{Binding AdvancedBatchSummary}"
+                                   Style="{StaticResource SettingSubtitle}"
+                                   HorizontalTextAlignment="End"
+                                   IsVisible="{Binding IsImagesControlVisible}" />
+
+                            <!-- Make Tiled -->
+                            <Grid ColumnDefinitions="28, *, auto" ColumnSpacing="12" IsVisible="{Binding IsSeamlessVisible}">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe421;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Make Tiled:" Style="{StaticResource SettingLabel}" />
+                                <Switch Grid.Column="2" IsToggled="{Binding EnableTiling}" HorizontalOptions="End" VerticalOptions="Center" />
+                            </Grid>
+
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
             </VerticalStackLayout>
         </ScrollView>
 
@@ -235,7 +524,7 @@
             <Button Text="Cancel" Command="{Binding CancelCommand}" BackgroundColor="Transparent" TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
             <Button Text="Apply" Command="{Binding ConfirmSettingsCommand}" WidthRequest="100" />
         </HorizontalStackLayout>
-        
+
     </Grid>
 
 </views:BasePage>

@@ -85,9 +85,19 @@ public partial class ImageResultControl : ContentView
             // Avoid possible animation hitches caused by image loading
             await Task.Delay(300);
 
-            if (Handler != null)
+            try
             {
-                await ImageControl.ScaleToAsync(1, 250u, Easing.CubicInOut);
+                if (Handler != null)
+                {
+                    await ImageControl.ScaleToAsync(1, 250u, Easing.CubicInOut);
+                }
+            }
+            finally
+            {
+                if (ImageControl.Scale < 1)
+                {
+                    ImageControl.Scale = 1;
+                }
             }
         }
     }

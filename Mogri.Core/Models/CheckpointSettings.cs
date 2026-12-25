@@ -1,3 +1,5 @@
+using Mogri.Enums;
+
 namespace Mogri.Models;
 
 /// <summary>
@@ -5,6 +7,7 @@ namespace Mogri.Models;
 /// </summary>
 public class CheckpointSettings
 {
+    public ModelType? ModelType { get; set; }
     public int Steps { get; set; }
     public double GuidanceScale { get; set; }
     public double? DistilledCfgScale { get; set; }
@@ -26,6 +29,7 @@ public class CheckpointSettings
 
         return new CheckpointSettings
         {
+            ModelType = settings.ModelType,
             Steps = settings.Steps,
             GuidanceScale = settings.GuidanceScale,
             DistilledCfgScale = settings.DistilledCfgScale,
@@ -46,6 +50,11 @@ public class CheckpointSettings
     public void ApplyTo(PromptSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+
+        if (ModelType.HasValue)
+        {
+            settings.ModelType = ModelType.Value;
+        }
 
         settings.Steps = Steps;
         settings.GuidanceScale = GuidanceScale;

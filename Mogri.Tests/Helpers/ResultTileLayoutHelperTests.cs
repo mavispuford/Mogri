@@ -88,6 +88,82 @@ public class ResultTileLayoutHelperTests
     }
 
     [Fact]
+    public void CalculateTileSize_SinglePortraitImageExceedingContainerHeight_ScalesDownPreservingAspectRatio()
+    {
+        // Arrange
+        const double containerWidth = 360;
+        const double containerHeight = 420;
+
+        // Act
+        var (width, height) = ResultTileLayoutHelper.CalculateTileSize(
+            containerWidth,
+            itemCount: 1,
+            aspectRatio: 0.5,
+            containerHeight: containerHeight);
+
+        // Assert
+        Assert.Equal(210, width, precision: 3);
+        Assert.Equal(420, height, precision: 3);
+    }
+
+    [Fact]
+    public void CalculateTileSize_SingleSquareImageExceedingContainerHeight_FitsWithinContainerHeight()
+    {
+        // Arrange
+        const double containerWidth = 400;
+        const double containerHeight = 320;
+
+        // Act
+        var (width, height) = ResultTileLayoutHelper.CalculateTileSize(
+            containerWidth,
+            itemCount: 1,
+            aspectRatio: 1.0,
+            containerHeight: containerHeight);
+
+        // Assert
+        Assert.Equal(320, width, precision: 3);
+        Assert.Equal(320, height, precision: 3);
+    }
+
+    [Fact]
+    public void CalculateTileSize_SingleLandscapeImageWithinContainerHeight_UsesFullWidth()
+    {
+        // Arrange
+        const double containerWidth = 400;
+        const double containerHeight = 420;
+
+        // Act
+        var (width, height) = ResultTileLayoutHelper.CalculateTileSize(
+            containerWidth,
+            itemCount: 1,
+            aspectRatio: 2.0,
+            containerHeight: containerHeight);
+
+        // Assert
+        Assert.Equal(400, width, precision: 3);
+        Assert.Equal(200, height, precision: 3);
+    }
+
+    [Fact]
+    public void CalculateTileSize_MultipleImages_IgnoresContainerHeightForScrollingGrid()
+    {
+        // Arrange
+        const double containerWidth = 400;
+        const double containerHeight = 200;
+
+        // Act
+        var (width, height) = ResultTileLayoutHelper.CalculateTileSize(
+            containerWidth,
+            itemCount: 4,
+            aspectRatio: 0.5,
+            containerHeight: containerHeight);
+
+        // Assert
+        Assert.Equal(188, width, precision: 3);
+        Assert.Equal(376, height, precision: 3);
+    }
+
+    [Fact]
     public void CalculateTileSize_ZeroContainerOrItems_ReturnsZero()
     {
         // Arrange & Act

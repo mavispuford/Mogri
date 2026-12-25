@@ -11,7 +11,11 @@ public partial class GenerationSettingsPage : BasePage
     {
         if (sender is Slider slider)
         {
-            slider.Value = Math.Round(e.NewValue);
+            var rounded = Math.Round(e.NewValue);
+            if (Math.Abs(slider.Value - rounded) > 0.001)
+            {
+                slider.Value = rounded;
+            }
         }
     }
 }

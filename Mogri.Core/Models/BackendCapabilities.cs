@@ -76,6 +76,16 @@ public record BackendCapabilities
     /// </summary>
     public bool UsesDirectSourceOnZeroDenoise { get; init; }
 
+    /// <summary>
+    /// Gets whether changing the selected model triggers a server-global checkpoint reload.
+    /// </summary>
+    public bool ReloadsGlobalCheckpointOnModelChange { get; init; }
+
+    /// <summary>
+    /// Gets whether distilled CFG maps to backend model-sampling shift or FLUX guidance instead of a generic distilled CFG scale.
+    /// </summary>
+    public bool UsesModelSamplingShift { get; init; }
+
     public static BackendCapabilities None => new();
 
     public static BackendCapabilities Full => new()
@@ -92,6 +102,7 @@ public record BackendCapabilities
         SupportsVaes = true,
         SupportsTextEncoders = true,
         SupportsBatchCount = true,
-        SupportsImg2ImgBatchSize = true
+        SupportsImg2ImgBatchSize = true,
+        ReloadsGlobalCheckpointOnModelChange = true
     };
 }

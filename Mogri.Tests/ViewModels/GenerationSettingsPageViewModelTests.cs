@@ -12,14 +12,15 @@ namespace Mogri.Tests.ViewModels;
 public class GenerationSettingsPageViewModelTests
 {
     [Fact]
-    public async Task OnNavigatedToAsync_ForgeWithoutSourceImage_ShowsHiresFixSteps()
+    public async Task OnNavigatedToAsync_ForgeWithoutSourceImageAndUpscalingEnabled_ShowsHiresFixSteps()
     {
         // Arrange
         var viewModel = CreateViewModel(
-            new PromptSettings(),
+            new PromptSettings { EnableUpscaling = true },
             new BackendCapabilities
             {
                 SupportsUpscaling = true,
+                SupportsConfigurableUpscaleScale = true,
                 SupportsHiresFix = true
             });
 
@@ -27,7 +28,58 @@ public class GenerationSettingsPageViewModelTests
         await viewModel.OnNavigatedToAsync();
 
         // Assert
+        Assert.True(viewModel.IsUpscalerVisible);
+        Assert.True(viewModel.IsUpscaleLevelVisible);
         Assert.True(viewModel.IsHiresFixStepsVisible);
+        Assert.Equal("Hires Fix pass", viewModel.UpscalingSubtitle);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_ForgeWithoutSourceImageAndUpscalingDisabled_HidesUpscaleDetails()
+    {
+        // Arrange
+        var viewModel = CreateViewModel(
+            new PromptSettings { EnableUpscaling = false },
+            new BackendCapabilities
+            {
+                SupportsUpscaling = true,
+                SupportsConfigurableUpscaleScale = true,
+                SupportsHiresFix = true
+            });
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert
+        Assert.False(viewModel.IsUpscalerVisible);
+        Assert.False(viewModel.IsUpscaleLevelVisible);
+        Assert.False(viewModel.IsHiresFixStepsVisible);
+    }
+
+    [Fact]
+    public async Task EnableUpscaling_ToggledOn_SelectsDefaultUpscalerAndShowsControls()
+    {
+        // Arrange
+        var viewModel = CreateViewModel(
+            new PromptSettings { EnableUpscaling = false },
+            new BackendCapabilities
+            {
+                SupportsUpscaling = true,
+                SupportsConfigurableUpscaleScale = false,
+                SupportsHiresFix = false
+            },
+            upscalers: ["4x-UltraSharp.pth"]);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.EnableUpscaling = true;
+
+        // Assert
+        Assert.Equal("4x-UltraSharp.pth", viewModel.Upscaler);
+        Assert.True(viewModel.IsUpscalerVisible);
+        Assert.False(viewModel.IsUpscaleLevelVisible);
+        Assert.False(viewModel.IsHiresFixStepsVisible);
+        Assert.Equal("Pixel upscale model", viewModel.UpscalingSubtitle);
     }
 
     [Fact]
@@ -35,7 +87,7 @@ public class GenerationSettingsPageViewModelTests
     {
         // Arrange
         var viewModel = CreateViewModel(
-            new PromptSettings { InitImage = "source-image" },
+            new PromptSettings { InitImage = "source-image", EnableUpscaling = true },
             new BackendCapabilities
             {
                 SupportsUpscaling = true,
@@ -47,21 +99,42 @@ public class GenerationSettingsPageViewModelTests
 
         // Assert
         Assert.False(viewModel.IsHiresFixStepsVisible);
+        Assert.Equal("Pixel upscale model", viewModel.UpscalingSubtitle);
     }
 
     [Fact]
-    public async Task OnNavigatedToAsync_BackendWithoutHiresFix_HidesHiresFixSteps()
+    public async Task OnNavigatedToAsync_BackendWithoutUpscaling_HidesHiresFixSteps()
     {
         // Arrange
         var viewModel = CreateViewModel(
-            new PromptSettings(),
+            new PromptSettings { EnableUpscaling = true },
             new BackendCapabilities { SupportsUpscaling = false });
 
         // Act
         await viewModel.OnNavigatedToAsync();
 
         // Assert
+        Assert.False(viewModel.IsUpscalerVisible);
+        Assert.False(viewModel.IsUpscaleLevelVisible);
         Assert.False(viewModel.IsHiresFixStepsVisible);
+    }
+
+    [Fact]
+    public void ToggleAdvancedCommand_DefaultsCollapsedAndTogglesExpandedState()
+    {
+        // Arrange
+        var viewModel = CreateViewModel(new PromptSettings(), BackendCapabilities.Full);
+
+        // Assert default
+        Assert.False(viewModel.IsAdvancedExpanded);
+
+        // Act & Assert toggle on
+        viewModel.ToggleAdvancedCommand.Execute(null);
+        Assert.True(viewModel.IsAdvancedExpanded);
+
+        // Act & Assert toggle off
+        viewModel.ToggleAdvancedCommand.Execute(null);
+        Assert.False(viewModel.IsAdvancedExpanded);
     }
 
     [Theory]
@@ -104,6 +177,148 @@ public class GenerationSettingsPageViewModelTests
         // Assert
         Assert.True(viewModel.IsVaeVisible);
         Assert.True(viewModel.IsTextEncoderVisible);
+    }
+
+    [Theory]
+    [InlineData("krea2_raw_bf16.safetensors", ModelType.Krea2Raw, "52")]
+    [InlineData("juggernautXL_ragnarok.safetensors", ModelType.SDXL, "30")]
+    [InlineData("flux1-dev.safetensors", ModelType.Flux, "20")]
+    [InlineData("z_image_turbo_bf16.safetensors", ModelType.ZImageTurbo, "8")]
+    public async Task ModelChanged_WithoutSavedCheckpoint_InfersTypeAndAppliesProfileDefaultsWithoutAlert(
+        string newModelKey,
+        ModelType expectedType,
+        string expectedSteps)
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        var initialModel = CreateModel("v1-5-pruned-emaonly.safetensors");
+        var newModel = CreateModel(newModelKey);
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.SD15,
+                Model = initialModel,
+                Width = 512,
+                Height = 512
+            },
+            new BackendCapabilities { UsesModelSamplingShift = true },
+            [initialModel, newModel],
+            popupService: popupService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = newModel;
+
+        // Assert
+        Assert.Equal(expectedType, viewModel.SelectedModelType);
+        Assert.Equal(expectedType, viewModel.SelectedModelTypeOption?.Value);
+        Assert.Equal(expectedSteps, viewModel.Steps);
+        popupService.Verify(
+            service => service.DisplayAlertAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ModelChanged_WithSavedCheckpoint_AppliesSavedModelTypeAndSettings()
+    {
+        // Arrange
+        var initialModel = CreateModel("v1-5-pruned-emaonly.safetensors");
+        var customModel = CreateModel("dreamshaper_8.safetensors");
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+        checkpointService
+            .Setup(service => service.Load("dreamshaper_8.safetensors"))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.Flux,
+                Steps = 18,
+                GuidanceScale = 1.5,
+                DistilledCfgScale = 4.2,
+                Sampler = "Euler",
+                Scheduler = "beta",
+                Width = 832,
+                Height = 1216,
+                BatchCount = 2,
+                BatchSize = 3,
+                EnableTiling = false
+            });
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.SD15,
+                Model = initialModel
+            },
+            new BackendCapabilities
+            {
+                UsesModelSamplingShift = true,
+                SupportsDistilledCfgScale = true,
+                SupportsSamplerList = true,
+                SupportsSchedulers = true,
+                SupportsBatchCount = true,
+                SupportsImg2ImgBatchSize = true
+            },
+            [initialModel, customModel],
+            checkpointSettingsService: checkpointService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = customModel;
+
+        // Assert
+        Assert.Equal(ModelType.Flux, viewModel.SelectedModelType);
+        Assert.Equal("18", viewModel.Steps);
+        Assert.Equal("1.5", viewModel.CfgScale);
+        Assert.Equal("4.2", viewModel.DistilledCfgScale);
+        Assert.Equal("832", viewModel.Width);
+        Assert.Equal("1216", viewModel.Height);
+        Assert.Equal("Flux Guidance:", viewModel.DistilledCfgScaleLabel);
+        Assert.Equal("6 (2×3)", viewModel.ImagesSummaryText);
+    }
+
+    [Fact]
+    public async Task ModelChanged_AmbiguousNameWithoutSavedCheckpoint_PreservesCurrentModelType()
+    {
+        // Arrange
+        var initialModel = CreateModel("v1-5-pruned-emaonly.safetensors");
+        var ambiguousModel = CreateModel("dreamshaper_8.safetensors");
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.SD15,
+                Model = initialModel
+            },
+            BackendCapabilities.Full,
+            [initialModel, ambiguousModel]);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = ambiguousModel;
+
+        // Assert
+        Assert.Equal(ModelType.SD15, viewModel.SelectedModelType);
+    }
+
+    [Fact]
+    public async Task SelectedModelTypeChanged_WithAmbiguousModel_KeepsSelectedModel()
+    {
+        // Arrange
+        var ambiguousModel = CreateModel("dreamshaper_8.safetensors");
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.SD15,
+                Model = ambiguousModel
+            },
+            BackendCapabilities.Full,
+            [ambiguousModel]);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.SelectedModelType = ModelType.SDXL;
+
+        // Assert
+        Assert.Equal("dreamshaper_8.safetensors", viewModel.Model?.Key);
+        Assert.Equal("1024", viewModel.Width);
+        Assert.Equal("1024", viewModel.Height);
     }
 
     [Fact]
@@ -150,10 +365,285 @@ public class GenerationSettingsPageViewModelTests
     }
 
     [Fact]
+    public async Task ImagesCountAndBatchControls_SyncCleanlyWithoutClobberingBatchSize()
+    {
+        // Arrange
+        var viewModel = CreateViewModel(new PromptSettings { BatchCount = 1, BatchSize = 1 }, BackendCapabilities.Full);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act 1: Essentials Images slider maps to BatchCount, keeps BatchSize = 1
+        viewModel.ImagesCount = 4;
+
+        // Assert 1
+        Assert.Equal("4", viewModel.BatchCount);
+        Assert.Equal("1", viewModel.BatchSize);
+        Assert.Equal("4", viewModel.ImagesSummaryText);
+
+        // Act 2: Advanced BatchCount × BatchSize updates breakdown summary without losing BatchSize
+        viewModel.BatchCount = "2";
+        viewModel.BatchSize = "3";
+
+        // Assert 2
+        Assert.Equal("2", viewModel.BatchCount);
+        Assert.Equal("3", viewModel.BatchSize);
+        Assert.Equal("6 (2×3)", viewModel.ImagesSummaryText);
+        Assert.Equal(6, viewModel.ImagesCount);
+        Assert.Equal("Total: 6 images (2 × 3)", viewModel.AdvancedBatchSummary);
+    }
+
+    [Fact]
+    public async Task SeedStateAndRandomizeCommand_ReflectLockedSeedAndResetToRandom()
+    {
+        // Arrange
+        var viewModel = CreateViewModel(new PromptSettings { Seed = 12345 }, BackendCapabilities.Full);
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert locked
+        Assert.True(viewModel.IsSeedLocked);
+        Assert.Equal("Seed: 12345", viewModel.LockedSeedDisplayText);
+
+        // Act
+        viewModel.RandomizeSeedCommand.Execute(null);
+
+        // Assert unlocked
+        Assert.Equal(string.Empty, viewModel.Seed);
+        Assert.False(viewModel.IsSeedLocked);
+        Assert.Equal(string.Empty, viewModel.LockedSeedDisplayText);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_RandomSeed_LeavesSeedEmptyAndSavesMinusOne()
+    {
+        // Arrange
+        var model = CreateModel("sd_xl_base_1.0.safetensors");
+        var backend = CreateBackendMock(BackendCapabilities.Full, [model], model);
+        var popupService = new Mock<IPopupService>();
+        var navigationService = new Mock<INavigationService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            navigationService.Object,
+            loadingCoordinator.Object,
+            presetService.Object,
+            checkpointService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = model, Seed = -1 } }
+        });
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert display state
+        Assert.Equal(string.Empty, viewModel.Seed);
+        Assert.False(viewModel.IsSeedLocked);
+
+        // Act save
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert saved value
+        backend.Verify(
+            service => service.SaveSettingsAsync(
+                It.Is<PromptSettings>(saved => saved.Seed == -1),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Theory]
+    [InlineData(ModelType.Flux, false, "Distilled CFG:")]
+    [InlineData(ModelType.Flux, true, "Flux Guidance:")]
+    [InlineData(ModelType.ZImageTurbo, true, "Shift:")]
+    [InlineData(ModelType.Krea2Turbo, true, "Shift:")]
+    public async Task OnNavigatedToAsync_DistilledCfgScaleLabel_MatchesBackendAndModelType(
+        ModelType modelType,
+        bool usesModelSamplingShift,
+        string expectedLabel)
+    {
+        // Arrange
+        var viewModel = CreateViewModel(
+            new PromptSettings { ModelType = modelType },
+            new BackendCapabilities
+            {
+                SupportsDistilledCfgScale = true,
+                UsesModelSamplingShift = usesModelSamplingShift
+            });
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert
+        Assert.Equal(expectedLabel, viewModel.DistilledCfgScaleLabel);
+    }
+
+    [Fact]
+    public async Task ConfirmSettings_ComfyBackend_DoesNotPromptConfirmModelChange()
+    {
+        // Arrange
+        var currentModel = CreateModel("model-a.safetensors");
+        var nextModel = CreateModel("model-b.safetensors");
+        var popupService = new Mock<IPopupService>();
+        var backend = CreateBackendMock(
+            new BackendCapabilities
+            {
+                ReloadsGlobalCheckpointOnModelChange = false
+            },
+            [currentModel, nextModel],
+            currentModel);
+        var navigationService = new Mock<INavigationService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            navigationService.Object,
+            loadingCoordinator.Object,
+            presetService.Object,
+            checkpointService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        viewModel.Model = nextModel;
+
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        popupService.Verify(
+            service => service.DisplayAlertAsync("Confirm Model Change", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+        backend.Verify(
+            service => service.SaveSettingsAsync(
+                It.Is<PromptSettings>(saved => saved.Model != null && saved.Model.Key == "model-b.safetensors"),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ConfirmSettings_ForgeBackendWithDifferentModel_PromptsConfirmModelChange()
+    {
+        // Arrange
+        var currentModel = CreateModel("model-a.safetensors");
+        var nextModel = CreateModel("model-b.safetensors");
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Confirm Model Change", It.IsAny<string>(), "CHANGE", "Keep"))
+            .ReturnsAsync(false);
+        var backend = CreateBackendMock(
+            BackendCapabilities.Full,
+            [currentModel, nextModel],
+            currentModel);
+        var navigationService = new Mock<INavigationService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            navigationService.Object,
+            loadingCoordinator.Object,
+            presetService.Object,
+            checkpointService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        viewModel.Model = nextModel;
+
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        popupService.Verify(
+            service => service.DisplayAlertAsync("Confirm Model Change", It.IsAny<string>(), "CHANGE", "Keep"),
+            Times.Once);
+        backend.Verify(
+            service => service.SaveSettingsAsync(
+                It.Is<PromptSettings>(saved => saved.Model != null && saved.Model.Key == "model-a.safetensors"),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task DeletePresetCommand_WhenConfirmed_DeletesPresetAndRefreshesList()
+    {
+        // Arrange
+        var presets = new List<string> { "Draft", "Final" };
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.DisplayActionSheetAsync("Delete Preset", "Cancel", null, It.IsAny<string[]>()))
+            .ReturnsAsync("Draft");
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Delete Preset", "Are you sure you want to delete \"Draft\"?", "Delete", "Cancel"))
+            .ReturnsAsync(true);
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync(() => new List<string>(presets));
+        presetService
+            .Setup(service => service.DeletePresetAsync("Draft"))
+            .Callback(() => presets.Remove("Draft"))
+            .Returns(Task.CompletedTask);
+
+        var viewModel = CreateViewModel(
+            new PromptSettings(),
+            BackendCapabilities.Full,
+            popupService: popupService,
+            presetService: presetService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.DeletePresetCommand.ExecuteAsync(null);
+
+        // Assert
+        presetService.Verify(service => service.DeletePresetAsync("Draft"), Times.Once);
+        Assert.Equal(["Final"], viewModel.AvailablePresets);
+        Assert.True(viewModel.HasPresets);
+    }
+
+    [Fact]
+    public async Task DeletePresetCommand_WhenCancelled_DoesNotDeletePreset()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.DisplayActionSheetAsync("Delete Preset", "Cancel", null, It.IsAny<string[]>()))
+            .ReturnsAsync("Draft");
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Delete Preset", "Are you sure you want to delete \"Draft\"?", "Delete", "Cancel"))
+            .ReturnsAsync(false);
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync(["Draft"]);
+
+        var viewModel = CreateViewModel(
+            new PromptSettings(),
+            BackendCapabilities.Full,
+            popupService: popupService,
+            presetService: presetService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.DeletePresetCommand.ExecuteAsync(null);
+
+        // Assert
+        presetService.Verify(service => service.DeletePresetAsync(It.IsAny<string>()), Times.Never);
+        Assert.Equal(["Draft"], viewModel.AvailablePresets);
+    }
+
+    [Fact]
     public async Task ConfirmSettings_IntegratedModel_DoesNotSaveAuxiliaryResources()
     {
         // Arrange
-        var backend = new Mock<IImageGenerationCoordinator>();
         var model = CreateModel("sd_xl_base_1.0.safetensors");
         var settings = new PromptSettings
         {
@@ -162,43 +652,26 @@ public class GenerationSettingsPageViewModelTests
             Vae = "Qwen2D_VAE.safetensors",
             TextEncoder = "qwen_3_4b.safetensors"
         };
-        backend.SetupGet(service => service.Capabilities).Returns(BackendCapabilities.Full);
-        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Dictionary<string, string>());
-        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IUpscalerViewModel>());
-        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IModelViewModel> { model });
-        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
+        var backend = CreateBackendMock(BackendCapabilities.Full, [model], model);
         backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string> { "Qwen2D_VAE.safetensors" });
+            .ReturnsAsync(["Qwen2D_VAE.safetensors"]);
         backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string> { "qwen_3_4b.safetensors" });
-        backend.Setup(service => service.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(model);
-        backend.Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(["qwen_3_4b.safetensors"]);
 
         var popupService = new Mock<IPopupService>();
         var navigationService = new Mock<INavigationService>();
-        navigationService.Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
-            .Returns(Task.CompletedTask);
         var loadingCoordinator = new Mock<ILoadingCoordinator>();
-        loadingCoordinator.Setup(service => service.ShowAsync(It.IsAny<string?>()))
-            .Returns(Task.CompletedTask);
-        loadingCoordinator.Setup(service => service.HideAsync())
-            .Returns(Task.CompletedTask);
         var presetService = new Mock<IPresetService>();
-        presetService.Setup(service => service.GetPresetsAsync())
-            .ReturnsAsync(new List<string>());
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
 
         var viewModel = new GenerationSettingsPageViewModel(
             backend.Object,
             popupService.Object,
             navigationService.Object,
             loadingCoordinator.Object,
-            presetService.Object);
+            presetService.Object,
+            checkpointService.Object);
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, settings }
@@ -223,31 +696,7 @@ public class GenerationSettingsPageViewModelTests
         // Arrange
         var callOrder = new List<string>();
         var model = CreateModel("sd_xl_base_1.0.safetensors");
-        var settings = new PromptSettings
-        {
-            ModelType = ModelType.SDXL,
-            Model = model
-        };
-
-        var backend = new Mock<IImageGenerationCoordinator>();
-        backend.SetupGet(service => service.Capabilities).Returns(BackendCapabilities.Full);
-        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Dictionary<string, string>());
-        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IUpscalerViewModel>());
-        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IModelViewModel> { model });
-        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(model);
-        backend.Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
+        var backend = CreateBackendMock(BackendCapabilities.Full, [model], model);
         var popupService = new Mock<IPopupService>();
         var navigationService = new Mock<INavigationService>();
         navigationService.Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
@@ -263,18 +712,19 @@ public class GenerationSettingsPageViewModelTests
             .Returns(Task.CompletedTask);
 
         var presetService = new Mock<IPresetService>();
-        presetService.Setup(service => service.GetPresetsAsync())
-            .ReturnsAsync(new List<string>());
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
 
         var viewModel = new GenerationSettingsPageViewModel(
             backend.Object,
             popupService.Object,
             navigationService.Object,
             loadingCoordinator.Object,
-            presetService.Object);
+            presetService.Object,
+            checkpointService.Object);
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
-            { NavigationParams.PromptSettings, settings }
+            { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.SDXL, Model = model } }
         });
         await viewModel.OnNavigatedToAsync();
 
@@ -291,28 +741,7 @@ public class GenerationSettingsPageViewModelTests
         // Arrange
         var callOrder = new List<string>();
         var model = CreateModel("sd_xl_base_1.0.safetensors");
-        var settings = new PromptSettings
-        {
-            ModelType = ModelType.SDXL,
-            Model = model
-        };
-
-        var backend = new Mock<IImageGenerationCoordinator>();
-        backend.SetupGet(service => service.Capabilities).Returns(BackendCapabilities.Full);
-        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Dictionary<string, string>());
-        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IUpscalerViewModel>());
-        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IModelViewModel> { model });
-        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(model);
+        var backend = CreateBackendMock(BackendCapabilities.Full, [model], model);
         backend.Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Save failed"));
 
@@ -335,18 +764,19 @@ public class GenerationSettingsPageViewModelTests
             .Returns(Task.CompletedTask);
 
         var presetService = new Mock<IPresetService>();
-        presetService.Setup(service => service.GetPresetsAsync())
-            .ReturnsAsync(new List<string>());
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
 
         var viewModel = new GenerationSettingsPageViewModel(
             backend.Object,
             popupService.Object,
             navigationService.Object,
             loadingCoordinator.Object,
-            presetService.Object);
+            presetService.Object,
+            checkpointService.Object);
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
-            { NavigationParams.PromptSettings, settings }
+            { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.SDXL, Model = model } }
         });
         await viewModel.OnNavigatedToAsync();
 
@@ -369,36 +799,31 @@ public class GenerationSettingsPageViewModelTests
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,
-        List<IModelViewModel>? models = null)
+        List<IModelViewModel>? models = null,
+        List<string>? upscalers = null,
+        Mock<IPopupService>? popupService = null,
+        Mock<IPresetService>? presetService = null,
+        Mock<ICheckpointSettingsService>? checkpointSettingsService = null)
     {
-        var backend = new Mock<IImageGenerationCoordinator>();
-        backend.SetupGet(service => service.Capabilities).Returns(capabilities);
-        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Dictionary<string, string>());
-        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<IUpscalerViewModel>());
-        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(models ?? new List<IModelViewModel>());
-        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string>());
-        backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string> { "ae.safetensors" });
-        backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<string> { "qwen_3_4b.safetensors" });
-
-        var popupService = new Mock<IPopupService>();
+        var backend = CreateBackendMock(capabilities, models ?? [], null, upscalers);
+        var resolvedPopupService = popupService ?? new Mock<IPopupService>();
         var navigationService = new Mock<INavigationService>();
         var loadingCoordinator = new Mock<ILoadingCoordinator>();
-        var presetService = new Mock<IPresetService>();
-        presetService.Setup(service => service.GetPresetsAsync())
-            .ReturnsAsync(new List<string>());
+        var resolvedPresetService = presetService ?? new Mock<IPresetService>();
+        if (presetService == null)
+        {
+            resolvedPresetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+        }
+
+        var resolvedCheckpointService = checkpointSettingsService ?? new Mock<ICheckpointSettingsService>();
 
         var viewModel = new GenerationSettingsPageViewModel(
             backend.Object,
-            popupService.Object,
+            resolvedPopupService.Object,
             navigationService.Object,
             loadingCoordinator.Object,
-            presetService.Object);
+            resolvedPresetService.Object,
+            resolvedCheckpointService.Object);
 
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
@@ -408,11 +833,45 @@ public class GenerationSettingsPageViewModelTests
         return viewModel;
     }
 
+    private static Mock<IImageGenerationCoordinator> CreateBackendMock(
+        BackendCapabilities capabilities,
+        List<IModelViewModel> models,
+        IModelViewModel? selectedModel,
+        List<string>? upscalers = null)
+    {
+        var backend = new Mock<IImageGenerationCoordinator>();
+        backend.SetupGet(service => service.Capabilities).Returns(capabilities);
+        backend.Setup(service => service.GetSamplersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, string>());
+        backend.Setup(service => service.GetUpscalersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((upscalers ?? []).Select(CreateUpscaler).ToList());
+        backend.Setup(service => service.GetModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(models);
+        backend.Setup(service => service.GetSchedulersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        backend.Setup(service => service.GetVaesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["ae.safetensors"]);
+        backend.Setup(service => service.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["qwen_3_4b.safetensors"]);
+        backend.Setup(service => service.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(selectedModel);
+        backend.Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        return backend;
+    }
+
     private static IModelViewModel CreateModel(string key)
     {
         var model = new Mock<IModelViewModel>();
         model.SetupProperty(value => value.Key, key);
         model.SetupProperty(value => value.DisplayName, key);
         return model.Object;
+    }
+
+    private static IUpscalerViewModel CreateUpscaler(string name)
+    {
+        var upscaler = new Mock<IUpscalerViewModel>();
+        upscaler.SetupGet(value => value.Name).Returns(name);
+        return upscaler.Object;
     }
 }

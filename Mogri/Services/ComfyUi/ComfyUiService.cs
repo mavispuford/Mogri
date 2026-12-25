@@ -98,7 +98,9 @@ public class ComfyUiService : IImageGenerationBackend
         SupportsTextEncoders = true,
         SupportsBatchCount = true,
         SupportsImg2ImgBatchSize = true,
-        UsesDirectSourceOnZeroDenoise = true
+        UsesDirectSourceOnZeroDenoise = true,
+        ReloadsGlobalCheckpointOnModelChange = false,
+        UsesModelSamplingShift = true
     };
 
     public ComfyUiService(
