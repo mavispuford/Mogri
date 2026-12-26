@@ -19,6 +19,8 @@ public interface IPromptPageViewModel : IPageViewModel
 
     ObservableCollection<IPromptStyleViewModel> SelectedPromptStyles { get; set; }
 
+    bool HasSelectedPromptStyles { get; }
+
     IRelayCommand ResetPageCommand { get; }
 
     IAsyncRelayCommand ConfirmCommand { get; }

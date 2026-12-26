@@ -1,3 +1,4 @@
+using System.Net;
 using Mogri.Helpers;
 using Mogri.Models;
 using Xunit;
@@ -265,6 +266,31 @@ public class BackendConnectionHelperTests
 
         // Act
         var result = BackendConnectionHelper.IsSameOrigin(baseUri, targetUri);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, null, true, "Authentication failed. Check your Comfy Cloud API key.")]
+    [InlineData(HttpStatusCode.Forbidden, null, true, "Authentication failed. Check your Comfy Cloud API key.")]
+    [InlineData(HttpStatusCode.Unauthorized, null, false, "Authentication failed. Check your auth header settings.")]
+    [InlineData(HttpStatusCode.Forbidden, null, false, "Authentication failed. Check your auth header settings.")]
+    [InlineData(HttpStatusCode.NotFound, "Not Found", false, "Server reachable, but the expected API endpoint was not found (404). Verify the selected backend and URL.")]
+    [InlineData(HttpStatusCode.InternalServerError, "Server Error", false, "Server responded with HTTP 500 (Server Error).")]
+    [InlineData(HttpStatusCode.BadGateway, "", false, "Server responded with HTTP 502.")]
+    public void FormatConnectionTestHttpFailure_ReturnsClearUserMessage(
+        HttpStatusCode statusCode,
+        string? reasonPhrase,
+        bool isComfyCloud,
+        string expected)
+    {
+        // Arrange
+        var code = statusCode;
+        var reason = reasonPhrase;
+
+        // Act
+        var result = BackendConnectionHelper.FormatConnectionTestHttpFailure(code, reason, isComfyCloud);
 
         // Assert
         Assert.Equal(expected, result);

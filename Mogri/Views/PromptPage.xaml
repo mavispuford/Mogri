@@ -80,21 +80,26 @@
                        VerticalTextAlignment="Center"
                        FontSize="18" />
 
-                <ImageButton Grid.Column="1"
+                <Button Grid.Column="1"
+                        Text="Bake into prompt"
+                        Command="{Binding ShowPromptStyleExtractionPromptCommand}"
+                        IsVisible="{Binding HasSelectedPromptStyles}"
+                        FontSize="12"
+                        Padding="12,5"
+                        MinimumHeightRequest="34"
+                        CornerRadius="12"
+                        VerticalOptions="Center"
+                        BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}"
+                        BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Secondary}}"
+                        BorderWidth="1"
+                        TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}" />
+
+                <ImageButton Grid.Column="2"
                              Command="{Binding ShowPromptStyleSelectionPageCommand}"
                              VerticalOptions="Center"
                              ToolTipProperties.Text="Select a style to add">
                     <ImageButton.Source>
                         <FontImageSource Glyph="&#xe03b;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
-                    </ImageButton.Source>
-                </ImageButton>
-
-                <ImageButton Grid.Column="2"
-                             Command="{Binding ShowPromptStyleExtractionPromptCommand}"
-                             VerticalOptions="Center"
-                             ToolTipProperties.Text="Extract the prompt(s) from the selected styles">
-                    <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe5d8;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </ImageButton.Source>
                 </ImageButton>
             </Grid>

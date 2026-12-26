@@ -365,6 +365,42 @@ public class LoraSelectionPageViewModelTests
         imageGenerationMock.Verify(service => service.GetLorasAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task OnBackButtonPressed_CancelsAndReturnsOriginalSettings()
+    {
+        // Arrange
+        IDictionary<string, object>? returnedParams = null;
+        var navigationService = new Mock<INavigationService>();
+        navigationService
+            .Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback<IDictionary<string, object>>(parameters => returnedParams = parameters)
+            .Returns(Task.CompletedTask);
+
+        var originalSettings = new PromptSettings { Loras = [] };
+        var lora = CreateLora("added.safetensors", LoraBaseModel.SDXL);
+        var viewModel = CreateViewModel(originalSettings, [lora], navigationService.Object);
+
+        try
+        {
+            await viewModel.OnNavigatedToAsync();
+            viewModel.SelectedLoras.Add(lora);
+
+            // Act
+            var handled = viewModel.OnBackButtonPressed();
+
+            // Assert
+            Assert.True(handled);
+            Assert.NotNull(returnedParams);
+            var returnedSettings = Assert.IsType<PromptSettings>(returnedParams![NavigationParams.PromptSettings]);
+            Assert.Same(originalSettings, returnedSettings);
+            Assert.Empty(returnedSettings.Loras);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
+    }
+
     private static List<ILoraViewModel> CreateFullCatalog()
     {
         return

@@ -69,8 +69,38 @@
         </ResourceDictionary>
     </views:BasePage.Resources>
     
-    <Grid>
-        <RefreshView IsRefreshing="{Binding IsRefreshing}"
+    <Grid RowDefinitions="auto, *">
+        <Border Grid.Row="0"
+                IsVisible="{Binding IsVaultMode}"
+                BackgroundColor="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource CadetDark}}"
+                StrokeThickness="0"
+                Padding="12,8">
+            <Grid ColumnDefinitions="*, auto" ColumnSpacing="10">
+                <HorizontalStackLayout Grid.Column="0" Spacing="8" VerticalOptions="Center">
+                    <Image WidthRequest="18" HeightRequest="18" VerticalOptions="Center">
+                        <Image.Source>
+                            <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="18" Color="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource LivingCoral}}" />
+                        </Image.Source>
+                    </Image>
+                    <Label Text="Vault Mode"
+                           FontFamily="ComfortaaBold"
+                           FontSize="13"
+                           VerticalTextAlignment="Center"
+                           TextColor="{AppThemeBinding Light={StaticResource CadetDark}, Dark={StaticResource White}}" />
+                </HorizontalStackLayout>
+                <Button Grid.Column="1"
+                        Text="Exit"
+                        Command="{Binding ExitVaultModeCommand}"
+                        FontSize="12"
+                        Padding="14,5"
+                        MinimumHeightRequest="34"
+                        CornerRadius="14"
+                        SemanticProperties.Description="Exit vault mode" />
+            </Grid>
+        </Border>
+
+        <RefreshView Grid.Row="1"
+                 IsRefreshing="{Binding IsRefreshing}"
                  Command="{Binding PullDownGestureCommand}"
                  RefreshColor="Transparent">
             <CollectionView ItemsSource="{Binding HistoryItems}"
@@ -169,6 +199,7 @@
         </RefreshView>
 
         <Grid x:Name="BottomPanel"
+              Grid.Row="1"
               VerticalOptions="End"
               HeightRequest="100"
               Margin="-1"

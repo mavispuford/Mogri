@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using Mogri.Models;
@@ -227,6 +228,25 @@ public static class BackendConnectionHelper
         return string.Equals(baseUri.Scheme, targetUri.Scheme, StringComparison.OrdinalIgnoreCase)
             && string.Equals(baseUri.Host, targetUri.Host, StringComparison.OrdinalIgnoreCase)
             && baseUri.Port == targetUri.Port;
+    }
+
+    public static string FormatConnectionTestHttpFailure(HttpStatusCode statusCode, string? reasonPhrase, bool isComfyCloud)
+    {
+        if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return isComfyCloud
+                ? "Authentication failed. Check your Comfy Cloud API key."
+                : "Authentication failed. Check your auth header settings.";
+        }
+
+        if (statusCode == HttpStatusCode.NotFound)
+        {
+            return "Server reachable, but the expected API endpoint was not found (404). Verify the selected backend and URL.";
+        }
+
+        return string.IsNullOrWhiteSpace(reasonPhrase)
+            ? $"Server responded with HTTP {(int)statusCode}."
+            : $"Server responded with HTTP {(int)statusCode} ({reasonPhrase}).";
     }
 
     private static bool containsControlCharacters(string value)

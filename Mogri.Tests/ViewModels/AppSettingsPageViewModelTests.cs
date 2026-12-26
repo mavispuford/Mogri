@@ -169,6 +169,135 @@ public class AppSettingsPageViewModelTests
         navigationService.Verify(service => service.GoBackAsync(), Times.Once);
     }
 
+    [Fact]
+    public async Task OnBackButtonPressed_DiscardsEditsAndCancels()
+    {
+        // Arrange
+        var store = CreateDefaultStore();
+        var (viewModel, _, navigationService) = CreateViewModel(store, Constants.BackendNames.SdForgeNeo);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ServerUrl = "http://unsaved.local:7860";
+
+        // Act
+        var handled = viewModel.OnBackButtonPressed();
+
+        // Assert
+        Assert.True(handled);
+        Assert.Equal("http://forge.local:7860", store[Constants.BackendNames.SdForgeNeo].ServerUrl);
+        navigationService.Verify(service => service.GoBackAsync(), Times.Once);
+        navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TestConnectionCommand_WithUnsavedValidSettings_TestsWithoutSavingAndShowsSuccess()
+    {
+        // Arrange
+        var store = CreateDefaultStore();
+        BackendConnectionSettings? testedSettings = null;
+        var backendMock = new Mock<IImageGenerationBackend>();
+        backendMock.SetupGet(b => b.Name).Returns(Constants.BackendNames.SdForgeNeo);
+        backendMock
+            .Setup(b => b.TestConnectionAsync(It.IsAny<BackendConnectionSettings>(), It.IsAny<CancellationToken>()))
+            .Callback<BackendConnectionSettings, CancellationToken>((settings, _) => testedSettings = settings)
+            .ReturnsAsync(BackendConnectionTestResult.Success($"Connected to {Constants.BackendNames.SdForgeNeo}."));
+
+        var (viewModel, _, _) = CreateViewModel(store, Constants.BackendNames.SdForgeNeo, forgeBackendOverride: backendMock.Object);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ServerUrl = "http://unsaved.local:7860";
+
+        // Act
+        await viewModel.TestConnectionCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(testedSettings);
+        Assert.Equal("http://unsaved.local:7860", testedSettings!.ServerUrl);
+        Assert.Equal("http://forge.local:7860", store[Constants.BackendNames.SdForgeNeo].ServerUrl);
+        Assert.True(viewModel.HasConnectionTestResult);
+        Assert.True(viewModel.IsConnectionTestSuccess);
+        Assert.Equal($"Connected to {Constants.BackendNames.SdForgeNeo}.", viewModel.ConnectionTestMessage);
+    }
+
+    [Fact]
+    public async Task TestConnectionCommand_WhenBackendFails_ShowsFailureMessage()
+    {
+        // Arrange
+        var store = CreateDefaultStore();
+        var backendMock = new Mock<IImageGenerationBackend>();
+        backendMock.SetupGet(b => b.Name).Returns(Constants.BackendNames.SdForgeNeo);
+        backendMock
+            .Setup(b => b.TestConnectionAsync(It.IsAny<BackendConnectionSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BackendConnectionTestResult.Failure("Connection timed out."));
+
+        var (viewModel, _, _) = CreateViewModel(store, Constants.BackendNames.SdForgeNeo, forgeBackendOverride: backendMock.Object);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.TestConnectionCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.True(viewModel.HasConnectionTestResult);
+        Assert.False(viewModel.IsConnectionTestSuccess);
+        Assert.Equal("Connection timed out.", viewModel.ConnectionTestMessage);
+    }
+
+    [Fact]
+    public async Task TestConnectionCommand_WithInvalidUrl_ShowsValidationErrorWithoutCallingBackend()
+    {
+        // Arrange
+        var store = CreateDefaultStore();
+        var backendMock = new Mock<IImageGenerationBackend>();
+        backendMock.SetupGet(b => b.Name).Returns(Constants.BackendNames.SdForgeNeo);
+        var (viewModel, _, _) = CreateViewModel(store, Constants.BackendNames.SdForgeNeo, forgeBackendOverride: backendMock.Object);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ServerUrl = "invalid-url";
+
+        // Act
+        await viewModel.TestConnectionCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.True(viewModel.HasConnectionTestResult);
+        Assert.False(viewModel.IsConnectionTestSuccess);
+        Assert.False(string.IsNullOrWhiteSpace(viewModel.ConnectionTestMessage));
+        backendMock.Verify(
+            b => b.TestConnectionAsync(It.IsAny<BackendConnectionSettings>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ConnectionTestResult_WhenFieldOrBackendChanges_ClearsMessage()
+    {
+        // Arrange
+        var store = CreateDefaultStore();
+        var backendMock = new Mock<IImageGenerationBackend>();
+        backendMock.SetupGet(b => b.Name).Returns(Constants.BackendNames.SdForgeNeo);
+        backendMock
+            .Setup(b => b.TestConnectionAsync(It.IsAny<BackendConnectionSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BackendConnectionTestResult.Success("Connected."));
+        var (viewModel, _, _) = CreateViewModel(store, Constants.BackendNames.SdForgeNeo, forgeBackendOverride: backendMock.Object);
+        await viewModel.OnNavigatedToAsync();
+
+        await viewModel.TestConnectionCommand.ExecuteAsync(null);
+        Assert.True(viewModel.HasConnectionTestResult);
+
+        // Act
+        viewModel.ServerUrl = "http://other.local:7860";
+
+        // Assert
+        Assert.False(viewModel.HasConnectionTestResult);
+        Assert.False(viewModel.IsConnectionTestSuccess);
+
+        // Arrange again
+        await viewModel.TestConnectionCommand.ExecuteAsync(null);
+        Assert.True(viewModel.HasConnectionTestResult);
+
+        // Act
+        viewModel.SelectedBackend = Constants.BackendNames.ComfyUi;
+
+        // Assert
+        Assert.False(viewModel.HasConnectionTestResult);
+        Assert.False(viewModel.IsConnectionTestSuccess);
+    }
+
     private static Dictionary<string, BackendConnectionSettings> CreateDefaultStore()
     {
         return new Dictionary<string, BackendConnectionSettings>(StringComparer.Ordinal)
@@ -196,18 +325,25 @@ public class AppSettingsPageViewModelTests
         AppSettingsPageViewModel ViewModel,
         Mock<IPopupService> PopupService,
         Mock<INavigationService> NavigationService)
-        CreateViewModel(Dictionary<string, BackendConnectionSettings> store, string selectedBackend)
+        CreateViewModel(
+            Dictionary<string, BackendConnectionSettings> store,
+            string selectedBackend,
+            IImageGenerationBackend? forgeBackendOverride = null)
     {
         var currentSelectedBackend = selectedBackend;
+        var backends = new[]
+        {
+            forgeBackendOverride ?? CreateBackendMock(Constants.BackendNames.SdForgeNeo),
+            CreateBackendMock(Constants.BackendNames.ComfyUi),
+            CreateBackendMock(Constants.BackendNames.ComfyCloud)
+        };
         var backendRegistry = new Mock<IBackendRegistry>();
         backendRegistry
             .Setup(r => r.GetAllBackends())
-            .Returns(new[]
-            {
-                CreateBackendMock(Constants.BackendNames.SdForgeNeo),
-                CreateBackendMock(Constants.BackendNames.ComfyUi),
-                CreateBackendMock(Constants.BackendNames.ComfyCloud)
-            });
+            .Returns(backends);
+        backendRegistry
+            .Setup(r => r.GetBackend(It.IsAny<string>()))
+            .Returns<string>(name => backends.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal)));
 
         var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
         connectionSettingsService

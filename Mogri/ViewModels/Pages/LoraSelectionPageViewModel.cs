@@ -217,7 +217,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
 
     public override bool OnBackButtonPressed()
     {
-        ConfirmCommand.Execute(null);
+        CancelCommand.Execute(null);
 
         return true;
     }

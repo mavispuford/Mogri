@@ -7,6 +7,7 @@ using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
 using Mogri.Models;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Mogri.Helpers;
 
 namespace Mogri.ViewModels;
@@ -42,6 +43,8 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [ObservableProperty]
     public partial ObservableCollection<IPromptStyleViewModel> SelectedPromptStyles { get; set; } = new();
 
+    public bool HasSelectedPromptStyles => SelectedPromptStyles.Count > 0;
+
     public PromptPageViewModel(
         IImageGenerationCoordinator stableDiffusionService,
         ILoadingCoordinator loadingCoordinator,
@@ -56,6 +59,30 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
         _promptStyleService = promptStyleService ?? throw new ArgumentNullException(nameof(promptStyleService));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
         _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
+
+        SelectedPromptStyles.CollectionChanged += onSelectedPromptStylesCollectionChanged;
+    }
+
+    partial void OnSelectedPromptStylesChanged(
+        ObservableCollection<IPromptStyleViewModel> oldValue,
+        ObservableCollection<IPromptStyleViewModel> newValue)
+    {
+        if (oldValue != null)
+        {
+            oldValue.CollectionChanged -= onSelectedPromptStylesCollectionChanged;
+        }
+
+        if (newValue != null)
+        {
+            newValue.CollectionChanged += onSelectedPromptStylesCollectionChanged;
+        }
+
+        OnPropertyChanged(nameof(HasSelectedPromptStyles));
+    }
+
+    private void onSelectedPromptStylesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasSelectedPromptStyles));
     }
 
     [RelayCommand]
@@ -185,7 +212,16 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [RelayCommand]
     private async Task ShowPromptStyleExtractionPrompt()
     {
-        var accepted = await _popupService.DisplayAlertAsync("Extract Style?", "Would you like to extract the prompts from the selected styles?", "OK", "Cancel");
+        if (!SelectedPromptStyles.Any())
+        {
+            return;
+        }
+
+        var accepted = await _popupService.DisplayAlertAsync(
+            "Bake Styles into Prompt?",
+            "Combine the selected styles into your prompt text and clear the style pills?",
+            "Bake",
+            "Cancel");
 
         if (accepted && SelectedPromptStyles.Any())
         {

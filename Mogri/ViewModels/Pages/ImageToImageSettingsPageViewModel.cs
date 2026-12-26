@@ -294,7 +294,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
     public override bool OnBackButtonPressed()
     {
-        ConfirmSettingsCommand.Execute(null);
+        CancelCommand.Execute(null);
 
         return true;
     }

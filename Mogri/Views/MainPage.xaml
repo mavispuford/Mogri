@@ -15,7 +15,6 @@
         <ResourceDictionary>
             <toolkit:IsListNotNullOrEmptyConverter x:Key="IsListNotNullOrEmptyConverter" />
             <toolkit:InvertedBoolConverter x:Key="InvertedBoolConverter" />
-            <toolkit:BoolToObjectConverter x:Key="BoolToColorConverter" TrueObject="{StaticResource LivingCoral}" FalseObject="{StaticResource Cadet}" />
             <toolkit:BoolToObjectConverter x:Key="BoolToOpacityConverter" TrueObject="1" FalseObject="0" />
             <toolkit:BoolToObjectConverter x:Key="ConnectivityBoolToImageSourceConverter">
                 <toolkit:BoolToObjectConverter.TrueObject>
@@ -26,6 +25,35 @@
                 </toolkit:BoolToObjectConverter.FalseObject>
             </toolkit:BoolToObjectConverter>
             <toolkit:IsStringNotNullOrEmptyConverter x:Key="IsStringNotNullOrEmptyConverter" />
+
+            <Style x:Key="StatusChipBorderStyle" TargetType="Border">
+                <Setter Property="StrokeShape" Value="RoundRectangle 14" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}" />
+                <Setter Property="Padding" Value="10,5" />
+                <Setter Property="VerticalOptions" Value="Center" />
+                <Setter Property="MinimumHeightRequest" Value="30" />
+            </Style>
+
+            <Style x:Key="AccentChipBorderStyle" TargetType="Border" BasedOn="{StaticResource StatusChipBorderStyle}">
+                <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource Gray900}}" />
+            </Style>
+
+            <Style x:Key="StatusChipLabelStyle" TargetType="Label" BasedOn="{StaticResource DefaultLabelStyle}">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="VerticalTextAlignment" Value="Center" />
+                <Setter Property="MaxLines" Value="1" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}" />
+            </Style>
+
+            <Style x:Key="ActionCaptionLabelStyle" TargetType="Label" BasedOn="{StaticResource DefaultLabelStyle}">
+                <Setter Property="FontSize" Value="10" />
+                <Setter Property="HorizontalTextAlignment" Value="Center" />
+                <Setter Property="MaxLines" Value="1" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
+            </Style>
         </ResourceDictionary>
     </views:BasePage.Resources>
 
@@ -64,34 +92,250 @@
 
         <Grid x:Name="MainGrid"
               Grid.Row="1"
-              RowDefinitions="auto, auto, *"
-              Padding="16"
-              RowSpacing="5">
+              RowDefinitions="auto, auto, auto, auto, *"
+              Padding="16,12,16,16"
+              RowSpacing="10">
 
-            <VerticalStackLayout Grid.Row="0"
-                                 Spacing="8"
-                                 Padding="0,0,0,10">
-                <VerticalStackLayout.GestureRecognizers>
+            <!-- Disconnected Banner -->
+            <Border Grid.Row="0"
+                    IsVisible="{Binding ShowDisconnectedBanner}"
+                    StrokeShape="RoundRectangle 12"
+                    StrokeThickness="1"
+                    Stroke="{StaticResource LivingCoral}"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource CadetDark}}"
+                    Padding="12,8">
+                <Grid RowDefinitions="auto, auto" RowSpacing="8">
+                    <Grid Grid.Row="0" ColumnDefinitions="22, *" ColumnSpacing="8">
+                        <Image Grid.Column="0" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                            <Image.Source>
+                                <FontImageSource Glyph="&#xf239;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{StaticResource LivingCoral}" />
+                            </Image.Source>
+                        </Image>
+                        <Label Grid.Column="1"
+                               Text="{Binding DisconnectedBannerMessage}"
+                               FontSize="13"
+                               LineBreakMode="WordWrap"
+                               VerticalTextAlignment="Center"
+                               TextColor="{AppThemeBinding Light={StaticResource CadetDark}, Dark={StaticResource White}}" />
+                    </Grid>
+                    <HorizontalStackLayout Grid.Row="1" HorizontalOptions="End" Spacing="8">
+                        <Button Text="Retry"
+                                Command="{Binding RetryConnectionCommand}"
+                                BackgroundColor="Transparent"
+                                TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
+                                BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Gray600}}"
+                                BorderWidth="1"
+                                FontSize="12"
+                                Padding="12,6"
+                                MinimumHeightRequest="34" />
+                        <Button Text="App Settings"
+                                Command="{Binding ShowAppSettingsCommand}"
+                                FontSize="12"
+                                Padding="12,6"
+                                MinimumHeightRequest="34" />
+                    </HorizontalStackLayout>
+                </Grid>
+            </Border>
+
+            <!-- Prompt Card -->
+            <Border Grid.Row="1"
+                    StrokeShape="RoundRectangle 12"
+                    StrokeThickness="1"
+                    Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}"
+                    Padding="12,10">
+                <Border.GestureRecognizers>
                     <TapGestureRecognizer Command="{Binding ShowPromptPageCommand}" />
-                </VerticalStackLayout.GestureRecognizers>
-                <Label  
-                   Text="Prompt:"
-                   VerticalOptions="Center"
-                   FontSize="16"
-                   FontFamily="ComfortaaRegular"/>
+                </Border.GestureRecognizers>
+                <VerticalStackLayout Spacing="6">
+                    <Grid ColumnDefinitions="*, auto" ColumnSpacing="8">
+                        <Label Grid.Column="0"
+                               Text="Prompt"
+                               VerticalOptions="Center"
+                               FontSize="13"
+                               FontFamily="ComfortaaBold"
+                               TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                        <Image Grid.Column="1"
+                               WidthRequest="18"
+                               HeightRequest="18"
+                               VerticalOptions="Center"
+                               SemanticProperties.Description="Edit prompt">
+                            <Image.Source>
+                                <FontImageSource Glyph="&#xe3c9;" FontFamily="{StaticResource IconFontRegular}" Size="18" Color="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
+                            </Image.Source>
+                        </Image>
+                    </Grid>
 
-                <Label 
-                    Text="{Binding Prompt}"
-                    TextColor="{AppThemeBinding Light={StaticResource CadetDark}, Dark={StaticResource Primary}}" MaxLines="5"/>
+                    <Label Text="{Binding Prompt}"
+                           TextColor="{AppThemeBinding Light={StaticResource CadetDark}, Dark={StaticResource White}}"
+                           MaxLines="4"
+                           LineBreakMode="TailTruncation" />
 
-                <Label Text="{Binding NegativePrompt}"
-                       TextColor="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}"
-                       IsVisible="{Binding NegativePrompt, Converter={StaticResource IsStringNotNullOrEmptyConverter}}" MaxLines="3"/>
-            </VerticalStackLayout>
+                    <Label Text="{Binding NegativePrompt}"
+                           TextColor="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Gray300}}"
+                           IsVisible="{Binding NegativePrompt, Converter={StaticResource IsStringNotNullOrEmptyConverter}}"
+                           MaxLines="2"
+                           FontSize="12"
+                           LineBreakMode="TailTruncation" />
+                </VerticalStackLayout>
+            </Border>
 
-            <Grid Grid.Row="1"
-                  ColumnDefinitions="52*,16*,16*,16*"
-                  ColumnSpacing="10"
+            <!-- Active Status Chip Strip -->
+            <ScrollView Grid.Row="2"
+                        Orientation="Horizontal"
+                        HorizontalScrollBarVisibility="Never">
+                <HorizontalStackLayout Spacing="6">
+
+                    <!-- Locked Seed -->
+                    <Border Style="{StaticResource AccentChipBorderStyle}"
+                            IsVisible="{Binding HasSeedChip}"
+                            Padding="10,2,4,2">
+                        <Grid ColumnDefinitions="auto, 28" ColumnSpacing="4" VerticalOptions="Center">
+                            <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
+                                <HorizontalStackLayout.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
+                                </HorizontalStackLayout.GestureRecognizers>
+                                <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe3a5;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{StaticResource LivingCoral}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Text="{Binding SeedChipText}" Style="{StaticResource StatusChipLabelStyle}" />
+                            </HorizontalStackLayout>
+                            <ImageButton Grid.Column="1"
+                                         WidthRequest="28"
+                                         HeightRequest="28"
+                                         Padding="6"
+                                         BackgroundColor="Transparent"
+                                         Command="{Binding ClearSeedCommand}"
+                                         SemanticProperties.Description="Clear locked seed">
+                                <ImageButton.Source>
+                                    <FontImageSource Glyph="&#xe5cd;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}" />
+                                </ImageButton.Source>
+                            </ImageButton>
+                        </Grid>
+                    </Border>
+
+                    <!-- Source Image / Mask -->
+                    <Border Style="{StaticResource AccentChipBorderStyle}"
+                            IsVisible="{Binding HasSourceChip}"
+                            Padding="10,2,4,2">
+                        <Grid ColumnDefinitions="auto, 28" ColumnSpacing="4" VerticalOptions="Center">
+                            <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
+                                <HorizontalStackLayout.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding ShowImageToImageSettingsCommand}" />
+                                </HorizontalStackLayout.GestureRecognizers>
+                                <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe43e;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{StaticResource LivingCoral}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Text="{Binding SourceChipText}" Style="{StaticResource StatusChipLabelStyle}" />
+                            </HorizontalStackLayout>
+                            <ImageButton Grid.Column="1"
+                                         WidthRequest="28"
+                                         HeightRequest="28"
+                                         Padding="6"
+                                         BackgroundColor="Transparent"
+                                         Command="{Binding ClearSourceImageCommand}"
+                                         SemanticProperties.Description="Clear source image">
+                                <ImageButton.Source>
+                                    <FontImageSource Glyph="&#xe5cd;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}" />
+                                </ImageButton.Source>
+                            </ImageButton>
+                        </Grid>
+                    </Border>
+
+                    <!-- Model -->
+                    <Border Style="{StaticResource StatusChipBorderStyle}"
+                            IsVisible="{Binding HasModelChip}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                            <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xf720;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Text="{Binding ModelChipText}"
+                                   Style="{StaticResource StatusChipLabelStyle}"
+                                   MaximumWidthRequest="150"
+                                   LineBreakMode="TailTruncation" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <!-- Size -->
+                    <Border Style="{StaticResource StatusChipBorderStyle}"
+                            IsVisible="{Binding HasSizeChip}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                            <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe85b;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Text="{Binding SizeChipText}" Style="{StaticResource StatusChipLabelStyle}" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <!-- Upscaling -->
+                    <Border Style="{StaticResource AccentChipBorderStyle}"
+                            IsVisible="{Binding HasUpscaleChip}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                            <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe8c4;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{StaticResource LivingCoral}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Text="{Binding UpscaleChipText}" Style="{StaticResource StatusChipLabelStyle}" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <!-- Styles -->
+                    <Border Style="{StaticResource StatusChipBorderStyle}"
+                            IsVisible="{Binding HasStylesChip}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding ShowPromptPageCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                            <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe41d;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Text="{Binding StylesChipText}" Style="{StaticResource StatusChipLabelStyle}" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <!-- LoRAs -->
+                    <Border Style="{StaticResource StatusChipBorderStyle}"
+                            IsVisible="{Binding HasLorasChip}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding ShowPromptPageCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                            <Image WidthRequest="14" HeightRequest="14" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe53b;" FontFamily="{StaticResource IconFontRegular}" Size="14" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Text="{Binding LorasChipText}" Style="{StaticResource StatusChipLabelStyle}" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                </HorizontalStackLayout>
+            </ScrollView>
+
+            <!-- Action Row -->
+            <Grid Grid.Row="3"
+                  ColumnDefinitions="*, auto, auto, auto"
+                  ColumnSpacing="6"
                   HorizontalOptions="Fill">
                 
                 <Button Grid.Column="0"
@@ -100,6 +344,7 @@
                         ImageSource="sparkle.png"
                         ContentLayout="Right"
                         HeightRequest="44"
+                        VerticalOptions="Center"
                         IsVisible="{Binding IsGenerating, Converter={StaticResource InvertedBoolConverter}}">
                         <Button.Behaviors>
                             <behaviors:ThemeAwareIconTintColorBehavior Light="{StaticResource White}" Dark="{StaticResource LivingCoral}" />
@@ -109,46 +354,81 @@
                 <Button Grid.Column="0"
                         Text="Cancel"
                         Command="{Binding CancelCommand}"
+                        HeightRequest="44"
+                        VerticalOptions="Center"
                         BackgroundColor="{AppThemeBinding Light={StaticResource Primary}, Dark=Transparent}"
                         BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Primary}}"
                         IsVisible="{Binding ShowCancelButton}"/>
 
-                <ImageButton Grid.Column="1"
-                             HorizontalOptions="Fill"
-                             BackgroundColor="Transparent"
-                             ToolTipProperties.Text="Prompt Settings"
-                             Command="{Binding ShowPromptSettingsCommand}"
-                             Margin="4">
-                    <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe429;" FontFamily="{StaticResource IconFontRegular}" Color="{StaticResource Cadet}" />
-                    </ImageButton.Source>
-                </ImageButton>
+                <VerticalStackLayout Grid.Column="1"
+                                     MinimumWidthRequest="52"
+                                     Padding="4,2"
+                                     Spacing="2"
+                                     VerticalOptions="Center"
+                                     SemanticProperties.Description="Generation Settings">
+                    <VerticalStackLayout.GestureRecognizers>
+                        <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
+                    </VerticalStackLayout.GestureRecognizers>
+                    <Image WidthRequest="24" HeightRequest="24" HorizontalOptions="Center">
+                        <Image.Source>
+                            <FontImageSource Glyph="&#xe429;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
+                        </Image.Source>
+                    </Image>
+                    <Label Text="Settings" Style="{StaticResource ActionCaptionLabelStyle}" />
+                </VerticalStackLayout>
 
-                <ImageButton Grid.Column="2"
-                             HorizontalOptions="Fill"
-                             BackgroundColor="Transparent"
-                             ToolTipProperties.Text="Image to Image Settings"
-                             Command="{Binding ShowImageToImageSettingsCommand}"
-                             Margin="4">
-                    <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe3f4;" FontFamily="{StaticResource IconFontRegular}" Color="{Binding HasInitImage, Converter={StaticResource BoolToColorConverter}}" />
-                    </ImageButton.Source>
-                </ImageButton>
+                <VerticalStackLayout Grid.Column="2"
+                                     MinimumWidthRequest="52"
+                                     Padding="4,2"
+                                     Spacing="2"
+                                     VerticalOptions="Center"
+                                     SemanticProperties.Description="Image to Image Settings">
+                    <VerticalStackLayout.GestureRecognizers>
+                        <TapGestureRecognizer Command="{Binding ShowImageToImageSettingsCommand}" />
+                    </VerticalStackLayout.GestureRecognizers>
+                    <Image WidthRequest="24" HeightRequest="24" HorizontalOptions="Center">
+                        <Image.Source>
+                            <FontImageSource Glyph="&#xe43e;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
+                        </Image.Source>
+                        <Image.Triggers>
+                            <DataTrigger TargetType="Image" Binding="{Binding HasInitImage}" Value="True">
+                                <Setter Property="Source">
+                                    <Setter.Value>
+                                        <FontImageSource Glyph="&#xe43e;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{StaticResource LivingCoral}" />
+                                    </Setter.Value>
+                                </Setter>
+                            </DataTrigger>
+                        </Image.Triggers>
+                    </Image>
+                    <Label Text="Img2Img" Style="{StaticResource ActionCaptionLabelStyle}">
+                        <Label.Triggers>
+                            <DataTrigger TargetType="Label" Binding="{Binding HasInitImage}" Value="True">
+                                <Setter Property="TextColor" Value="{StaticResource LivingCoral}" />
+                            </DataTrigger>
+                        </Label.Triggers>
+                    </Label>
+                </VerticalStackLayout>
 
-                <ImageButton Grid.Column="3"
-                             HorizontalOptions="Fill"
-                             BackgroundColor="Transparent"
-                             ToolTipProperties.Text="History"
-                             Command="{Binding ShowHistoryCommand}"
-                             Margin="4">
-                    <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe889;" FontFamily="{StaticResource IconFontRegular}" Color="{StaticResource Cadet}" />
-                    </ImageButton.Source>
-                </ImageButton>
+                <VerticalStackLayout Grid.Column="3"
+                                     MinimumWidthRequest="52"
+                                     Padding="4,2"
+                                     Spacing="2"
+                                     VerticalOptions="Center"
+                                     SemanticProperties.Description="History">
+                    <VerticalStackLayout.GestureRecognizers>
+                        <TapGestureRecognizer Command="{Binding ShowHistoryCommand}" />
+                    </VerticalStackLayout.GestureRecognizers>
+                    <Image WidthRequest="24" HeightRequest="24" HorizontalOptions="Center">
+                        <Image.Source>
+                            <FontImageSource Glyph="&#xe889;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
+                        </Image.Source>
+                    </Image>
+                    <Label Text="History" Style="{StaticResource ActionCaptionLabelStyle}" />
+                </VerticalStackLayout>
             </Grid>
 
             <ScrollView x:Name="ResultsScrollView"
-                        Grid.Row="2"
+                        Grid.Row="4"
                         Margin="0,6,0,0"
                         VerticalOptions="Fill"
                         VerticalScrollBarVisibility="Never"

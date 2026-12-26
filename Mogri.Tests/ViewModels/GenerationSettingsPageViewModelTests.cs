@@ -823,6 +823,39 @@ public class GenerationSettingsPageViewModelTests
         Assert.Equal("512", capturedParameters[NavigationParams.Height]);
     }
 
+    [Fact]
+    public async Task OnBackButtonPressed_CancelsWithoutSavingSettings()
+    {
+        // Arrange
+        var backend = CreateBackendMock(BackendCapabilities.Full, [], null);
+        var navigationService = new Mock<INavigationService>();
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(service => service.GetPresetsAsync()).ReturnsAsync([]);
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            new Mock<IPopupService>().Object,
+            navigationService.Object,
+            new Mock<ILoadingCoordinator>().Object,
+            presetService.Object,
+            new Mock<ICheckpointSettingsService>().Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Steps = 20 } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        viewModel.Steps = "50";
+
+        // Act
+        var handled = viewModel.OnBackButtonPressed();
+
+        // Assert
+        Assert.True(handled);
+        backend.Verify(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+        navigationService.Verify(service => service.GoBackAsync(), Times.Once);
+        navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,

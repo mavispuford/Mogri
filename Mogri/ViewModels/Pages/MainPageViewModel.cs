@@ -38,6 +38,9 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private string? _resizedMaskImage;
     private bool _initImageNeedsResize = true;
     private bool _forceReinitialize;
+    private bool _hasAttemptedConnection;
+    private bool _isConnectionConfigured = true;
+    private bool _lastInitShowedErrorAlert;
     private float _targetProgress = 0;
 
     [ObservableProperty]
@@ -64,6 +67,57 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     public partial BackendCapabilities CurrentCapabilities { get; set; } = BackendCapabilities.None;
 
     public bool ShowCancelButton => IsGenerating && CurrentCapabilities.SupportsCancellation;
+
+    [ObservableProperty]
+    public partial string ActiveBackendName { get; set; } = Constants.BackendNames.SdForgeNeo;
+
+    [ObservableProperty]
+    public partial string ModelChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasModelChip { get; set; }
+
+    [ObservableProperty]
+    public partial string SizeChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSizeChip { get; set; }
+
+    [ObservableProperty]
+    public partial string SourceChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSourceChip { get; set; }
+
+    [ObservableProperty]
+    public partial string StylesChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasStylesChip { get; set; }
+
+    [ObservableProperty]
+    public partial string LorasChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasLorasChip { get; set; }
+
+    [ObservableProperty]
+    public partial string SeedChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSeedChip { get; set; }
+
+    [ObservableProperty]
+    public partial string UpscaleChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasUpscaleChip { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowDisconnectedBanner { get; set; }
+
+    [ObservableProperty]
+    public partial string DisconnectedBannerMessage { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial ObservableCollection<IResultItemViewModel> Results { get; set; } = new();
@@ -96,6 +150,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _hapticsService = hapticsService ?? throw new ArgumentNullException(nameof(hapticsService));
         _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
         _deviceDisplay = deviceDisplay;
+
+        refreshStatusSummary();
     }
 
     public override async Task OnNavigatedToAsync()
@@ -116,6 +172,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
 
         await initializeStableDiffusionService();
+        refreshStatusSummary();
     }
 
     public override async Task OnNavigatedFromAsync()
@@ -128,16 +185,25 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     private async Task<bool> initializeStableDiffusionService()
     {
+        _lastInitShowedErrorAlert = false;
+
         if (_stableDiffusionService.Initialized && !_forceReinitialize)
         {
             ServerConnected = true;
+            CurrentCapabilities = _stableDiffusionService.Capabilities;
+            _hasAttemptedConnection = true;
+            _isConnectionConfigured = true;
+            refreshStatusSummary();
             return true;
         }
 
         _forceReinitialize = false;
+        var selectedBackend = getSelectedBackendName();
+        ActiveBackendName = selectedBackend;
 
         try
         {
+            _isConnectionConfigured = await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend);
             await LoadingCoordinator.ShowAsync("Connecting...");
 
             await _stableDiffusionService.InitializeAsync();
@@ -271,6 +337,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         catch (Exception ex)
         {
+            _lastInitShowedErrorAlert = true;
             await _popupService.DisplayErrorAsync(
                 ex,
                 "Unable to connect to the configured server. Check your App Settings and network connection, then try again.",
@@ -281,11 +348,14 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         finally
         {
+            _hasAttemptedConnection = true;
+            refreshStatusSummary();
             await LoadingCoordinator.HideAsync();
         }
 
         ServerConnected = true;
         CurrentCapabilities = _stableDiffusionService.Capabilities;
+        refreshStatusSummary();
         return true;
     }
 
@@ -341,30 +411,44 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
 #endif
 
-        var selectedBackend = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
+        var selectedBackend = getSelectedBackendName();
+        ActiveBackendName = selectedBackend;
         if (!await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend))
         {
-            if (BackendConnectionHelper.IsComfyCloudBackend(selectedBackend))
-            {
-                await _popupService.DisplayAlertAsync(
+            _isConnectionConfigured = false;
+            _hasAttemptedConnection = true;
+            ServerConnected = false;
+            refreshStatusSummary();
+
+            var openSettings = BackendConnectionHelper.IsComfyCloudBackend(selectedBackend)
+                ? await _popupService.DisplayAlertAsync(
                     "No API key",
                     "There is no Comfy Cloud API key configured. Please set the API key in app settings and try again.",
-                    "OK");
-            }
-            else
-            {
-                await _popupService.DisplayAlertAsync(
+                    "App Settings",
+                    "Cancel")
+                : await _popupService.DisplayAlertAsync(
                     "No server URL",
                     "There is no server URL configured. Please set the server URL in app settings and try again.",
-                    "OK");
+                    "App Settings",
+                    "Cancel");
+
+            if (openSettings)
+            {
+                await ShowAppSettings();
             }
 
             return;
         }
 
+        _isConnectionConfigured = true;
+
         if (!await initializeStableDiffusionService())
         {
-            await ShowConnectivityStatus();
+            if (!_lastInitShowedErrorAlert)
+            {
+                await ShowConnectivityStatus();
+            }
+
             return;
         }
 
@@ -641,7 +725,10 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             {
                 if (!await initializeStableDiffusionService())
                 {
-                    await ShowConnectivityStatus();
+                    if (!_lastInitShowedErrorAlert)
+                    {
+                        await ShowConnectivityStatus();
+                    }
 
                     return;
                 }
@@ -659,11 +746,55 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
 
     [RelayCommand]
+    private async Task RetryConnection()
+    {
+        _forceReinitialize = true;
+        await initializeStableDiffusionService();
+    }
+
+    [RelayCommand]
+    private void ClearSourceImage()
+    {
+        _settings.InitImage = null;
+        _settings.InitImageThumbnail = null;
+        _settings.Mask = null;
+        _resizedInitImage = null;
+        _resizedMaskImage = null;
+        updateHasInitImage();
+        refreshStatusSummary();
+    }
+
+    [RelayCommand]
+    private void ClearSeed()
+    {
+        _settings.Seed = -1;
+        refreshStatusSummary();
+    }
+
+    [RelayCommand]
     private async Task ShowConnectivityStatus()
     {
-        var message = ServerConnected ? "Server connected" : "No connection to server";
-        
-        await _popupService.DisplayAlertAsync("Connection Status", message, "OK");
+        if (ServerConnected)
+        {
+            await _popupService.DisplayAlertAsync("Connection Status", $"Connected to {ActiveBackendName}.", "OK");
+            return;
+        }
+
+        var action = await _popupService.DisplayActionSheetAsync(
+            $"Not connected to {ActiveBackendName}",
+            "Cancel",
+            null,
+            "Retry",
+            "App Settings");
+
+        if (action == "Retry")
+        {
+            await RetryConnection();
+        }
+        else if (action == "App Settings")
+        {
+            await ShowAppSettings();
+        }
     }
 
     [RelayCommand]
@@ -818,6 +949,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         finally
         {
+            refreshStatusSummary();
+
             if (!query.IsReadOnly)
             {
                 // Workaround for https://github.com/dotnet/maui/issues/10294
@@ -949,6 +1082,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         finally
         {
             updateHasInitImage();
+            refreshStatusSummary();
         }
     }
 
@@ -956,6 +1090,39 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     {
         HasInitImage = !string.IsNullOrEmpty(_settings?.InitImage);
         _initImageNeedsResize = true;
+    }
+
+    private string getSelectedBackendName()
+    {
+        var selectedBackend = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
+        return string.IsNullOrWhiteSpace(selectedBackend)
+            ? Constants.BackendNames.SdForgeNeo
+            : selectedBackend;
+    }
+
+    private void refreshStatusSummary()
+    {
+        ActiveBackendName = getSelectedBackendName();
+        ModelChipText = MainPageStatusHelper.FormatModelChipName(_settings.Model?.DisplayName, _settings.Model?.Key);
+        HasModelChip = !string.IsNullOrEmpty(ModelChipText);
+        SizeChipText = MainPageStatusHelper.FormatSizeChip(_settings.Width, _settings.Height);
+        HasSizeChip = !string.IsNullOrEmpty(SizeChipText);
+        SourceChipText = MainPageStatusHelper.FormatSourceChip(HasInitImage, !string.IsNullOrEmpty(_settings.Mask));
+        HasSourceChip = !string.IsNullOrEmpty(SourceChipText);
+        StylesChipText = MainPageStatusHelper.FormatStylesChip(_settings.PromptStyles?.Count ?? 0);
+        HasStylesChip = !string.IsNullOrEmpty(StylesChipText);
+        LorasChipText = MainPageStatusHelper.FormatLorasChip(_settings.Loras?.Count ?? 0);
+        HasLorasChip = !string.IsNullOrEmpty(LorasChipText);
+        SeedChipText = MainPageStatusHelper.FormatSeedChip(_settings.Seed);
+        HasSeedChip = !string.IsNullOrEmpty(SeedChipText);
+        UpscaleChipText = MainPageStatusHelper.FormatUpscaleChip(_settings.EnableUpscaling, CurrentCapabilities, _settings.UpscaleLevel);
+        HasUpscaleChip = !string.IsNullOrEmpty(UpscaleChipText);
+        ShowDisconnectedBanner = !ServerConnected && _hasAttemptedConnection;
+        DisconnectedBannerMessage = !_isConnectionConfigured
+            ? BackendConnectionHelper.IsComfyCloudBackend(ActiveBackendName)
+                ? "No Comfy Cloud API key configured."
+                : $"No server URL configured for {ActiveBackendName}."
+            : $"Not connected to {ActiveBackendName}.";
     }
 
     private void vibrate(HapticType type)

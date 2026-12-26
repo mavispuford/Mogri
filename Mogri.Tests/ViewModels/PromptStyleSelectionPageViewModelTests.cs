@@ -96,6 +96,41 @@ public class PromptStyleSelectionPageViewModelTests
         popupService.Verify(p => p.ClosePopupAsync(editPopupViewModel, true), Times.Once);
     }
 
+    [Fact]
+    public void OnBackButtonPressed_CancelsAndReturnsOriginalSettings()
+    {
+        // Arrange
+        IDictionary<string, object>? returnedParams = null;
+        var navigationService = new Mock<INavigationService>();
+        navigationService
+            .Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback<IDictionary<string, object>>(parameters => returnedParams = parameters)
+            .Returns(Task.CompletedTask);
+
+        var originalSettings = new PromptSettings { PromptStyles = [] };
+        var viewModel = CreateSelectionViewModel(
+            new Mock<IPromptStyleService>().Object,
+            new Mock<IPopupService>().Object,
+            new Mock<IServiceProvider>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            navigationService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, originalSettings }
+        });
+        viewModel.SelectedPromptStyles.Add(new PromptStyleViewModel { Name = "AddedStyle" });
+
+        // Act
+        var handled = viewModel.OnBackButtonPressed();
+
+        // Assert
+        Assert.True(handled);
+        Assert.NotNull(returnedParams);
+        var returnedSettings = Assert.IsType<PromptSettings>(returnedParams![NavigationParams.PromptSettings]);
+        Assert.Same(originalSettings, returnedSettings);
+        Assert.Empty(returnedSettings.PromptStyles);
+    }
+
     private static PromptStyleSelectionPageViewModel CreateSelectionViewModel(
         IPromptStyleService promptStyleService,
         IPopupService popupService,

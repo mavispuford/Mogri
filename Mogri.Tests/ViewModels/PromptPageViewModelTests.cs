@@ -164,6 +164,109 @@ public class PromptPageViewModelTests
         Assert.Empty(savedSettings.Loras);
     }
 
+    [Fact]
+    public void OnBackButtonPressed_AutoSavesPromptEditsViaConfirm()
+    {
+        // Arrange
+        IDictionary<string, object>? savedParams = null;
+        var navigationService = new Mock<INavigationService>();
+        navigationService
+            .Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback<IDictionary<string, object>>(parameters => savedParams = parameters)
+            .Returns(Task.CompletedTask);
+
+        var (viewModel, _, _) = CreateViewModel([], [], navigationServiceOverride: navigationService.Object);
+        ApplyPromptSettings(viewModel, new PromptSettings { Prompt = "initial" });
+        viewModel.Prompt = "edited prompt";
+        viewModel.NegativePrompt = "blurry";
+
+        // Act
+        var handled = viewModel.OnBackButtonPressed();
+
+        // Assert
+        Assert.True(handled);
+        Assert.NotNull(savedParams);
+        var saved = Assert.IsType<PromptSettings>(savedParams![NavigationParams.PromptSettings]);
+        Assert.Equal("edited prompt", saved.Prompt);
+        Assert.Equal("blurry", saved.NegativePrompt);
+    }
+
+    [Fact]
+    public void HasSelectedPromptStyles_UpdatesWhenStylesAddedRemovedOrCleared()
+    {
+        // Arrange
+        var (viewModel, _, _) = CreateViewModel([], []);
+        var style = CreatePromptStyle("Cinematic");
+
+        // Assert initial
+        Assert.False(viewModel.HasSelectedPromptStyles);
+
+        // Act add
+        viewModel.SelectedPromptStyles.Add(style);
+        Assert.True(viewModel.HasSelectedPromptStyles);
+
+        // Act remove
+        viewModel.RemovePromptStyleCommand.Execute(style);
+        Assert.False(viewModel.HasSelectedPromptStyles);
+
+        // Act replace collection
+        viewModel.SelectedPromptStyles = new System.Collections.ObjectModel.ObservableCollection<IPromptStyleViewModel> { style };
+        Assert.True(viewModel.HasSelectedPromptStyles);
+
+        // Act reset
+        viewModel.ResetPageCommand.Execute(null);
+        Assert.False(viewModel.HasSelectedPromptStyles);
+    }
+
+    [Fact]
+    public async Task ShowPromptStyleExtractionPromptCommand_WhenNoStylesSelected_DoesNothing()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        var (viewModel, _, _) = CreateViewModel([], [], popupServiceOverride: popupService.Object);
+        ApplyPromptSettings(viewModel, new PromptSettings { Prompt = "tree" });
+
+        // Act
+        await viewModel.ShowPromptStyleExtractionPromptCommand.ExecuteAsync(null);
+
+        // Assert
+        popupService.Verify(
+            service => service.DisplayAlertAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ShowPromptStyleExtractionPromptCommand_WhenAccepted_BakesStylesAndClearsPills()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.DisplayAlertAsync(
+                "Bake Styles into Prompt?",
+                It.IsAny<string>(),
+                "Bake",
+                "Cancel"))
+            .ReturnsAsync(true);
+        var style = CreatePromptStyle("Cinematic");
+        style.Prompt = "dramatic lighting";
+        style.NegativePrompt = "washed out";
+
+        var (viewModel, _, _) = CreateViewModel([], [], popupServiceOverride: popupService.Object);
+        ApplyPromptSettings(viewModel, new PromptSettings { Prompt = "lone tree", NegativePrompt = "blurry" });
+        viewModel.SelectedPromptStyles.Add(style);
+
+        // Act
+        await viewModel.ShowPromptStyleExtractionPromptCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Contains("lone tree", viewModel.Prompt);
+        Assert.Contains("dramatic lighting", viewModel.Prompt);
+        Assert.Contains("blurry", viewModel.NegativePrompt);
+        Assert.Contains("washed out", viewModel.NegativePrompt);
+        Assert.Empty(viewModel.SelectedPromptStyles);
+        Assert.False(viewModel.HasSelectedPromptStyles);
+    }
+
     private static (
         PromptPageViewModel ViewModel,
         Mock<IPromptStyleService> PromptStyleService,
@@ -172,7 +275,8 @@ public class PromptPageViewModelTests
             List<PromptStyleEntity> promptStyleEntities,
             List<ILoraViewModel> loras,
             IMainThreadService? mainThreadServiceOverride = null,
-            INavigationService? navigationServiceOverride = null)
+            INavigationService? navigationServiceOverride = null,
+            IPopupService? popupServiceOverride = null)
     {
         var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
         imageGenerationCoordinator
@@ -211,7 +315,7 @@ public class PromptPageViewModelTests
         var viewModel = new PromptPageViewModel(
             imageGenerationCoordinator.Object,
             new Mock<ILoadingCoordinator>().Object,
-            new Mock<IPopupService>().Object,
+            popupServiceOverride ?? new Mock<IPopupService>().Object,
             promptStyleService.Object,
             serviceProvider.Object,
             mainThreadService,

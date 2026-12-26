@@ -1,3 +1,5 @@
+using Mogri.Models;
+
 namespace Mogri.Interfaces.Services;
 
 /// <summary>
@@ -10,4 +12,11 @@ public interface IImageGenerationBackend : IImageGenerationService
     /// This is used for registration and selection in the settings.
     /// </summary>
     string Name { get; }
+
+    /// <summary>
+    /// Tests connectivity using the provided connection settings without mutating active backend state.
+    /// </summary>
+    Task<BackendConnectionTestResult> TestConnectionAsync(
+        BackendConnectionSettings settings,
+        CancellationToken cancellationToken = default);
 }

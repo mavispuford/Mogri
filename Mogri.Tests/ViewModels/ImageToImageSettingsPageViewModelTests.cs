@@ -283,6 +283,28 @@ public class ImageToImageSettingsPageViewModelTests
         Assert.False(viewModel.IsMaskSectionVisible);
     }
 
+    [Fact]
+    public async Task OnBackButtonPressed_CancelsWithoutReturningModifiedSettings()
+    {
+        // Arrange
+        var navigationService = new Mock<INavigationService>();
+        var viewModel = CreateViewModel(navigationService: navigationService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { DenoisingStrength = 0.5 } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        viewModel.Strength = 0.85;
+
+        // Act
+        var handled = viewModel.OnBackButtonPressed();
+
+        // Assert
+        Assert.True(handled);
+        navigationService.Verify(service => service.GoBackAsync(), Times.Once);
+        navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
+    }
+
     private static Mock<IImageService> CreateImageServiceWithBitmaps(SKBitmap initBitmap, SKBitmap maskBitmap)
     {
         var imageService = new Mock<IImageService>();

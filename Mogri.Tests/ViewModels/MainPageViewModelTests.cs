@@ -143,6 +143,69 @@ public class MainPageViewModelTests
         Assert.Empty(query);
     }
 
+    [Fact]
+    public async Task StatusChips_WhenSettingsAppliedAndCleared_UpdateCorrectly()
+    {
+        // Arrange
+        var (viewModel, _, imageGenerationCoordinator, _, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(BackendCapabilities.Full);
+        await viewModel.OnNavigatedToAsync();
+
+        var model = new Mock<IModelViewModel>();
+        model.SetupGet(m => m.DisplayName).Returns("models/juggernautXL.safetensors");
+        model.SetupGet(m => m.Key).Returns("models/juggernautXL.safetensors");
+
+        var settings = new PromptSettings
+        {
+            Model = model.Object,
+            Width = 832,
+            Height = 1216,
+            InitImage = "data:image/png;base64,AQID",
+            Mask = "data:image/png;base64,BAUG",
+            Seed = 42,
+            EnableUpscaling = true,
+            UpscaleLevel = 2,
+            PromptStyles = [new PromptStyleViewModel { Name = "Film" }],
+            Loras = [new LoraViewModel { Name = "Detail" }, new LoraViewModel { Name = "Light" }]
+        };
+
+        // Act
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, settings }
+        });
+
+        // Assert
+        Assert.Equal(Constants.BackendNames.SdForgeNeo, viewModel.ActiveBackendName);
+        Assert.True(viewModel.HasModelChip);
+        Assert.Equal("juggernautXL", viewModel.ModelChipText);
+        Assert.True(viewModel.HasSizeChip);
+        Assert.Equal("832×1216", viewModel.SizeChipText);
+        Assert.True(viewModel.HasSourceChip);
+        Assert.Equal("Source + Mask", viewModel.SourceChipText);
+        Assert.True(viewModel.HasStylesChip);
+        Assert.Equal("1 Style", viewModel.StylesChipText);
+        Assert.True(viewModel.HasLorasChip);
+        Assert.Equal("2 LoRAs", viewModel.LorasChipText);
+        Assert.True(viewModel.HasSeedChip);
+        Assert.Equal("Seed: 42", viewModel.SeedChipText);
+        Assert.True(viewModel.HasUpscaleChip);
+        Assert.Equal("Upscale 2×", viewModel.UpscaleChipText);
+
+        // Act
+        viewModel.ClearSourceImageCommand.Execute(null);
+        viewModel.ClearSeedCommand.Execute(null);
+
+        // Assert
+        Assert.False(viewModel.HasInitImage);
+        Assert.False(viewModel.HasSourceChip);
+        Assert.Equal(string.Empty, viewModel.SourceChipText);
+        Assert.False(viewModel.HasSeedChip);
+        Assert.Equal(string.Empty, viewModel.SeedChipText);
+    }
+
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,

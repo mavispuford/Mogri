@@ -270,7 +270,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
 
     public override bool OnBackButtonPressed()
     {
-        ConfirmCommand.Execute(null);
+        CancelCommand.Execute(null);
 
         return true;
     }

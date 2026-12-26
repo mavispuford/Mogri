@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <views:BasePage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+                xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
                 xmlns:pages="clr-namespace:Mogri.Interfaces.ViewModels.Pages"
                 xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels"
                 xmlns:views="clr-namespace:Mogri.Views"
@@ -9,6 +10,11 @@
                 Shell.PresentationMode="Animated"
                 Shell.NavBarIsVisible="True"
                 Shell.TabBarIsVisible="False">
+    <views:BasePage.Resources>
+        <ResourceDictionary>
+            <toolkit:InvertedBoolConverter x:Key="InvertedBoolConverter" />
+        </ResourceDictionary>
+    </views:BasePage.Resources>
     <Shell.TitleView>
         <Label Text="Application Settings" Style="{StaticResource LabelTitleView}" />
     </Shell.TitleView>
@@ -28,7 +34,7 @@
         <ScrollView Grid.Row="0" Orientation="Vertical">
             <Grid x:Name="MainGrid"
               Padding="16"
-              RowDefinitions="auto, auto, auto, auto, auto, auto, auto, auto, auto, auto"
+              RowDefinitions="auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, auto"
               RowSpacing="10"
               ColumnSpacing="16"
               ColumnDefinitions="32,*,auto"
@@ -77,6 +83,66 @@
                 </Image>
                 <Label Grid.Row="8" Grid.Column="1" Text="Comfy Cloud API Key:" VerticalTextAlignment="Center" Style="{StaticResource LabelHeader}" IsVisible="{Binding IsComfyCloudSelected}"/>
                 <Entry Grid.Row="9" Grid.Column="0" Grid.ColumnSpan="3" Text="{Binding ComfyCloudApiKey}" Placeholder="Required for Comfy Cloud" IsPassword="True" HorizontalOptions="Fill" IsVisible="{Binding IsComfyCloudSelected}"/>
+
+                <!-- Connection Test Section -->
+                <HorizontalStackLayout Grid.Row="10"
+                                       Grid.Column="0"
+                                       Grid.ColumnSpan="3"
+                                       Spacing="12"
+                                       Margin="0,8,0,0"
+                                       VerticalOptions="Center">
+                    <Button Text="Test Connection"
+                            Command="{Binding TestConnectionCommand}"
+                            IsEnabled="{Binding IsTestingConnection, Converter={StaticResource InvertedBoolConverter}}"
+                            BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}"
+                            TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}"
+                            BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Secondary}}"
+                            BorderWidth="1"
+                            Padding="16,10" />
+                    <ActivityIndicator IsRunning="{Binding IsTestingConnection}"
+                                       IsVisible="{Binding IsTestingConnection}"
+                                       WidthRequest="24"
+                                       HeightRequest="24"
+                                       VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <Border Grid.Row="11"
+                        Grid.Column="0"
+                        Grid.ColumnSpan="3"
+                        IsVisible="{Binding HasConnectionTestResult}"
+                        StrokeShape="RoundRectangle 10"
+                        StrokeThickness="1"
+                        Padding="12,10"
+                        BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}"
+                        Stroke="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}">
+                    <Border.Triggers>
+                        <DataTrigger TargetType="Border" Binding="{Binding IsConnectionTestSuccess}" Value="True">
+                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource CaribbeanBlue}, Dark={StaticResource Secondary}}" />
+                        </DataTrigger>
+                    </Border.Triggers>
+                    <Grid ColumnDefinitions="24, *" ColumnSpacing="10" VerticalOptions="Center">
+                        <Image Grid.Column="0" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                            <Image.Source>
+                                <FontImageSource Glyph="&#xe000;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}" />
+                            </Image.Source>
+                            <Image.Triggers>
+                                <DataTrigger TargetType="Image" Binding="{Binding IsConnectionTestSuccess}" Value="True">
+                                    <Setter Property="Source">
+                                        <Setter.Value>
+                                            <FontImageSource Glyph="&#xe86c;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{AppThemeBinding Light={StaticResource CaribbeanBlue}, Dark={StaticResource Secondary}}" />
+                                        </Setter.Value>
+                                    </Setter>
+                                </DataTrigger>
+                            </Image.Triggers>
+                        </Image>
+                        <Label Grid.Column="1"
+                               Text="{Binding ConnectionTestMessage}"
+                               FontSize="13"
+                               LineBreakMode="WordWrap"
+                               VerticalTextAlignment="Center"
+                               TextColor="{AppThemeBinding Light={StaticResource CadetDark}, Dark={StaticResource White}}" />
+                    </Grid>
+                </Border>
             </Grid>
         </ScrollView>
 

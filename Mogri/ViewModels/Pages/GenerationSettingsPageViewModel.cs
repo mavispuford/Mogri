@@ -862,7 +862,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
     public override bool OnBackButtonPressed()
     {
-        ConfirmSettingsCommand.Execute(null);
+        CancelCommand.Execute(null);
         return true;
     }
 

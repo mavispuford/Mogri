@@ -9,46 +9,142 @@ namespace Mogri.Tests.ViewModels;
 public class MainPageViewModelConnectionTests
 {
     [Fact]
-    public async Task CreateCommand_WhenComfyCloudApiKeyMissing_ShowsNoApiKeyAlert()
+    public async Task CreateCommand_WhenComfyCloudApiKeyMissing_ShowsNoApiKeyAlertAndNavigatesWhenAccepted()
     {
         // Arrange
-        var (viewModel, popupService, imageGenerationCoordinator) = CreateMainPageViewModel(
+        var (viewModel, popupService, imageGenerationCoordinator, navigationService) = CreateMainPageViewModel(
             Constants.BackendNames.ComfyCloud,
             hasConfiguredConnection: false);
+        popupService
+            .Setup(service => service.DisplayAlertAsync("No API key", It.IsAny<string>(), "App Settings", "Cancel"))
+            .ReturnsAsync(true);
 
         // Act
         await viewModel.CreateCommand.ExecuteAsync(null);
 
         // Assert
         popupService.Verify(
-            service => service.DisplayAlertAsync("No API key", It.IsAny<string>(), "OK"),
+            service => service.DisplayAlertAsync("No API key", It.IsAny<string>(), "App Settings", "Cancel"),
             Times.Once);
+        navigationService.Verify(service => service.GoToAsync("AppSettingsPage"), Times.Once);
         imageGenerationCoordinator.Verify(service => service.CheckServerAsync(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True(viewModel.ShowDisconnectedBanner);
+        Assert.Equal("No Comfy Cloud API key configured.", viewModel.DisconnectedBannerMessage);
     }
 
     [Fact]
-    public async Task CreateCommand_WhenSelfHostedServerUrlMissing_ShowsNoServerUrlAlert()
+    public async Task CreateCommand_WhenSelfHostedServerUrlMissing_ShowsNoServerUrlAlertAndStaysWhenCancelled()
     {
         // Arrange
-        var (viewModel, popupService, imageGenerationCoordinator) = CreateMainPageViewModel(
+        var (viewModel, popupService, imageGenerationCoordinator, navigationService) = CreateMainPageViewModel(
             Constants.BackendNames.SdForgeNeo,
             hasConfiguredConnection: false);
+        popupService
+            .Setup(service => service.DisplayAlertAsync("No server URL", It.IsAny<string>(), "App Settings", "Cancel"))
+            .ReturnsAsync(false);
 
         // Act
         await viewModel.CreateCommand.ExecuteAsync(null);
 
         // Assert
         popupService.Verify(
-            service => service.DisplayAlertAsync("No server URL", It.IsAny<string>(), "OK"),
+            service => service.DisplayAlertAsync("No server URL", It.IsAny<string>(), "App Settings", "Cancel"),
             Times.Once);
+        navigationService.Verify(service => service.GoToAsync("AppSettingsPage"), Times.Never);
         imageGenerationCoordinator.Verify(service => service.CheckServerAsync(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True(viewModel.ShowDisconnectedBanner);
+        Assert.Equal($"No server URL configured for {Constants.BackendNames.SdForgeNeo}.", viewModel.DisconnectedBannerMessage);
+    }
+
+    [Fact]
+    public async Task ShowConnectivityStatusCommand_WhenConnected_ShowsConnectedAlert()
+    {
+        // Arrange
+        var (viewModel, popupService, _, _) = CreateMainPageViewModel(
+            Constants.BackendNames.ComfyUi,
+            hasConfiguredConnection: true,
+            initialized: true);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.ShowConnectivityStatusCommand.ExecuteAsync(null);
+
+        // Assert
+        popupService.Verify(
+            service => service.DisplayAlertAsync("Connection Status", $"Connected to {Constants.BackendNames.ComfyUi}.", "OK"),
+            Times.Once);
+        Assert.False(viewModel.ShowDisconnectedBanner);
+    }
+
+    [Theory]
+    [InlineData("Retry", 1, 0)]
+    [InlineData("App Settings", 0, 1)]
+    [InlineData("Cancel", 0, 0)]
+    public async Task ShowConnectivityStatusCommand_WhenDisconnected_HandlesActionSheetChoice(
+        string selectedAction,
+        int expectedRetryCount,
+        int expectedSettingsNavCount)
+    {
+        // Arrange
+        var (viewModel, popupService, imageGenerationCoordinator, navigationService) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true,
+            initialized: false);
+        popupService
+            .Setup(service => service.DisplayActionSheetAsync(
+                $"Not connected to {Constants.BackendNames.SdForgeNeo}",
+                "Cancel",
+                null,
+                "Retry",
+                "App Settings"))
+            .ReturnsAsync(selectedAction);
+
+        // Act
+        await viewModel.ShowConnectivityStatusCommand.ExecuteAsync(null);
+
+        // Assert
+        imageGenerationCoordinator.Verify(
+            service => service.InitializeAsync(It.IsAny<CancellationToken>()),
+            Times.Exactly(expectedRetryCount));
+        navigationService.Verify(
+            service => service.GoToAsync("AppSettingsPage"),
+            Times.Exactly(expectedSettingsNavCount));
+    }
+
+    [Fact]
+    public async Task RetryConnectionCommand_ForcesReinitializeAndUpdatesBanner()
+    {
+        // Arrange
+        var (viewModel, _, imageGenerationCoordinator, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true,
+            initialized: false);
+        await viewModel.OnNavigatedToAsync();
+        Assert.True(viewModel.ShowDisconnectedBanner);
+        Assert.Equal($"Not connected to {Constants.BackendNames.SdForgeNeo}.", viewModel.DisconnectedBannerMessage);
+
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true);
+
+        // Act
+        await viewModel.RetryConnectionCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.True(viewModel.ServerConnected);
+        Assert.False(viewModel.ShowDisconnectedBanner);
+        imageGenerationCoordinator.Verify(
+            service => service.InitializeAsync(It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
     }
 
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,
-        Mock<IImageGenerationCoordinator> ImageGenerationCoordinator)
-        CreateMainPageViewModel(string selectedBackend, bool hasConfiguredConnection)
+        Mock<IImageGenerationCoordinator> ImageGenerationCoordinator,
+        Mock<INavigationService> NavigationService)
+        CreateMainPageViewModel(
+            string selectedBackend,
+            bool hasConfiguredConnection,
+            bool initialized = false)
     {
         var popupService = new Mock<IPopupService>();
         popupService
@@ -56,6 +152,12 @@ public class MainPageViewModelConnectionTests
             .Returns(Task.CompletedTask);
 
         var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(initialized);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(Mogri.Models.BackendCapabilities.None);
+        imageGenerationCoordinator
+            .Setup(c => c.InitializeAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
         var generationTaskCoordinator = new Mock<IGenerationTaskCoordinator>();
         generationTaskCoordinator.SetupGet(c => c.IsRunning).Returns(false);
 
@@ -66,6 +168,11 @@ public class MainPageViewModelConnectionTests
         connectionSettingsService
             .Setup(s => s.HasConfiguredConnectionAsync(selectedBackend, It.IsAny<CancellationToken>()))
             .ReturnsAsync(hasConfiguredConnection);
+
+        var navigationService = new Mock<INavigationService>();
+        navigationService
+            .Setup(n => n.GoToAsync(It.IsAny<string>()))
+            .Returns(Task.CompletedTask);
 
         var viewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
@@ -78,10 +185,10 @@ public class MainPageViewModelConnectionTests
             new Mock<IAnimationService>().Object,
             new Mock<IToastService>().Object,
             new Mock<IHapticsService>().Object,
-            new Mock<INavigationService>().Object,
+            navigationService.Object,
             new Mock<ILoadingCoordinator>().Object,
             connectionSettingsService.Object);
 
-        return (viewModel, popupService, imageGenerationCoordinator);
+        return (viewModel, popupService, imageGenerationCoordinator, navigationService);
     }
 }
