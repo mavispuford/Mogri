@@ -1,6 +1,3 @@
-using CommunityToolkit.Maui.Alerts;
-using CommunityToolkit.Maui.Core.Extensions;
-using CommunityToolkit.Maui.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -14,6 +11,7 @@ using Mogri.Messages;
 using Mogri.Models;
 using SkiaSharp;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 
 namespace Mogri.ViewModels;
 
@@ -65,6 +63,10 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     private double _textToolNoise = DefaultTextToolNoise;
 
     private CanvasUseMode _currentCanvasUseMode = CanvasUseMode.Inpaint;
+    private ObservableCollection<CanvasActionViewModel>? _subscribedCanvasActions;
+    private bool _isMutatingHistory;
+    private bool _isSyncingSelectedTextStyle;
+    private bool _hasCapturedSelectedTextStyleUndo;
 
     [ObservableProperty]
     public partial IRelayCommand? ResetZoomCommand { get; set; }
@@ -82,13 +84,22 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     public partial IPaintingToolViewModel CurrentTool { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AlphaLabel))]
     public partial double CurrentAlpha { get; set; } = DefaultMaskToolAlpha;
+
+    public string AlphaLabel => $"{CurrentAlpha:P0}";
 
     [ObservableProperty]
     public partial double CurrentBrushSize { get; set; } = 10d;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNoiseActive))]
+    [NotifyPropertyChangedFor(nameof(NoiseLabel))]
     public partial double CurrentNoise { get; set; } = DefaultMaskToolNoise;
+
+    public bool IsNoiseActive => CurrentNoise > 0.005;
+
+    public string NoiseLabel => IsNoiseActive ? $"{CurrentNoise:P0}" : "Off";
 
     [ObservableProperty]
     public partial Color CurrentColor { get; set; } = Colors.Black;
@@ -118,10 +129,34 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     public partial SKBitmap? SourceBitmap { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SegmentationModeLabel))]
     public partial bool SegmentationAdd { get; set; } = true;
 
+    public string SegmentationModeLabel => SegmentationAdd ? "Add" : "Sub";
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMagicWandHint))]
+    [NotifyPropertyChangedFor(nameof(MagicWandHintText))]
+    public partial bool HasCommittedMagicWandFill { get; set; }
+
+    public bool ShowMagicWandHint => CurrentTool?.Type == ToolType.MagicWand && !HasCommittedMagicWandFill;
+
+    public string MagicWandHintText => SegmentationBitmap == null
+        ? "Tap or drag to select an area"
+        : "Tap Fill to apply selection as a mask";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MagicWandHintText))]
     public partial SKBitmap? SegmentationBitmap { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedText))]
+    public partial TextElementViewModel? SelectedTextElement { get; set; }
+
+    public bool HasSelectedText => CurrentTool?.Type == ToolType.Text && SelectedTextElement != null;
+
+    [ObservableProperty]
+    public partial bool HasMaskActions { get; set; }
 
     [ObservableProperty]
     public partial SKRect BoundingBox { get; set; }
@@ -144,7 +179,14 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     [ObservableProperty]
     public partial bool GettingColorPalette { get; set; } = false;
 
-    public bool IsZoomMode => CurrentTool?.Type == ToolType.Zoom;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsZoomed))]
+    [NotifyPropertyChangedFor(nameof(ZoomLabel))]
+    public partial double ZoomScale { get; set; } = CanvasZoomHelper.MinScale;
+
+    public bool IsZoomed => ZoomScale > CanvasZoomHelper.ZoomedThreshold;
+
+    public string ZoomLabel => $"{ZoomScale:F1}×";
 
     [ObservableProperty]
     public partial bool PreserveZoomOnNextBitmapChange { get; set; }
@@ -277,17 +319,7 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
             ]
         });
 
-        AvailableTools.Add(new PaintingToolViewModel
-        {
-            Name = "Zoom",
-            IconCode = "\ue8ff",
-            Effect = MaskEffect.None,
-            Type = ToolType.Zoom,
-            ContextButtons =
-            [
-                ContextButtonType.ResetZoom
-            ]
-        });
+        attachCanvasActionsCollection(CanvasActions);
 
         CurrentTool = AvailableTools.FirstOrDefault()!;
 
@@ -325,7 +357,79 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
         if (value != null)
         {
             PaletteIconColor = value.GetLuminosity() > .8 ? _paletteIconDarkColor : Colors.White;
+
+            if (!_isSyncingSelectedTextStyle && CurrentTool?.Type == ToolType.Text && SelectedTextElement != null && !Equals(SelectedTextElement.Color, value))
+            {
+                PushTextSnapshot();
+                SelectedTextElement.Color = value;
+            }
         }
+    }
+
+    partial void OnSelectedTextElementChanged(TextElementViewModel? value)
+    {
+        _hasCapturedSelectedTextStyleUndo = false;
+        EditSelectedTextCommand.NotifyCanExecuteChanged();
+        DeleteSelectedTextCommand.NotifyCanExecuteChanged();
+
+        if (value != null && CurrentTool?.Type == ToolType.Text)
+        {
+            _isSyncingSelectedTextStyle = true;
+            try
+            {
+                CurrentColor = value.Color;
+                CurrentAlpha = value.Alpha;
+                CurrentNoise = value.Noise;
+            }
+            finally
+            {
+                _isSyncingSelectedTextStyle = false;
+            }
+        }
+    }
+
+    partial void OnCanvasActionsChanged(ObservableCollection<CanvasActionViewModel> value)
+    {
+        attachCanvasActionsCollection(value);
+        HasMaskActions = hasMaskActions();
+        notifyHistoryCommandsChanged();
+    }
+
+    public void ResetSelectedTextStyleUndoCapture()
+    {
+        _hasCapturedSelectedTextStyleUndo = false;
+    }
+
+    private void attachCanvasActionsCollection(ObservableCollection<CanvasActionViewModel>? collection)
+    {
+        if (ReferenceEquals(_subscribedCanvasActions, collection))
+        {
+            return;
+        }
+
+        if (_subscribedCanvasActions != null)
+        {
+            _subscribedCanvasActions.CollectionChanged -= onCanvasActionsCollectionChanged;
+        }
+
+        _subscribedCanvasActions = collection;
+
+        if (_subscribedCanvasActions != null)
+        {
+            _subscribedCanvasActions.CollectionChanged += onCanvasActionsCollectionChanged;
+        }
+    }
+
+    private void onCanvasActionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        HasMaskActions = hasMaskActions();
+
+        if (!_isMutatingHistory && e.Action == NotifyCollectionChangedAction.Add)
+        {
+            clearRedoStack();
+        }
+
+        notifyHistoryCommandsChanged();
     }
 
     [RelayCommand]
@@ -417,11 +521,27 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
         applyStoredNoiseForTool(value.Type);
 
         ShowContextMenu = value.Type == ToolType.MagicWand;
-        OnPropertyChanged(nameof(IsZoomMode));
+        OnPropertyChanged(nameof(ShowMagicWandHint));
+        OnPropertyChanged(nameof(MagicWandHintText));
+        OnPropertyChanged(nameof(HasSelectedText));
+        EditSelectedTextCommand.NotifyCanExecuteChanged();
+        DeleteSelectedTextCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnCurrentAlphaChanged(double value)
     {
+        if (!_isSyncingSelectedTextStyle && CurrentTool?.Type == ToolType.Text && SelectedTextElement != null)
+        {
+            if (!_hasCapturedSelectedTextStyleUndo)
+            {
+                PushTextSnapshot();
+                _hasCapturedSelectedTextStyleUndo = true;
+            }
+
+            SelectedTextElement.Alpha = (float)value;
+            return;
+        }
+
         switch (CurrentTool?.Type)
         {
             case ToolType.Text:
@@ -436,6 +556,18 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
 
     partial void OnCurrentNoiseChanged(double value)
     {
+        if (!_isSyncingSelectedTextStyle && CurrentTool?.Type == ToolType.Text && SelectedTextElement != null)
+        {
+            if (!_hasCapturedSelectedTextStyleUndo)
+            {
+                PushTextSnapshot();
+                _hasCapturedSelectedTextStyleUndo = true;
+            }
+
+            SelectedTextElement.Noise = value;
+            return;
+        }
+
         switch (CurrentTool?.Type)
         {
             case ToolType.Text:
@@ -514,7 +646,7 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
 
     public override bool OnBackButtonPressed()
     {
-        if (CurrentTool is { Type: ToolType.Zoom })
+        if (IsZoomed)
         {
             ResetZoomCommand?.Execute(null);
             return true;

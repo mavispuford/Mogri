@@ -206,6 +206,7 @@ public partial class CanvasPageViewModel
             };
 
             CanvasActions.Add(segmentationMask);
+            HasCommittedMagicWandFill = true;
 
             ClearSegmentationMask();
         }
@@ -232,8 +233,6 @@ public partial class CanvasPageViewModel
     private void ToggleSegmentationAdd()
     {
         SegmentationAdd = !SegmentationAdd;
-
-        _canvasSegmentationCoordinator.Reset();
     }
 
     private void onSegmentationImageStateChanged(object? sender, CanvasSegmentationImageStateChangedEventArgs e)

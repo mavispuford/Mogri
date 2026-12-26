@@ -1,0 +1,441 @@
+using CommunityToolkit.Mvvm.Input;
+using Moq;
+using Mogri.Enums;
+using Mogri.Interfaces.Coordinators;
+using Mogri.Interfaces.Services;
+using Mogri.Models;
+using Mogri.ViewModels;
+using SkiaSharp;
+using Xunit;
+
+namespace Mogri.Tests.ViewModels;
+
+public class CanvasPageViewModelTests
+{
+    [Fact]
+    public async Task UndoAndRedo_MaskStroke_RestoresWithoutDisposingUntilCleared()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        var stroke = CreateMaskStroke(order: 1);
+        ctx.ViewModel.CanvasActions.Add(stroke);
+
+        // Act
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Empty(ctx.ViewModel.CanvasActions);
+        Assert.False(ctx.ViewModel.CanUndo);
+        Assert.True(ctx.ViewModel.CanRedo);
+
+        // Act
+        await ctx.ViewModel.RedoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Single(ctx.ViewModel.CanvasActions);
+        Assert.Same(stroke, ctx.ViewModel.CanvasActions[0]);
+        Assert.True(ctx.ViewModel.CanUndo);
+        Assert.False(ctx.ViewModel.CanRedo);
+    }
+
+    [Fact]
+    public async Task UndoAndRedo_TextEdit_RoundTripsTextElements()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        var textElement = new TextElementViewModel("text-1", 1) { Text = "Original", Color = Colors.White, Alpha = 1f };
+        ctx.ViewModel.TextElements.Add(textElement);
+
+        ctx.PopupService
+            .Setup(p => p.DisplayPromptAsync("Edit Text", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<Keyboard?>(), "Original"))
+            .ReturnsAsync("Updated");
+
+        // Act
+        await ctx.ViewModel.EditTextCommand.ExecuteAsync(textElement);
+        Assert.Equal("Updated", ctx.ViewModel.TextElements[0].Text);
+
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+        Assert.Equal("Original", ctx.ViewModel.TextElements[0].Text);
+
+        await ctx.ViewModel.RedoCommand.ExecuteAsync(null);
+        Assert.Equal("Updated", ctx.ViewModel.TextElements[0].Text);
+    }
+
+    [Fact]
+    public async Task UndoAndRedo_BitmapSnapshot_SavesAndRestoresViaHistoryService()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        using var initialBitmap = CreateBitmap(SKColors.Red);
+        using var restoredBitmap = CreateBitmap(SKColors.Blue);
+        using var redoneBitmap = CreateBitmap(SKColors.Green);
+
+        ctx.ViewModel.SourceBitmap = initialBitmap.Copy();
+        ctx.ViewModel.CanvasActions.Add(new SnapshotCanvasActionViewModel
+        {
+            Order = 1,
+            SnapshotId = "undo-snap",
+            Description = "Smart Remove",
+            IncludesCanvasActions = false
+        });
+
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .ReturnsAsync("redo-snap");
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync("undo-snap"))
+            .ReturnsAsync((restoredBitmap.Copy(), (List<CanvasActionViewModel>?)null, (List<TextElementViewModel>?)null));
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync("redo-snap"))
+            .ReturnsAsync((redoneBitmap.Copy(), (List<CanvasActionViewModel>?)null, (List<TextElementViewModel>?)null));
+
+        // Act
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(SKColors.Blue, ctx.ViewModel.SourceBitmap!.GetPixel(0, 0));
+        Assert.True(ctx.ViewModel.CanRedo);
+
+        // Act
+        await ctx.ViewModel.RedoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(SKColors.Green, ctx.ViewModel.SourceBitmap!.GetPixel(0, 0));
+        Assert.True(ctx.ViewModel.CanUndo);
+        Assert.False(ctx.ViewModel.CanRedo);
+    }
+
+    [Fact]
+    public async Task NewActionAfterUndo_ClearsRedoStack()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+        Assert.True(ctx.ViewModel.CanRedo);
+
+        // Act
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 2));
+
+        // Assert
+        Assert.False(ctx.ViewModel.CanRedo);
+    }
+
+    [Fact]
+    public void SelectedTextElement_ColorAlphaNoiseChanges_LiveUpdateSelectedElement()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        var textTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.Text);
+        ctx.ViewModel.CurrentTool = textTool;
+        var textElement = new TextElementViewModel("text-1", 1)
+        {
+            Text = "Hello",
+            Color = Colors.White,
+            Alpha = 1f,
+            Noise = 0.0
+        };
+        ctx.ViewModel.TextElements.Add(textElement);
+        ctx.ViewModel.SelectedTextElement = textElement;
+
+        // Act
+        ctx.ViewModel.CurrentColor = Colors.Coral;
+        ctx.ViewModel.CurrentAlpha = 0.4;
+        ctx.ViewModel.CurrentAlpha = 0.6;
+        ctx.ViewModel.ResetSelectedTextStyleUndoCapture();
+        ctx.ViewModel.CurrentNoise = 0.7;
+
+        // Assert
+        Assert.Equal(Colors.Coral, textElement.Color);
+        Assert.Equal(0.6f, textElement.Alpha, precision: 3);
+        Assert.Equal(0.7, textElement.Noise, precision: 3);
+        Assert.Equal(3, ctx.ViewModel.CanvasActions.OfType<TextSnapshotCanvasActionViewModel>().Count());
+    }
+
+    [Fact]
+    public async Task SaveCommand_WithUnflattenedMasks_PromptsAndRespectsChoice()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        ctx.PopupService
+            .Setup(p => p.DisplayActionSheetAsync("Unflattened Paint/Masks", "Cancel", null, "Include Paint & Masks", "Base Image Only"))
+            .ReturnsAsync("Include Paint & Masks");
+        ctx.WorkflowCoordinator
+            .Setup(w => w.SaveImageAsync(It.IsAny<SKBitmap>(), It.IsAny<IReadOnlyList<ICanvasRenderAction>?>(), true))
+            .ReturnsAsync("saved.png");
+
+        // Act
+        await ctx.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.WorkflowCoordinator.Verify(
+            w => w.SaveImageAsync(It.IsAny<SKBitmap>(), It.Is<IReadOnlyList<ICanvasRenderAction>?>(a => a != null && a.Count == 1), true),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ApplyPaintAndMasksCommand_FlattensWithoutConfirmationAlertAndShowsToast()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .ReturnsAsync("flat-snap");
+        ctx.WorkflowCoordinator
+            .Setup(w => w.ApplyPaintAndMasksAsync(It.IsAny<CanvasFlattenWorkflowRequest>()))
+            .ReturnsAsync(new CanvasFlattenWorkflowResult(CreateBitmap(SKColors.Gray), false));
+
+        // Act
+        await ctx.ViewModel.ApplyPaintAndMasksCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.PopupService.Verify(
+            p => p.DisplayAlertAsync("Flatten Canvas?", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+        ctx.ToastService.Verify(t => t.ShowAsync("Canvas flattened. Tap Undo to revert."), Times.Once);
+    }
+
+    [Fact]
+    public async Task SendToImageToImageCommand_WithMasks_DefaultsToInpaintWithoutActionSheet()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        CanvasWorkflowRequest? captured = null;
+        ctx.WorkflowCoordinator
+            .Setup(w => w.CreateImageToImageNavigationAsync(It.IsAny<CanvasWorkflowRequest>()))
+            .Callback<CanvasWorkflowRequest>(r => captured = r)
+            .ReturnsAsync((CanvasWorkflowNavigationResult?)null);
+
+        // Act
+        await ctx.ViewModel.SendToImageToImageCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(captured);
+        Assert.Equal(CanvasUseMode.Inpaint, captured!.CanvasUseMode);
+        ctx.PopupService.Verify(
+            p => p.DisplayActionSheetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string[]>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task SendToImageToImageWithOptionsCommand_WithMasks_PromptsWithSendCanvasAsTitle()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        ctx.PopupService
+            .Setup(p => p.DisplayActionSheetAsync("Send Canvas As", "Cancel", null, It.IsAny<string[]>()))
+            .ReturnsAsync("Cancel");
+
+        // Act
+        await ctx.ViewModel.SendToImageToImageWithOptionsCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.PopupService.Verify(
+            p => p.DisplayActionSheetAsync("Send Canvas As", "Cancel", null, It.IsAny<string[]>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task BeginCropImageRectWithOptionsCommand_WithMasks_PromptsWithSnipSelectionAsTitle()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        ctx.PopupService
+            .Setup(p => p.DisplayActionSheetAsync("Snip Selection As", "Cancel", null, It.IsAny<string[]>()))
+            .ReturnsAsync("Cancel");
+
+        // Act
+        await ctx.ViewModel.BeginCropImageRectWithOptionsCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.PopupService.Verify(
+            p => p.DisplayActionSheetAsync("Snip Selection As", "Cancel", null, It.IsAny<string[]>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task BeginCropImageRectCommand_ReturnAfterSwitchingTool_StitchesIntoOriginalBoundingBox()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.BoundingBox = new SKRect(10, 20, 110, 120);
+        ctx.ViewModel.BoundingBoxScale = 2.0;
+        var stitched = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        ctx.WorkflowCoordinator
+            .Setup(w => w.CreateCropNavigationAsync(It.IsAny<CanvasCropWorkflowRequest>()))
+            .ReturnsAsync((CanvasWorkflowNavigationResult?)null);
+
+        using var stitchSource = CreateBitmap(SKColors.Red);
+        using var data = SKImage.FromBitmap(stitchSource).Encode(SKEncodedImageFormat.Png, 100);
+        var pngBytes = data.ToArray();
+        ctx.ImageService
+            .Setup(s => s.GetStreamFromContentTypeStringAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(pngBytes));
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .ReturnsAsync("stitch-snap");
+        ctx.CanvasBitmapService
+            .Setup(s => s.StitchBitmapIntoSource(It.IsAny<SKBitmap>(), It.IsAny<SKBitmap>(), new SKRect(10, 20, 110, 120), 2.0, It.IsAny<double>()))
+            .Returns(() =>
+            {
+                stitched.TrySetResult(true);
+                return CreateBitmap(SKColors.Green);
+            });
+
+        await ctx.ViewModel.BeginCropImageRectCommand.ExecuteAsync(null);
+        // Switch away from BoundingBox tool before returning!
+        ctx.ViewModel.CurrentTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.PaintBrush);
+
+        // Act
+        ctx.ViewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.CanvasImageString, "data:image/png;base64," + Convert.ToBase64String(pngBytes) },
+            { NavigationParams.IsBoundingBoxSnip, true }
+        });
+        await stitched.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        ctx.CanvasBitmapService.Verify(
+            s => s.StitchBitmapIntoSource(It.IsAny<SKBitmap>(), It.IsAny<SKBitmap>(), new SKRect(10, 20, 110, 120), 2.0, It.IsAny<double>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void ToggleSegmentationAddCommand_DoesNotResetCoordinator()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+
+        // Act
+        ctx.ViewModel.ToggleSegmentationAddCommand.Execute(null);
+
+        // Assert
+        Assert.False(ctx.ViewModel.SegmentationAdd);
+        Assert.Equal("Sub", ctx.ViewModel.SegmentationModeLabel);
+        ctx.SegmentationCoordinator.Verify(c => c.Reset(), Times.Never);
+    }
+
+    [Fact]
+    public async Task PatchCommand_WithOnlySnapshotActions_ShowsNothingToRemoveAlert()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(new SnapshotCanvasActionViewModel { Order = 1, SnapshotId = "s1", Description = "Snap" });
+
+        // Act
+        await ctx.ViewModel.PatchCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.PopupService.Verify(
+            p => p.DisplayAlertAsync("Info", "Nothing to remove! Paint or select a mask first.", "OK"),
+            Times.Once);
+        ctx.WorkflowCoordinator.Verify(w => w.PatchAsync(It.IsAny<CanvasPatchWorkflowRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PatchCommand_AwaitsPendingSetImageViaCoordinator()
+    {
+        // Arrange
+        var ctx = CreateViewModel();
+        ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        ctx.SegmentationCoordinator
+            .Setup(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .ReturnsAsync("patch-snap");
+        ctx.WorkflowCoordinator
+            .Setup(w => w.PatchAsync(It.IsAny<CanvasPatchWorkflowRequest>()))
+            .ReturnsAsync(new CanvasPatchWorkflowResult(CreateBitmap(SKColors.Yellow)));
+
+        // Act
+        await ctx.ViewModel.PatchCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()), Times.Once);
+        ctx.WorkflowCoordinator.Verify(w => w.PatchAsync(It.IsAny<CanvasPatchWorkflowRequest>()), Times.Once);
+    }
+
+    private static (
+        CanvasPageViewModel ViewModel,
+        Mock<ICanvasSegmentationCoordinator> SegmentationCoordinator,
+        Mock<ICanvasWorkflowCoordinator> WorkflowCoordinator,
+        Mock<ICanvasBitmapService> CanvasBitmapService,
+        Mock<ICanvasHistoryService> HistoryService,
+        Mock<IImageService> ImageService,
+        Mock<IPopupService> PopupService,
+        Mock<IToastService> ToastService)
+        CreateViewModel()
+    {
+        var segmentationCoordinator = new Mock<ICanvasSegmentationCoordinator>();
+        var workflowCoordinator = new Mock<ICanvasWorkflowCoordinator>();
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var historyService = new Mock<ICanvasHistoryService>();
+        var imageService = new Mock<IImageService>();
+        var popupService = new Mock<IPopupService>();
+        var toastService = new Mock<IToastService>();
+        var mainThreadService = new Mock<IMainThreadService>();
+
+        mainThreadService
+            .Setup(m => m.InvokeOnMainThreadAsync(It.IsAny<Action>()))
+            .Returns<Action>(action =>
+            {
+                action();
+                return Task.CompletedTask;
+            });
+
+        var viewModel = new CanvasPageViewModel(
+            new Mock<ICanvasActionBitmapService>().Object,
+            segmentationCoordinator.Object,
+            workflowCoordinator.Object,
+            new Mock<IFileService>().Object,
+            popupService.Object,
+            imageService.Object,
+            canvasBitmapService.Object,
+            new Mock<IPatchService>().Object,
+            historyService.Object,
+            toastService.Object,
+            new Mock<IHapticsService>().Object,
+            mainThreadService.Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object);
+
+        viewModel.PrepareForSavingCommand = new AsyncRelayCommand<IAsyncRelayCommand>(async callback =>
+        {
+            if (callback != null)
+            {
+                await callback.ExecuteAsync(new CanvasCaptureResult());
+            }
+        });
+
+        return (viewModel, segmentationCoordinator, workflowCoordinator, canvasBitmapService, historyService, imageService, popupService, toastService);
+    }
+
+    private static MaskLineViewModel CreateMaskStroke(int order)
+    {
+        return new MaskLineViewModel
+        {
+            CanvasActionType = CanvasActionType.Mask,
+            Order = order,
+            Alpha = 0.5f,
+            BrushSize = 10f,
+            Color = Colors.Red,
+            MaskEffect = MaskEffect.Paint,
+            Path = [new SKPoint(1, 1), new SKPoint(5, 5)]
+        };
+    }
+
+    private static SKBitmap CreateBitmap(SKColor color)
+    {
+        var bitmap = new SKBitmap(16, 16);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(color);
+        return bitmap;
+    }
+}

@@ -1,4 +1,5 @@
 using Mogri.Enums;
+using Mogri.Interfaces.ViewModels.Pages;
 
 namespace Mogri.Views;
 
@@ -109,6 +110,7 @@ public partial class CanvasPage
                 return;
             }
 
+            (BindingContext as ICanvasPageViewModel)?.ResetSelectedTextStyleUndoCapture();
             _activeSliderType = type;
             ConfigureActiveSlider(type);
 
@@ -258,6 +260,7 @@ public partial class CanvasPage
             ActiveSliderContainer.Opacity = 0;
             ActiveSliderContainer.IsVisible = false;
             _activeSliderType = ContextSliderType.None;
+            (BindingContext as ICanvasPageViewModel)?.ResetSelectedTextStyleUndoCapture();
         }
     }
 
@@ -289,6 +292,7 @@ public partial class CanvasPage
     {
         ActiveSliderContainer.IsVisible = false;
         _activeSliderType = ContextSliderType.None;
+        (BindingContext as ICanvasPageViewModel)?.ResetSelectedTextStyleUndoCapture();
     }
 
     private void UpdateMaskLayer()
@@ -318,6 +322,8 @@ public partial class CanvasPage
 
     private void OnCurrentToolChanged()
     {
+        resetCanvasMultiTouchState();
+
         if (CurrentTool?.ContextButtons == null)
         {
             resetTextInteractionState(clearSelection: true, clearTapState: true);
@@ -333,22 +339,6 @@ public partial class CanvasPage
 
         ShowBoundingBox = CurrentTool.Type == ToolType.BoundingBox;
 
-        if (ShowBoundingBox && !ShowActions)
-        {
-            Dispatcher.Dispatch(async () =>
-            {
-                try
-                {
-                    await ShowActionsButton.ScaleToAsync(1.25, 200, Easing.CubicOut);
-                    await ShowActionsButton.ScaleToAsync(1.0, 200, Easing.CubicIn);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Error animating show actions button: {ex}");
-                }
-            });
-        }
-
         HideSliders();
 
         BrushSizeButton.IsVisible = false;
@@ -357,7 +347,6 @@ public partial class CanvasPage
         BoundingBoxSizeButton.IsVisible = false;
         BoundingBoxEdgeBlendButton.IsVisible = false;
         AddRemoveButton.IsVisible = false;
-        ResetZoomButton.IsVisible = false;
         NoiseButton.IsVisible = false;
         MaskPaddingButton.IsVisible = false;
 
@@ -382,9 +371,6 @@ public partial class CanvasPage
                     break;
                 case ContextButtonType.AddRemove:
                     AddRemoveButton.IsVisible = true;
-                    break;
-                case ContextButtonType.ResetZoom:
-                    ResetZoomButton.IsVisible = true;
                     break;
                 case ContextButtonType.Noise:
                     NoiseButton.IsVisible = true;

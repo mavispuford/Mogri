@@ -124,6 +124,11 @@ public partial class ResultItemPopupViewModel : PopupBaseViewModel, IResultItemP
                     { parameterName, asFormattedString ? string.Format(Constants.ImageDataFormat, "image/png", imageString) : imageString }
                 };
 
+                if (parameterName == NavigationParams.CanvasImageString && ResultItem.IsFromCanvasSnip)
+                {
+                    parameters[NavigationParams.IsBoundingBoxSnip] = true;
+                }
+
                 await ClosePopupAsync(parameters);
             }
         }

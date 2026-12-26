@@ -137,6 +137,18 @@ public partial class CanvasPage : BasePage
         set => SetValue(FlipSelectedTextVerticallyCommandProperty, value);
     }
 
+    public TextElementViewModel? SelectedTextElement
+    {
+        get => (TextElementViewModel?)GetValue(SelectedTextElementProperty);
+        set => SetValue(SelectedTextElementProperty, value);
+    }
+
+    public double ZoomScale
+    {
+        get => (double)GetValue(ZoomScaleProperty);
+        set => SetValue(ZoomScaleProperty, value);
+    }
+
     public float BoundingBoxSize
     {
         get => (float)GetValue(BoundingBoxSizeProperty);
@@ -231,6 +243,13 @@ public partial class CanvasPage : BasePage
     public static BindableProperty FlipSelectedTextHorizontallyCommandProperty = BindableProperty.Create(nameof(FlipSelectedTextHorizontallyCommand), typeof(IRelayCommand), typeof(CanvasPage), default(IRelayCommand));
 
     public static BindableProperty FlipSelectedTextVerticallyCommandProperty = BindableProperty.Create(nameof(FlipSelectedTextVerticallyCommand), typeof(IRelayCommand), typeof(CanvasPage), default(IRelayCommand));
+
+    public static BindableProperty SelectedTextElementProperty = BindableProperty.Create(nameof(SelectedTextElement), typeof(TextElementViewModel), typeof(CanvasPage), default(TextElementViewModel), propertyChanged: (bindable, oldValue, newValue) =>
+    {
+        ((CanvasPage)bindable).onSelectedTextElementPropertyChanged(oldValue as TextElementViewModel, newValue as TextElementViewModel);
+    });
+
+    public static BindableProperty ZoomScaleProperty = BindableProperty.Create(nameof(ZoomScale), typeof(double), typeof(CanvasPage), 1d);
 
     public static BindableProperty ShowBoundingBoxProperty = BindableProperty.Create(nameof(ShowBoundingBox), typeof(bool), typeof(CanvasPage), false, propertyChanged: (bindable, oldValue, newValue) =>
     {
@@ -513,9 +532,9 @@ public partial class CanvasPage : BasePage
         InitializeComponent();
 
         this.SetBinding(BitmapProperty, nameof(ICanvasPageViewModel.SourceBitmap));
-        this.SetBinding(CurrentAlphaProperty, nameof(ICanvasPageViewModel.CurrentAlpha));
-        this.SetBinding(CurrentBrushSizeProperty, nameof(ICanvasPageViewModel.CurrentBrushSize));
-        this.SetBinding(CurrentNoiseProperty, nameof(ICanvasPageViewModel.CurrentNoise));
+        this.SetBinding(CurrentAlphaProperty, nameof(ICanvasPageViewModel.CurrentAlpha), BindingMode.TwoWay);
+        this.SetBinding(CurrentBrushSizeProperty, nameof(ICanvasPageViewModel.CurrentBrushSize), BindingMode.TwoWay);
+        this.SetBinding(CurrentNoiseProperty, nameof(ICanvasPageViewModel.CurrentNoise), BindingMode.TwoWay);
         this.SetBinding(CurrentColorProperty, nameof(ICanvasPageViewModel.CurrentColor), BindingMode.TwoWay);
         this.SetBinding(CurrentToolProperty, nameof(ICanvasPageViewModel.CurrentTool));
         this.SetBinding(CanvasActionsProperty, nameof(ICanvasPageViewModel.CanvasActions), BindingMode.TwoWay);
@@ -533,9 +552,15 @@ public partial class CanvasPage : BasePage
         this.SetBinding(ResetZoomCommandProperty, nameof(ICanvasPageViewModel.ResetZoomCommand), BindingMode.OneWayToSource);
         this.SetBinding(FlipSelectedTextHorizontallyCommandProperty, nameof(ICanvasPageViewModel.FlipSelectedTextHorizontallyCommand), BindingMode.OneWayToSource);
         this.SetBinding(FlipSelectedTextVerticallyCommandProperty, nameof(ICanvasPageViewModel.FlipSelectedTextVerticallyCommand), BindingMode.OneWayToSource);
+        this.SetBinding(SelectedTextElementProperty, nameof(ICanvasPageViewModel.SelectedTextElement), BindingMode.TwoWay);
+        this.SetBinding(ZoomScaleProperty, nameof(ICanvasPageViewModel.ZoomScale), BindingMode.OneWayToSource);
 
         PrepareForSavingCommand = new AsyncRelayCommand<IAsyncRelayCommand>(PrepareForSaving);
-        ResetZoomCommand = new RelayCommand(() => ZoomContainer.Reset(true));
+        ResetZoomCommand = new RelayCommand(() =>
+        {
+            ZoomContainer.Reset(true);
+            ZoomScale = ZoomContainer.CurrentScale;
+        });
         FlipSelectedTextHorizontallyCommand = new RelayCommand(flipSelectedTextHorizontally, canFlipSelectedText);
         FlipSelectedTextVerticallyCommand = new RelayCommand(flipSelectedTextVertically, canFlipSelectedText);
     }
@@ -547,7 +572,15 @@ public partial class CanvasPage : BasePage
         TemporaryCanvasView.SizeChanged += TemporaryCanvasView_SizeChanged;
         ActionsContainer.SizeChanged -= ActionsContainer_SizeChanged;
         ActionsContainer.SizeChanged += ActionsContainer_SizeChanged;
+        ZoomContainer.ScaleChanged -= OnZoomScaleChanged;
+        ZoomContainer.ScaleChanged += OnZoomScaleChanged;
+        ZoomScale = ZoomContainer.CurrentScale;
         syncBoundingBoxToArrangedCanvas();
+    }
+
+    private void OnZoomScaleChanged(object? sender, double scale)
+    {
+        ZoomScale = scale;
     }
 
     protected override void OnNavigatedTo(NavigatedToEventArgs args)
@@ -571,6 +604,7 @@ public partial class CanvasPage : BasePage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        resetCanvasMultiTouchState();
         resetTextInteractionState(clearSelection: true, clearTapState: true);
         _currentLine?.Dispose();
         _currentLine = null;
@@ -578,6 +612,7 @@ public partial class CanvasPage : BasePage
         _segmentationLine = null;
         TemporaryCanvasView.SizeChanged -= TemporaryCanvasView_SizeChanged;
         ActionsContainer.SizeChanged -= ActionsContainer_SizeChanged;
+        ZoomContainer.ScaleChanged -= OnZoomScaleChanged;
         disposeTimers();
     }
 

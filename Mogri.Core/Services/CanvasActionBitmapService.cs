@@ -1,3 +1,4 @@
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using SkiaSharp;
 
@@ -37,10 +38,12 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
         // Background is black (keep original)
         canvas.Clear(SKColors.Black);
 
-        var actionList = actions?.ToList() ?? new List<ICanvasRenderAction>();
+        var maskActions = (actions ?? Enumerable.Empty<ICanvasRenderAction>())
+            .Where(action => action is ICanvasMaskStrokeAction or ICanvasBitmapMaskAction)
+            .ToList();
         var actionsToRender = useLastOnly
-            ? actionList.TakeLast(1)
-            : actionList;
+            ? maskActions.TakeLast(1)
+            : maskActions;
 
         foreach (var action in actionsToRender)
         {
@@ -80,20 +83,12 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
             paint.Color = SKColors.Black;
         }
 
-        if (strokeAction.Points.Count == 0)
+        using var path = MaskStrokePathHelper.BuildStrokePath(strokeAction.Points);
+        if (path == null)
         {
             return;
         }
 
-        using var pathBuilder = new SKPathBuilder();
-        pathBuilder.MoveTo(strokeAction.Points[0]);
-
-        for (var index = 1; index < strokeAction.Points.Count; index++)
-        {
-            pathBuilder.ConicTo(strokeAction.Points[index - 1], strokeAction.Points[index], .5f);
-        }
-
-        using var path = pathBuilder.Detach();
         canvas.DrawPath(path, paint);
     }
 

@@ -115,6 +115,12 @@
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
 
+        <ToolbarItem Text="Redo Last Item" Command="{Binding RedoCommand}" Order="Primary">
+            <ToolbarItem.IconImageSource>
+                <FontImageSource Glyph="&#xe15a;" FontFamily="{StaticResource IconFontLight}" Size="30" />
+            </ToolbarItem.IconImageSource>
+        </ToolbarItem>
+
         <ToolbarItem Text="Canvas Items" Order="Primary" Command="{Binding ShowHistoryCommand}">
             <ToolbarItem.IconImageSource>
                 <FontImageSource Glyph="&#xe241;" FontFamily="{StaticResource IconFontLight}" Size="30" />
@@ -148,13 +154,12 @@
                                    HorizontalOptions="Fill"
                                    VerticalOptions="Fill"
                                    Margin="14,56,14,40"
-                                   EnablePanning="{Binding IsZoomMode}"
-                                   EnableZooming="{Binding IsZoomMode}">
+                                   EnablePanning="False"
+                                   EnableZooming="False">
             <Grid x:Name="MaskGrid"
                   HorizontalOptions="Fill"
                   VerticalOptions="Fill"
-                  SizeChanged="MaskGrid_SizeChanged"
-                  InputTransparent="{Binding IsZoomMode}">
+                  SizeChanged="MaskGrid_SizeChanged">
                   
                 <skia:SKCanvasView x:Name="SourceImageCanvasView" 
                     PaintSurface="OnPaintSourceImageSurface"
@@ -271,7 +276,7 @@
             
             <HorizontalStackLayout x:Name="ContextButtonsLayout"
                                    HorizontalOptions="Center"
-                                   Spacing="20">
+                                   Spacing="10">
 
                 <Border x:Name="BrushSizeButton"
                         Style="{StaticResource ContextButtonStyle}">
@@ -305,12 +310,22 @@
                         <ContentView.GestureRecognizers>
                             <TapGestureRecognizer Tapped="Alpha_Button_Clicked" />
                         </ContentView.GestureRecognizers>
-                        <Image HorizontalOptions="Center"
-                           VerticalOptions="Center">
-                            <Image.Source>
-                                <FontImageSource Glyph="&#xe91c;" FontFamily="{StaticResource IconFontRegular}" Size="30" Color="White" />
-                            </Image.Source>
-                        </Image>
+                        <Grid>
+                            <Image HorizontalOptions="Center" Margin="0,0,0,16" InputTransparent="True">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe91c;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="White" />
+                                </Image.Source>
+                            </Image>
+
+                            <Label Text="{Binding AlphaLabel}"
+                                   HorizontalTextAlignment="Center"
+                                   VerticalTextAlignment="End"
+                                   TextColor="White"
+                                   FontFamily="ComfortaaBold"
+                                   FontSize="10"
+                                   Margin="0,0,0,5"
+                                   InputTransparent="True" />
+                        </Grid>
                     </ContentView>
                 </Border>
 
@@ -343,17 +358,33 @@
 
                 <Border x:Name="NoiseButton"
                         Style="{StaticResource ContextButtonStyle}">
+                    <Border.Triggers>
+                        <DataTrigger TargetType="Border" Binding="{Binding IsNoiseActive}" Value="True">
+                            <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
+                            <Setter Property="StrokeThickness" Value="2" />
+                        </DataTrigger>
+                    </Border.Triggers>
                     <ContentView>
                         <ContentView.GestureRecognizers>
                             <TapGestureRecognizer Tapped="Noise_Button_Clicked" />
                         </ContentView.GestureRecognizers>
 
-                        <Image HorizontalOptions="Center"
-                           VerticalOptions="Center">
-                            <Image.Source>
-                                <FontImageSource Glyph="&#xe3ea;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
-                            </Image.Source>
-                        </Image>
+                        <Grid>
+                            <Image HorizontalOptions="Center" Margin="0,0,0,16" InputTransparent="True">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe3ea;" FontFamily="{StaticResource IconFontLight}" Size="26" Color="White" />
+                                </Image.Source>
+                            </Image>
+
+                            <Label Text="{Binding NoiseLabel}"
+                                   HorizontalTextAlignment="Center"
+                                   VerticalTextAlignment="End"
+                                   TextColor="White"
+                                   FontFamily="ComfortaaBold"
+                                   FontSize="10"
+                                   Margin="0,0,0,5"
+                                   InputTransparent="True" />
+                        </Grid>
 
                     </ContentView>
                 </Border>
@@ -411,14 +442,32 @@
 
                 <Border x:Name="AddRemoveButton"
                         Style="{StaticResource ContextButtonStyle}">
+                    <Border.Triggers>
+                        <DataTrigger TargetType="Border" Binding="{Binding SegmentationAdd}" Value="False">
+                            <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
+                            <Setter Property="StrokeThickness" Value="2" />
+                        </DataTrigger>
+                    </Border.Triggers>
                     <ContentView>
                         <ContentView.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding ToggleSegmentationAddCommand}" Tapped="Vibrate_Button_Tapped" />
                         </ContentView.GestureRecognizers>
 
-                        <Image HorizontalOptions="Center"
-                               VerticalOptions="Center"
-                               Source="{Binding SegmentationAdd, Converter={StaticResource BoolToPlusMinusConverter}}"/>
+                        <Grid>
+                            <Image HorizontalOptions="Center"
+                                   Margin="0,0,0,16"
+                                   InputTransparent="True"
+                                   Source="{Binding SegmentationAdd, Converter={StaticResource BoolToPlusMinusConverter}}" />
+
+                            <Label Text="{Binding SegmentationModeLabel}"
+                                   HorizontalTextAlignment="Center"
+                                   VerticalTextAlignment="End"
+                                   TextColor="White"
+                                   FontFamily="ComfortaaBold"
+                                   FontSize="10"
+                                   Margin="0,0,0,5"
+                                   InputTransparent="True" />
+                        </Grid>
 
                     </ContentView>
                 </Border>
@@ -450,17 +499,31 @@
                 </Border>
 
                 <Border x:Name="ResetZoomButton"
-                        Style="{StaticResource ContextButtonStyle}">
+                        Style="{StaticResource ContextButtonStyle}"
+                        Stroke="{StaticResource LivingCoral}"
+                        StrokeThickness="1.5"
+                        IsVisible="{Binding IsZoomed}">
                     <ContentView>
                         <ContentView.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding ResetZoomCommand}" Tapped="Vibrate_Button_Tapped" />
                         </ContentView.GestureRecognizers>
 
-                        <Image HorizontalOptions="Center" VerticalOptions="Center">
-                            <Image.Source>
-                                <FontImageSource Glyph="&#xeb2d;" FontFamily="{StaticResource IconFontRegular}" Size="30" Color="White" />
-                            </Image.Source>
-                        </Image>
+                        <Grid>
+                            <Image HorizontalOptions="Center" Margin="0,0,0,16" InputTransparent="True">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xeb2d;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="White" />
+                                </Image.Source>
+                            </Image>
+
+                            <Label Text="{Binding ZoomLabel}"
+                                   HorizontalTextAlignment="Center"
+                                   VerticalTextAlignment="End"
+                                   TextColor="White"
+                                   FontFamily="ComfortaaBold"
+                                   FontSize="10"
+                                   Margin="0,0,0,5"
+                                   InputTransparent="True" />
+                        </Grid>
 
                     </ContentView>
                 </Border>
@@ -489,6 +552,23 @@
 
         </VerticalStackLayout>
 
+        <Border Grid.Row="1"
+                VerticalOptions="End"
+                HorizontalOptions="Center"
+                InputTransparent="True"
+                Margin="0,0,0,4"
+                Padding="12,5"
+                BackgroundColor="{StaticResource CadetEightyPercent}"
+                Stroke="Transparent"
+                StrokeShape="RoundRectangle 12"
+                IsVisible="{Binding ShowMagicWandHint}">
+            <Label Text="{Binding MagicWandHintText}"
+                   TextColor="White"
+                   FontFamily="ComfortaaRegular"
+                   FontSize="11"
+                   MaxLines="1" />
+        </Border>
+
         <VerticalStackLayout x:Name="ActionsContainer"
                              Grid.Row="1"
                              HorizontalOptions="End"
@@ -502,10 +582,10 @@
             </animations:AnimationProperties.Animations>
 
             <controls:ActionItemControl Glyph="&#xe94d;" Text="Flatten" Command="{Binding ApplyPaintAndMasksCommand}" />
-            <controls:ActionItemControl Glyph="&#xe3f3;" Text="Patch" Command="{Binding PatchCommand}" />
-            <controls:ActionItemControl Glyph="&#xf08b;" Text="Snip Selection" Command="{Binding BeginCropImageRectCommand}"
-                                        IsVisible="{Binding CurrentTool.Type, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static enums:ToolType.BoundingBox}}" />
+            <controls:ActionItemControl Glyph="&#xe3f3;" Text="Smart Remove" Command="{Binding PatchCommand}" />
             <controls:ActionItemControl Glyph="&#xf824;" Text="Use Canvas" Command="{Binding SendToImageToImageCommand}" />
+            <controls:ActionItemControl Glyph="&#xe5d3;" Text="More Send Options..." Command="{Binding SendToImageToImageWithOptionsCommand}"
+                                        IsVisible="{Binding HasMaskActions}" />
 
         </VerticalStackLayout>
 
@@ -528,17 +608,53 @@
 
             </FlexLayout>
 
-            <FlexLayout x:Name="TextFlipButtonsLayout"
-                        Grid.Column="0"
-                        AlignContent="Center"
-                        AlignItems="Center"
-                        JustifyContent="SpaceEvenly"
-                        IsVisible="False">
-                        
-                <Button Text="Flip X" Style="{StaticResource SecondaryContextButtonStyle}" Command="{Binding FlipSelectedTextHorizontallyCommand}" WidthRequest="80" />
-                <Button Text="Flip Y" Style="{StaticResource SecondaryContextButtonStyle}" Command="{Binding FlipSelectedTextVerticallyCommand}" WidthRequest="80" />
+            <HorizontalStackLayout Grid.Column="0"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center"
+                                   Spacing="8"
+                                   IsVisible="{Binding CurrentTool.Type, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static enums:ToolType.BoundingBox}}">
+                <Button Text="Snip Selection" Command="{Binding BeginCropImageRectCommand}" />
+                <Button Text="Options"
+                        Style="{StaticResource SecondaryContextButtonStyle}"
+                        Command="{Binding BeginCropImageRectWithOptionsCommand}"
+                        IsVisible="{Binding HasMaskActions}" />
+            </HorizontalStackLayout>
 
-            </FlexLayout>
+            <HorizontalStackLayout x:Name="TextFlipButtonsLayout"
+                                   Grid.Column="0"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center"
+                                   Spacing="6"
+                                   IsVisible="{Binding HasSelectedText}">
+
+                <Button Text="Edit"
+                        FontSize="12"
+                        Padding="10,8"
+                        MinimumWidthRequest="0"
+                        Command="{Binding EditSelectedTextCommand}" />
+                <Button Text="Flip X"
+                        FontSize="12"
+                        Padding="10,8"
+                        MinimumWidthRequest="0"
+                        Style="{StaticResource SecondaryContextButtonStyle}"
+                        Command="{Binding FlipSelectedTextHorizontallyCommand}" />
+                <Button Text="Flip Y"
+                        FontSize="12"
+                        Padding="10,8"
+                        MinimumWidthRequest="0"
+                        Style="{StaticResource SecondaryContextButtonStyle}"
+                        Command="{Binding FlipSelectedTextVerticallyCommand}" />
+                <Button Text="Delete"
+                        FontSize="12"
+                        Padding="10,8"
+                        MinimumWidthRequest="0"
+                        BackgroundColor="Transparent"
+                        TextColor="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}"
+                        BorderColor="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}"
+                        BorderWidth="1"
+                        Command="{Binding DeleteSelectedTextCommand}" />
+
+            </HorizontalStackLayout>
 
             <Border x:Name="ShowActionsButton"
                     Grid.Column="1"

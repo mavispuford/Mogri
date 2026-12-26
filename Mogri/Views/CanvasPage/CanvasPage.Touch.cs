@@ -7,7 +7,8 @@ using SkiaSharp.Views.Maui;
 namespace Mogri.Views;
 
 /// <summary>
-/// Canvas page partial that handles non-text touch routing for drawing, segmentation, eyedropper, and bounding-box interactions.
+/// Canvas page partial that handles non-text touch routing for drawing, segmentation, eyedropper,
+/// bounding-box interactions, and two-finger pinch-zoom/pan across all tools.
 /// </summary>
 public partial class CanvasPage
 {
@@ -15,172 +16,431 @@ public partial class CanvasPage
     private MaskLineViewModel? _currentLine;
     private MaskLineViewModel? _segmentationLine;
 
+    // Multi-touch pinch-zoom/pan state.
+    private readonly Dictionary<long, SKPoint> _activeViewportTouches = new();
+    private bool _isCanvasPinchPanActive;
+    private bool _suppressSingleTouchUntilAllReleased;
+    private long? _activePrimaryTouchId;
+    private SKPoint _pinchStartMidpoint;
+    private float _pinchStartDistance;
+    private double _pinchStartScale = 1.0;
+    private double _pinchStartTranslationX;
+    private double _pinchStartTranslationY;
+    private bool _hasPreTouchBoundingBox;
+    private SKRect _preTouchBoundingBox;
+    private SKPoint _preTouchBoundingBoxAnchor;
+    private Color? _preTouchColor;
+
     private void OnTouchTemporarySurface(object? sender, SKTouchEventArgs e)
     {
         HideSliders();
 
-        if (e.Location is SKPoint location && CurrentTool != null)
+        if (CurrentTool == null)
         {
-            float scale = 1f;
-            var viewWidth = TemporaryCanvasView.CanvasSize.Width > 0 ? TemporaryCanvasView.CanvasSize.Width : MaskCanvasView.CanvasSize.Width;
+            e.Handled = true;
+            return;
+        }
 
-            if (Bitmap != null && viewWidth > 0)
+        var location = e.Location;
+
+        var viewportLocation = toViewportPoint(location);
+        var isTouchEnding = e.ActionType is SKTouchAction.Released or SKTouchAction.Cancelled or SKTouchAction.Exited;
+
+        if (e.ActionType == SKTouchAction.Pressed)
+        {
+            _activeViewportTouches[e.Id] = viewportLocation;
+        }
+        else if (e.ActionType == SKTouchAction.Moved && _activeViewportTouches.ContainsKey(e.Id))
+        {
+            _activeViewportTouches[e.Id] = viewportLocation;
+        }
+
+        float scale = 1f;
+        var viewWidth = TemporaryCanvasView.CanvasSize.Width > 0 ? TemporaryCanvasView.CanvasSize.Width : MaskCanvasView.CanvasSize.Width;
+
+        if (Bitmap != null && viewWidth > 0)
+        {
+            scale = (float)Bitmap.Width / viewWidth;
+        }
+
+        var imageLocation = new SKPoint(location.X * scale, location.Y * scale);
+
+        // Preserve two-finger pinch/rotate for selected text elements.
+        if (CurrentTool.Type == ToolType.Text && _textInteraction.SelectedTextElement != null)
+        {
+            if (isTouchEnding)
             {
-                scale = (float)Bitmap.Width / viewWidth;
+                _activeViewportTouches.Remove(e.Id);
             }
 
-            var imageLocation = new SKPoint(location.X * scale, location.Y * scale);
+            handleTextToolTouch(e, location, imageLocation);
+            TemporaryCanvasView.InvalidateSurface();
+            e.Handled = true;
+            return;
+        }
 
-            if (CurrentTool.Type == ToolType.Text)
+        if (_activeViewportTouches.Count >= 2 && !isTouchEnding)
+        {
+            if (!_isCanvasPinchPanActive)
             {
-                handleTextToolTouch(e, location, imageLocation);
-                TemporaryCanvasView.InvalidateSurface();
+                cancelActiveSingleTouchForPinch();
+                beginCanvasPinchPan();
+            }
+
+            updateCanvasPinchPan();
+            e.Handled = true;
+            return;
+        }
+
+        if (isTouchEnding)
+        {
+            _activeViewportTouches.Remove(e.Id);
+
+            if (_isCanvasPinchPanActive && _activeViewportTouches.Count >= 2)
+            {
+                // Re-anchor remaining fingers if 3+ fingers were down.
+                beginCanvasPinchPan();
                 e.Handled = true;
                 return;
             }
 
-            // InContact == Finger currently touching down
-            if (e.InContact)
+            if (_isCanvasPinchPanActive)
             {
-                switch (CurrentTool.Type)
+                _isCanvasPinchPanActive = false;
+                if (_activeViewportTouches.Count == 0)
                 {
-                    case ToolType.BoundingBox:
-                        if (ShowBoundingBox &&
-                            BoundingBox.Width > 0 &&
-                            BoundingBox.Height > 0 &&
-                            BoundingBox.Contains(location))
+                    _suppressSingleTouchUntilAllReleased = false;
+                    _activePrimaryTouchId = null;
+                }
+
+                e.Handled = true;
+                return;
+            }
+
+            if (_suppressSingleTouchUntilAllReleased)
+            {
+                if (_activeViewportTouches.Count == 0)
+                {
+                    _suppressSingleTouchUntilAllReleased = false;
+                    _activePrimaryTouchId = null;
+                }
+
+                e.Handled = true;
+                return;
+            }
+        }
+        else if (_isCanvasPinchPanActive || _suppressSingleTouchUntilAllReleased)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (CurrentTool.Type == ToolType.Text)
+        {
+            handleTextToolTouch(e, location, imageLocation);
+            TemporaryCanvasView.InvalidateSurface();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.ActionType == SKTouchAction.Pressed)
+        {
+            _activePrimaryTouchId = e.Id;
+            capturePreTouchState();
+        }
+
+        if (_activePrimaryTouchId.HasValue && _activePrimaryTouchId.Value != e.Id)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // InContact == Finger currently touching down
+        if (e.InContact && !isTouchEnding)
+        {
+            switch (CurrentTool.Type)
+            {
+                case ToolType.BoundingBox:
+                    if (ShowBoundingBox &&
+                        BoundingBox.Width > 0 &&
+                        BoundingBox.Height > 0 &&
+                        BoundingBox.Contains(location))
+                    {
+                        var (dragViewWidth, dragViewHeight) = getEffectiveBoundingBoxCanvasBounds();
+                        var clampedBox = BoundingBoxGeometryHelper.ClampDraggedBox(BoundingBox, location, dragViewWidth, dragViewHeight);
+                        if (!clampedBox.IsEmpty)
                         {
-                            var (dragViewWidth, dragViewHeight) = getEffectiveBoundingBoxCanvasBounds();
-                            var clampedBox = BoundingBoxGeometryHelper.ClampDraggedBox(BoundingBox, location, dragViewWidth, dragViewHeight);
-                            if (!clampedBox.IsEmpty)
-                            {
-                                BoundingBox = clampedBox;
-                                updateBoundingBoxAnchorFromCurrentBox(dragViewWidth, dragViewHeight);
-                            }
+                            BoundingBox = clampedBox;
+                            updateBoundingBoxAnchorFromCurrentBox(dragViewWidth, dragViewHeight);
                         }
+                    }
 
-                        break;
-                    case ToolType.Eyedropper:
-                        if (Bitmap != null)
+                    break;
+                case ToolType.Eyedropper:
+                    if (Bitmap != null && TemporaryCanvasView.Width > 0 && TemporaryCanvasView.Height > 0)
+                    {
+                        var x = (int)((location.X / TemporaryCanvasView.Width) * Bitmap.Width);
+                        var y = (int)((location.Y / TemporaryCanvasView.Height) * Bitmap.Height);
+
+                        if (x >= 0 && x < Bitmap.Width && y >= 0 && y < Bitmap.Height)
                         {
-                            var x = (int)((location.X / TemporaryCanvasView.Width) * Bitmap.Width);
-                            var y = (int)((location.Y / TemporaryCanvasView.Height) * Bitmap.Height);
-
-                            if (x >= 0 && x < Bitmap.Width && y >= 0 && y < Bitmap.Height)
-                            {
-                                var pixelColor = Bitmap.GetPixel(x, y);
-                                CurrentColor = pixelColor.ToMauiColor();
-                            }
+                            var pixelColor = Bitmap.GetPixel(x, y);
+                            CurrentColor = pixelColor.ToMauiColor();
                         }
-                        break;
-                    case ToolType.PaintBrush:
-                    case ToolType.Eraser:
-                        ShowMaskLayer = true;
+                    }
 
-                        if (_currentLine == null)
-                        {
-                            _currentLine = new()
-                            {
-                                CanvasActionType = CanvasActionType.Mask,
-                                Alpha = (float)CurrentAlpha,
-                                BrushSize = (float)CurrentBrushSize * scale,
-                                TouchScale = scale,
-                                Color = CurrentColor,
-                                Noise = CurrentNoise,
-                                MaskEffect = CurrentTool?.Effect ?? MaskEffect.Paint
-                            };
-                        }
+                    break;
+                case ToolType.PaintBrush:
+                case ToolType.Eraser:
+                    ShowMaskLayer = true;
 
-                        _currentLine.Path.Add(imageLocation);
-
-                        if (_currentLine.MaskEffect == MaskEffect.Erase)
-                        {
-                            MaskCanvasView.InvalidateSurface();
-                        }
-
-                        break;
-                    case ToolType.MagicWand:
-                        ShowMaskLayer = true;
-
-                        _segmentationLine ??= new()
+                    if (_currentLine == null)
+                    {
+                        _currentLine = new()
                         {
                             CanvasActionType = CanvasActionType.Mask,
-                            Alpha = .75f,
-                            BrushSize = 10f * scale,
+                            Alpha = (float)CurrentAlpha,
+                            BrushSize = (float)CurrentBrushSize * scale,
                             TouchScale = scale,
-                            Color = Colors.White,
+                            Color = CurrentColor,
                             Noise = CurrentNoise,
-                            MaskEffect = MaskEffect.Paint
+                            MaskEffect = CurrentTool?.Effect ?? MaskEffect.Paint
                         };
+                    }
 
-                        _segmentationLine.Path.Add(imageLocation);
+                    _currentLine.Path.Add(imageLocation);
 
-                        break;
+                    if (_currentLine.MaskEffect == MaskEffect.Erase)
+                    {
+                        MaskCanvasView.InvalidateSurface();
+                    }
 
-                }
+                    break;
+                case ToolType.MagicWand:
+                    ShowMaskLayer = true;
+
+                    _segmentationLine ??= new()
+                    {
+                        CanvasActionType = CanvasActionType.Mask,
+                        Alpha = .75f,
+                        BrushSize = 10f * scale,
+                        TouchScale = scale,
+                        Color = Colors.White,
+                        Noise = CurrentNoise,
+                        MaskEffect = MaskEffect.Paint
+                    };
+
+                    _segmentationLine.Path.Add(imageLocation);
+
+                    break;
             }
-            else
+        }
+        else if (isTouchEnding)
+        {
+            var shouldCommit = e.ActionType == SKTouchAction.Released;
+
+            if (_currentLine != null)
             {
-                // Touch/click has been released
-
-                if (_currentLine != null)
+                if (shouldCommit && CanvasActions != null)
                 {
-                    if (CanvasActions != null)
-                    {
-                        _currentLine.Order = GetNextCanvasOrder();
-                        CanvasActions.Add(_currentLine);
-                    }
-                    else
-                    {
-                        _currentLine.Dispose();
-                    }
-
-                    _currentLine = null;
-
-                    MaskCanvasView.InvalidateSurface();
+                    _currentLine.Order = GetNextCanvasOrder();
+                    CanvasActions.Add(_currentLine);
+                }
+                else
+                {
+                    _currentLine.Dispose();
                 }
 
-                switch (CurrentTool.Type)
+                _currentLine = null;
+                MaskCanvasView.InvalidateSurface();
+            }
+
+            if (CurrentTool.Type == ToolType.MagicWand)
+            {
+                if (shouldCommit)
                 {
-                    case ToolType.MagicWand:
-                        if (_segmentationLine != null &&
-                            _segmentationLine.Path.Count > 1)
-                        {
-                            var left = _segmentationLine.Path.Min(p => p.X);
-                            var right = _segmentationLine.Path.Max(p => p.X);
-                            var top = _segmentationLine.Path.Min(p => p.Y);
-                            var bottom = _segmentationLine.Path.Max(p => p.Y);
+                    if (_segmentationLine != null && _segmentationLine.Path.Count > 1)
+                    {
+                        var left = _segmentationLine.Path.Min(p => p.X);
+                        var right = _segmentationLine.Path.Max(p => p.X);
+                        var top = _segmentationLine.Path.Min(p => p.Y);
+                        var bottom = _segmentationLine.Path.Max(p => p.Y);
 
-                            var bounds = new SKRect(left, top, right, bottom);
+                        var bounds = new SKRect(left, top, right, bottom);
 
-                            if (bounds.Size.Width < (10 * scale) &&
-                                bounds.Size.Height < (10 * scale))
-                            {
-                                DoSegmentationCommand?.Execute([imageLocation]);
-                            }
-                            else
-                            {
-                                var topLeft = new SKPoint(left, top);
-                                var bottomRight = new SKPoint(right, bottom);
-
-                                DoSegmentationCommand?.Execute([topLeft, bottomRight]);
-                            }
-                        }
-                        else
+                        if (bounds.Size.Width < (10 * scale) &&
+                            bounds.Size.Height < (10 * scale))
                         {
                             DoSegmentationCommand?.Execute([imageLocation]);
                         }
+                        else
+                        {
+                            var topLeft = new SKPoint(left, top);
+                            var bottomRight = new SKPoint(right, bottom);
 
-                        _segmentationLine?.Dispose();
-                        _segmentationLine = null;
-                        break;
+                            DoSegmentationCommand?.Execute([topLeft, bottomRight]);
+                        }
+                    }
+                    else
+                    {
+                        DoSegmentationCommand?.Execute([imageLocation]);
+                    }
                 }
+
+                _segmentationLine?.Dispose();
+                _segmentationLine = null;
+            }
+
+            if (_activeViewportTouches.Count == 0)
+            {
+                _activePrimaryTouchId = null;
+                clearPreTouchState();
             }
         }
 
         TemporaryCanvasView.InvalidateSurface();
-
         e.Handled = true;
+    }
+
+    private SKPoint toViewportPoint(SKPoint canvasLocation)
+    {
+        var localInGrid = new SKPoint(
+            canvasLocation.X + (float)TemporaryCanvasView.X,
+            canvasLocation.Y + (float)TemporaryCanvasView.Y);
+
+        return CanvasZoomHelper.LocalToViewport(
+            localInGrid,
+            MaskGrid.Width,
+            MaskGrid.Height,
+            ZoomContainer.CurrentScale,
+            MaskGrid.TranslationX,
+            MaskGrid.TranslationY);
+    }
+
+    private void capturePreTouchState()
+    {
+        _hasPreTouchBoundingBox = CurrentTool?.Type == ToolType.BoundingBox;
+        _preTouchBoundingBox = BoundingBox;
+        _preTouchBoundingBoxAnchor = _normalizedBoundingBoxAnchor;
+        _preTouchColor = CurrentTool?.Type == ToolType.Eyedropper ? CurrentColor : null;
+    }
+
+    private void clearPreTouchState()
+    {
+        _hasPreTouchBoundingBox = false;
+        _preTouchColor = null;
+    }
+
+    private void cancelActiveSingleTouchForPinch()
+    {
+        if (_currentLine != null)
+        {
+            _currentLine.Dispose();
+            _currentLine = null;
+            MaskCanvasView.InvalidateSurface();
+        }
+
+        if (_segmentationLine != null)
+        {
+            _segmentationLine.Dispose();
+            _segmentationLine = null;
+        }
+
+        if (_hasPreTouchBoundingBox)
+        {
+            BoundingBox = _preTouchBoundingBox;
+            _normalizedBoundingBoxAnchor = _preTouchBoundingBoxAnchor;
+        }
+
+        if (_preTouchColor != null)
+        {
+            CurrentColor = _preTouchColor;
+        }
+
+        clearPreTouchState();
+
+        if (CurrentTool?.Type == ToolType.Text)
+        {
+            resetTextInteractionState(clearSelection: false, clearTapState: false);
+        }
+
+        TemporaryCanvasView.InvalidateSurface();
+    }
+
+    private void beginCanvasPinchPan()
+    {
+        if (!tryGetTwoViewportPoints(out var first, out var second))
+        {
+            return;
+        }
+
+        _pinchStartMidpoint = new SKPoint((first.X + second.X) / 2f, (first.Y + second.Y) / 2f);
+        _pinchStartDistance = getPointDistance(first, second);
+        _pinchStartScale = ZoomContainer.CurrentScale;
+        _pinchStartTranslationX = MaskGrid.TranslationX;
+        _pinchStartTranslationY = MaskGrid.TranslationY;
+        _isCanvasPinchPanActive = true;
+        _suppressSingleTouchUntilAllReleased = true;
+        _activePrimaryTouchId = null;
+    }
+
+    private void updateCanvasPinchPan()
+    {
+        if (!tryGetTwoViewportPoints(out var first, out var second))
+        {
+            return;
+        }
+
+        var currentMidpoint = new SKPoint((first.X + second.X) / 2f, (first.Y + second.Y) / 2f);
+        var currentDistance = getPointDistance(first, second);
+
+        var (newScale, newTx, newTy) = CanvasZoomHelper.CalculatePinchTransform(
+            _pinchStartMidpoint,
+            _pinchStartDistance,
+            _pinchStartScale,
+            _pinchStartTranslationX,
+            _pinchStartTranslationY,
+            currentMidpoint,
+            currentDistance,
+            MaskGrid.Width,
+            MaskGrid.Height);
+
+        ZoomContainer.ApplyTransform(newScale, newTx, newTy);
+    }
+
+    private bool tryGetTwoViewportPoints(out SKPoint first, out SKPoint second)
+    {
+        first = default;
+        second = default;
+
+        if (_activeViewportTouches.Count < 2)
+        {
+            return false;
+        }
+
+        using var enumerator = _activeViewportTouches.Values.GetEnumerator();
+        if (!enumerator.MoveNext())
+        {
+            return false;
+        }
+
+        first = enumerator.Current;
+        if (!enumerator.MoveNext())
+        {
+            return false;
+        }
+
+        second = enumerator.Current;
+        return true;
+    }
+
+    private void resetCanvasMultiTouchState()
+    {
+        _activeViewportTouches.Clear();
+        _isCanvasPinchPanActive = false;
+        _suppressSingleTouchUntilAllReleased = false;
+        _activePrimaryTouchId = null;
+        clearPreTouchState();
     }
 
     private int GetNextCanvasOrder()

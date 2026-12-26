@@ -10,7 +10,54 @@ namespace Mogri.ViewModels;
 /// </summary>
 public partial class CanvasPageViewModel
 {
-    [RelayCommand]
+    private sealed class CanvasRedoEntry
+    {
+        public required RedoEntryKind Kind { get; init; }
+        public CanvasActionViewModel? Action { get; init; }
+        public List<TextElementViewModel>? TextElements { get; init; }
+        public string? SnapshotId { get; init; }
+        public string? Description { get; init; }
+        public bool IncludesCanvasActions { get; init; }
+        public int Order { get; init; }
+
+        public static CanvasRedoEntry ForAction(CanvasActionViewModel action) => new()
+        {
+            Kind = RedoEntryKind.Action,
+            Action = action,
+            Order = action.Order
+        };
+
+        public static CanvasRedoEntry ForText(List<TextElementViewModel> textElements, int order) => new()
+        {
+            Kind = RedoEntryKind.TextSnapshot,
+            TextElements = textElements,
+            Order = order
+        };
+
+        public static CanvasRedoEntry ForSnapshot(string snapshotId, string description, bool includesCanvasActions, int order) => new()
+        {
+            Kind = RedoEntryKind.BitmapSnapshot,
+            SnapshotId = snapshotId,
+            Description = description,
+            IncludesCanvasActions = includesCanvasActions,
+            Order = order
+        };
+    }
+
+    private enum RedoEntryKind
+    {
+        Action,
+        TextSnapshot,
+        BitmapSnapshot
+    }
+
+    private readonly Stack<CanvasRedoEntry> _redoStack = new();
+
+    public bool CanUndo => CanvasActions is { Count: > 0 };
+
+    public bool CanRedo => _redoStack.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanUndo))]
     private async Task Undo()
     {
         if (CanvasActions == null || !CanvasActions.Any())
@@ -18,38 +65,139 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        var lastAction = CanvasActions.Last();
-
-        if (lastAction is TextSnapshotCanvasActionViewModel textSnapshot)
+        _isMutatingHistory = true;
+        try
         {
-            removeCanvasAction(lastAction);
-            restoreTextElements(textSnapshot.TextElementsSnapshot.Select(cloneTextElement));
+            var lastAction = CanvasActions.Last();
+
+            if (lastAction is TextSnapshotCanvasActionViewModel textSnapshot)
+            {
+                var redoTextElements = TextElements.Select(cloneTextElement).ToList();
+                removeCanvasAction(lastAction);
+                restoreTextElements(textSnapshot.TextElementsSnapshot.Select(cloneTextElement));
+                _redoStack.Push(CanvasRedoEntry.ForText(redoTextElements, textSnapshot.Order));
+                return;
+            }
+
+            if (lastAction is SnapshotCanvasActionViewModel snapshot)
+            {
+                var redoSnapshotId = await pushSnapshotAsync(snapshot.Description, snapshot.IncludesCanvasActions);
+                removeCanvasAction(lastAction);
+
+                var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
+
+                if (bitmap != null)
+                {
+                    PreserveZoomOnNextBitmapChange = true;
+                    replaceSourceBitmap(bitmap);
+                }
+
+                restoreTextElements(textElements);
+
+                if (snapshot.IncludesCanvasActions)
+                {
+                    restoreCanvasActions(actions);
+                }
+
+                if (redoSnapshotId != null)
+                {
+                    _redoStack.Push(CanvasRedoEntry.ForSnapshot(redoSnapshotId, snapshot.Description, snapshot.IncludesCanvasActions, snapshot.Order));
+                }
+            }
+            else
+            {
+                if (CanvasActions.Remove(lastAction))
+                {
+                    _redoStack.Push(CanvasRedoEntry.ForAction(lastAction));
+                }
+            }
+        }
+        finally
+        {
+            _isMutatingHistory = false;
+            notifyHistoryCommandsChanged();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRedo))]
+    private async Task Redo()
+    {
+        if (_redoStack.Count == 0)
+        {
             return;
         }
 
-        if (lastAction is SnapshotCanvasActionViewModel snapshot)
+        var entry = _redoStack.Pop();
+        _isMutatingHistory = true;
+        try
         {
-            removeCanvasAction(lastAction);
-
-            var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
-
-            if (bitmap != null)
+            switch (entry.Kind)
             {
-                PreserveZoomOnNextBitmapChange = true;
-                replaceSourceBitmap(bitmap);
-            }
+                case RedoEntryKind.Action when entry.Action != null:
+                    CanvasActions.Add(entry.Action);
+                    break;
+                case RedoEntryKind.TextSnapshot when entry.TextElements != null:
+                    CanvasActions.Add(new TextSnapshotCanvasActionViewModel
+                    {
+                        Order = entry.Order,
+                        TextElementsSnapshot = TextElements.Select(cloneTextElement).ToList()
+                    });
+                    restoreTextElements(entry.TextElements.Select(cloneTextElement));
+                    break;
+                case RedoEntryKind.BitmapSnapshot when !string.IsNullOrEmpty(entry.SnapshotId):
+                    var undoSnapshotId = await pushSnapshotAsync(entry.Description ?? "Redo", entry.IncludesCanvasActions);
+                    var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(entry.SnapshotId);
 
-            restoreTextElements(textElements);
+                    if (bitmap != null)
+                    {
+                        PreserveZoomOnNextBitmapChange = true;
+                        replaceSourceBitmap(bitmap);
+                    }
 
-            if (snapshot.IncludesCanvasActions)
-            {
-                restoreCanvasActions(actions);
+                    restoreTextElements(textElements);
+
+                    if (entry.IncludesCanvasActions)
+                    {
+                        restoreCanvasActions(actions);
+                    }
+
+                    if (undoSnapshotId != null)
+                    {
+                        insertSnapshotMarker(undoSnapshotId, entry.Description ?? "Redo", entry.IncludesCanvasActions);
+                    }
+
+                    break;
             }
         }
-        else
+        finally
         {
-            removeCanvasAction(lastAction);
+            _isMutatingHistory = false;
+            notifyHistoryCommandsChanged();
         }
+    }
+
+    private void clearRedoStack(bool deleteSnapshotsFromHistoryService = true)
+    {
+        while (_redoStack.Count > 0)
+        {
+            var entry = _redoStack.Pop();
+            (entry.Action as IDisposable)?.Dispose();
+
+            if (deleteSnapshotsFromHistoryService && !string.IsNullOrEmpty(entry.SnapshotId))
+            {
+                _ = _canvasHistoryService.DeleteSnapshotAsync(entry.SnapshotId);
+            }
+        }
+
+        notifyHistoryCommandsChanged();
+    }
+
+    private void notifyHistoryCommandsChanged()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        UndoCommand.NotifyCanExecuteChanged();
+        RedoCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
@@ -72,6 +220,8 @@ public partial class CanvasPageViewModel
         {
             removeCanvasAction(a);
         }
+
+        clearRedoStack();
     }
 
     [RelayCommand]
@@ -83,6 +233,7 @@ public partial class CanvasPageViewModel
                 { "Actions", CanvasActions },
                 { "TextElements", TextElements },
                 { "OnSnapshotDelete", new Func<SnapshotCanvasActionViewModel, Task>(async snapshot => {
+                    clearRedoStack();
                     removeCanvasAction(snapshot);
                     var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
                     if (bitmap != null)
@@ -97,6 +248,7 @@ public partial class CanvasPageViewModel
                     }
                 }) },
                 { "OnActionDelete", new Func<CanvasActionViewModel, Task>(action => {
+                    clearRedoStack();
                     DeleteCanvasAction(action);
                     return Task.CompletedTask;
                 }) },
@@ -109,6 +261,9 @@ public partial class CanvasPageViewModel
                 }) },
                 { "OnTextDuplicate", new Action<TextElementViewModel>(textElement => {
                     DuplicateTextCommand.Execute(textElement);
+                }) },
+                { "OnClearMasks", new Action(() => {
+                    clearRedoStack();
                 }) },
                 { "OnClearAll", new Func<Task>(async () => {
                     var firstSnapshot = CanvasActions.OfType<SnapshotCanvasActionViewModel>().FirstOrDefault();
@@ -213,7 +368,34 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        element.Text = updatedText.Trim();
+        var trimmed = updatedText.Trim();
+        if (string.Equals(element.Text, trimmed, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        PushTextSnapshot();
+        element.Text = trimmed;
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedText))]
+    private async Task EditSelectedTextAsync()
+    {
+        if (SelectedTextElement != null)
+        {
+            await EditText(SelectedTextElement);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedText))]
+    private void DeleteSelectedText()
+    {
+        if (SelectedTextElement != null)
+        {
+            var element = SelectedTextElement;
+            SelectedTextElement = null;
+            DeleteText(element);
+        }
     }
 
     private void DeleteCanvasAction(CanvasActionViewModel action)
@@ -338,9 +520,11 @@ public partial class CanvasPageViewModel
 
     private async Task clearAllActionsAndHistoryAsync()
     {
+        clearRedoStack(deleteSnapshotsFromHistoryService: false);
         await _canvasHistoryService.ClearAllAsync();
         clearCanvasActions();
         TextElements.Clear();
+        SelectedTextElement = null;
     }
 
     private int getNextCanvasOrder()

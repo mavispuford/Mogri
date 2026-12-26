@@ -46,45 +46,11 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
             paint.Color = SKColors.Transparent;
         }
 
-        var points = Path;
-        if (points == null || points.Count == 0)
+        using var path = MaskStrokePathHelper.BuildStrokePath(Path);
+        if (path == null)
         {
             return;
         }
-
-        using var pathBuilder = new SKPathBuilder();
-        pathBuilder.MoveTo(points[0]);
-
-        if (points.Count > 2)
-        {
-            // The Midpoint Algorithm
-            for (var i = 1; i < points.Count - 1; i++)
-            {
-                var current = points[i];
-                var next = points[i + 1];
-
-                // Calculate the midpoint between the current and next point
-                var midPoint = new SKPoint((current.X + next.X) / 2, (current.Y + next.Y) / 2);
-
-                // QuadTo uses the 'current' point as the control point (the "pull")
-                // and the 'midPoint' as the actual destination.
-                pathBuilder.QuadTo(current, midPoint);
-            }
-
-            // Connect to the very last point to finish the line
-            pathBuilder.LineTo(points[^1]);
-        }
-        else if (points.Count == 2)
-        {
-            pathBuilder.LineTo(points[1]);
-        }
-        else if (points.Count == 1)
-        {
-            // Draw a tiny line/dot so a single tap is visible
-            pathBuilder.LineTo(points[0].X, points[0].Y);
-        }
-
-        using var path = pathBuilder.Detach();
 
         if (MaskEffect == MaskEffect.Paint)
         {

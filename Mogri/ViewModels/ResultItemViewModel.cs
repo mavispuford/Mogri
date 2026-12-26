@@ -34,6 +34,9 @@ public partial class ResultItemViewModel : BaseViewModel, IResultItemViewModel
     [ObservableProperty]
     public partial bool Failed { get; set; }
 
+    [ObservableProperty]
+    public partial bool IsFromCanvasSnip { get; set; }
+
     public ResultItemViewModel(IPopupService popupService)
     {
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));

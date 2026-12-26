@@ -112,6 +112,70 @@ public class CanvasActionBitmapServiceTests
         Assert.True(result.GetPixel(1, 1).Red > result.GetPixel(3, 1).Red);
     }
 
+    [Fact]
+    public void CreatePatchMask_WithSinglePointStroke_DrawsVisibleDot()
+    {
+        // Arrange
+        ICanvasActionBitmapService service = CreateService();
+        var actions = new ICanvasRenderAction[]
+        {
+            new StrokeMaskAction(true, 6f, new SKPoint(10, 10))
+        };
+
+        // Act
+        using var result = service.CreatePatchMask(actions, 20, 20, false);
+
+        // Assert
+        Assert.Equal(SKColors.White, result.GetPixel(10, 10));
+        Assert.Equal(SKColors.Black, result.GetPixel(0, 0));
+    }
+
+    [Fact]
+    public void CreatePatchMask_WithMultiPointStroke_MatchesMidpointQuadPath()
+    {
+        // Arrange
+        ICanvasActionBitmapService service = CreateService();
+        var points = new[]
+        {
+            new SKPoint(2, 10),
+            new SKPoint(10, 2),
+            new SKPoint(18, 10)
+        };
+        var actions = new ICanvasRenderAction[]
+        {
+            new StrokeMaskAction(true, 2f, points)
+        };
+
+        // Act
+        using var result = service.CreatePatchMask(actions, 20, 20, false);
+
+        // Assert
+        Assert.True(result.GetPixel(10, 5).Red > 128);
+        Assert.Equal(SKColors.Black, result.GetPixel(10, 2));
+    }
+
+    [Fact]
+    public void CreatePatchMask_WithUseLastOnlyAndTrailingNonMaskAction_RendersLastMaskAction()
+    {
+        // Arrange
+        using var maskBitmap = CreateBitmap(4, 2, SKColors.Transparent);
+        maskBitmap.SetPixel(2, 1, SKColors.Blue);
+
+        ICanvasActionBitmapService service = CreateService();
+        var actions = new ICanvasRenderAction[]
+        {
+            new BitmapMaskAction(maskBitmap),
+            new SavingAwareRenderAction(SKColors.Red)
+        };
+
+        // Act
+        using var result = service.CreatePatchMask(actions, 4, 2, true);
+
+        // Assert
+        Assert.Equal(SKColors.White, result.GetPixel(2, 1));
+        Assert.Equal(SKColors.Black, result.GetPixel(0, 0));
+    }
+
     private static ICanvasActionBitmapService CreateService()
     {
         return new CanvasActionBitmapService();

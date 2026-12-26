@@ -6,4 +6,6 @@ namespace Mogri.Interfaces.Services;
 public interface IToastService
 {
     Task ShowAsync(string message);
+
+    Task ShowActionAsync(string message, string actionText, Func<Task> action, TimeSpan? duration = null);
 }

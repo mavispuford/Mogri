@@ -58,100 +58,201 @@
 
                 </Grid>
 
-                <CollectionView Grid.Row="1"
-                                ItemsSource="{Binding Items}">
-                    <CollectionView.EmptyView>
-                        <Label Text="No Items" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
-                    </CollectionView.EmptyView>
-                    <CollectionView.ItemTemplate>
-                        <DataTemplate x:DataType="itemViewModels:ICanvasHistoryItemViewModel">
-                            <Grid ColumnDefinitions="Auto, 40, *, Auto, Auto, Auto" 
-                                  Padding="0,5" 
-                                  ColumnSpacing="10">
-                                
-                                <Label Grid.Column="0"
-                                       Text="{Binding Icon}" 
-                                       FontFamily="{StaticResource IconFontRegular}" 
-                                       FontSize="24" 
-                                       VerticalOptions="Center"
-                                       TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource SoftCream}}"/>
-                                
-                                <Border Grid.Column="1"
-                                       WidthRequest="40"
-                                       HeightRequest="40" 
-                                       VerticalOptions="Center"
-                                       BackgroundColor="White"
-                                       StrokeShape="RoundRectangle 10"
-                                       Stroke="Transparent"
-                                       IsVisible="{Binding IsColorVisible}">
-                                    <Image WidthRequest="32" 
-                                           Opacity="{Binding Alpha}"
-                                           HorizontalOptions="Center"
-                                           VerticalOptions="Center">
-                                        <Image.Source>
-                                            <FontImageSource Glyph="&#xe91c;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{Binding DisplayColor}" />
-                                        </Image.Source>
-                                    </Image>
-                                </Border>
+                <ScrollView Grid.Row="1">
+                    <VerticalStackLayout Spacing="12">
+                        <Label Text="No Items"
+                               IsVisible="{Binding IsEmpty}"
+                               HorizontalTextAlignment="Center"
+                               VerticalTextAlignment="Center"
+                               Margin="0,80,0,0" />
 
-                                <Label Grid.Column="2" 
-                                       Text="{Binding Description}"
-                                       VerticalOptions="Center"
-                                       TextColor="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}"
-                                       FontSize="14" />
+                        <VerticalStackLayout IsVisible="{Binding HasLayers}" Spacing="6">
+                            <Label Text="Layers"
+                                   FontSize="12"
+                                   FontFamily="ComfortaaBold"
+                                   TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource SoftCream}}"
+                                   Opacity="0.85" />
 
-                                <ImageButton Grid.Column="3"
-                                             Command="{Binding EditCommand}"
-                                             VerticalOptions="Center"
-                                             HorizontalOptions="End"
-                                             BackgroundColor="Transparent"
-                                             HeightRequest="40"
-                                             WidthRequest="40"
-                                             IsVisible="{Binding IsEditable}">
-                                    <ImageButton.Source>
-                                        <FontImageSource Glyph="&#xe3c9;"
-                                                         FontFamily="{StaticResource IconFontRegular}"
-                                                         Color="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
-                                                         Size="24"/>
-                                    </ImageButton.Source>
-                                </ImageButton>
+                            <VerticalStackLayout BindableLayout.ItemsSource="{Binding LayerItems}"
+                                                 Spacing="2">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="itemViewModels:ICanvasHistoryItemViewModel">
+                                        <Grid ColumnDefinitions="Auto, 40, *, Auto, Auto, Auto"
+                                              Padding="0,5"
+                                              ColumnSpacing="10">
 
-                                <ImageButton Grid.Column="4"
-                                             Command="{Binding DuplicateCommand}"
-                                             VerticalOptions="Center"
-                                             HorizontalOptions="End"
-                                             BackgroundColor="Transparent"
-                                             HeightRequest="40"
-                                             WidthRequest="40"
-                                             IsVisible="{Binding IsDuplicable}">
-                                    <ImageButton.Source>
-                                        <FontImageSource Glyph="&#xe14d;"
-                                                         FontFamily="{StaticResource IconFontRegular}"
-                                                         Color="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
-                                                         Size="24"/>
-                                    </ImageButton.Source>
-                                </ImageButton>
+                                            <Label Grid.Column="0"
+                                                   Text="{Binding Icon}"
+                                                   FontFamily="{StaticResource IconFontRegular}"
+                                                   FontSize="24"
+                                                   VerticalOptions="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource SoftCream}}" />
 
-                                <ImageButton Grid.Column="5"
-                                             Command="{Binding DeleteCommand}"
-                                             VerticalOptions="Center"
-                                             HorizontalOptions="End"
-                                             BackgroundColor="Transparent"
-                                             HeightRequest="40"
-                                             WidthRequest="40"
-                                             IsVisible="{Binding IsDeletable}">
-                                    <ImageButton.Source>
-                                        <FontImageSource Glyph="&#xe872;"
-                                                         FontFamily="{StaticResource IconFontRegular}"
-                                                         Color="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
-                                                         Size="24"/>
-                                    </ImageButton.Source>
-                                </ImageButton>
-                                
-                            </Grid>
-                        </DataTemplate>
-                    </CollectionView.ItemTemplate>
-                </CollectionView>
+                                            <Border Grid.Column="1"
+                                                    WidthRequest="40"
+                                                    HeightRequest="40"
+                                                    VerticalOptions="Center"
+                                                    BackgroundColor="White"
+                                                    StrokeShape="RoundRectangle 10"
+                                                    Stroke="Transparent"
+                                                    IsVisible="{Binding IsColorVisible}">
+                                                <Image WidthRequest="32"
+                                                       Opacity="{Binding Alpha}"
+                                                       HorizontalOptions="Center"
+                                                       VerticalOptions="Center">
+                                                    <Image.Source>
+                                                        <FontImageSource Glyph="&#xe91c;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{Binding DisplayColor}" />
+                                                    </Image.Source>
+                                                </Image>
+                                            </Border>
+
+                                            <Label Grid.Column="2"
+                                                   Text="{Binding Description}"
+                                                   VerticalOptions="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}"
+                                                   FontSize="14" />
+
+                                            <ImageButton Grid.Column="3"
+                                                         Command="{Binding EditCommand}"
+                                                         VerticalOptions="Center"
+                                                         HorizontalOptions="End"
+                                                         BackgroundColor="Transparent"
+                                                         HeightRequest="40"
+                                                         WidthRequest="40"
+                                                         ToolTipProperties.Text="Edit"
+                                                         IsVisible="{Binding IsEditable}">
+                                                <ImageButton.Source>
+                                                    <FontImageSource Glyph="&#xe3c9;"
+                                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                                     Color="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
+                                                                     Size="24" />
+                                                </ImageButton.Source>
+                                            </ImageButton>
+
+                                            <ImageButton Grid.Column="4"
+                                                         Command="{Binding DuplicateCommand}"
+                                                         VerticalOptions="Center"
+                                                         HorizontalOptions="End"
+                                                         BackgroundColor="Transparent"
+                                                         HeightRequest="40"
+                                                         WidthRequest="40"
+                                                         ToolTipProperties.Text="Duplicate"
+                                                         IsVisible="{Binding IsDuplicable}">
+                                                <ImageButton.Source>
+                                                    <FontImageSource Glyph="&#xe14d;"
+                                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                                     Color="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
+                                                                     Size="24" />
+                                                </ImageButton.Source>
+                                            </ImageButton>
+
+                                            <ImageButton Grid.Column="5"
+                                                         Command="{Binding DeleteCommand}"
+                                                         VerticalOptions="Center"
+                                                         HorizontalOptions="End"
+                                                         BackgroundColor="Transparent"
+                                                         HeightRequest="40"
+                                                         WidthRequest="40"
+                                                         ToolTipProperties.Text="Delete"
+                                                         IsVisible="{Binding IsDeletable}">
+                                                <ImageButton.Source>
+                                                    <FontImageSource Glyph="&#xe872;"
+                                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                                     Color="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
+                                                                     Size="24" />
+                                                </ImageButton.Source>
+                                            </ImageButton>
+
+                                        </Grid>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+
+                        <BoxView HeightRequest="1"
+                                 IsVisible="{Binding HasCheckpoints}"
+                                 Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray500}}"
+                                 Opacity="0.5" />
+
+                        <VerticalStackLayout IsVisible="{Binding HasCheckpoints}" Spacing="6">
+                            <VerticalStackLayout Spacing="1">
+                                <Label Text="Checkpoints"
+                                       FontSize="12"
+                                       FontFamily="ComfortaaBold"
+                                       TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource SoftCream}}"
+                                       Opacity="0.85" />
+                                <Label Text="Undoable canvas snapshots"
+                                       FontSize="11"
+                                       TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}"
+                                       Opacity="0.75" />
+                            </VerticalStackLayout>
+
+                            <VerticalStackLayout BindableLayout.ItemsSource="{Binding CheckpointItems}"
+                                                 Spacing="4">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="itemViewModels:ICanvasHistoryItemViewModel">
+                                        <Grid ColumnDefinitions="Auto, *, Auto"
+                                              Padding="0,5"
+                                              ColumnSpacing="10">
+
+                                            <Label Grid.Column="0"
+                                                   Text="&#xe889;"
+                                                   FontFamily="{StaticResource IconFontRegular}"
+                                                   FontSize="22"
+                                                   VerticalOptions="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource SoftCream}}" />
+
+                                            <Label Grid.Column="1"
+                                                   Text="{Binding Description}"
+                                                   VerticalOptions="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}"
+                                                   FontSize="14" />
+
+                                            <Border Grid.Column="2"
+                                                    IsVisible="{Binding IsDeletable}"
+                                                    StrokeShape="RoundRectangle 12"
+                                                    StrokeThickness="1"
+                                                    Stroke="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Secondary}}"
+                                                    BackgroundColor="Transparent"
+                                                    Padding="10,6"
+                                                    VerticalOptions="Center">
+                                                <Border.GestureRecognizers>
+                                                    <TapGestureRecognizer Command="{Binding DeleteCommand}" />
+                                                </Border.GestureRecognizers>
+                                                <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                                                    <Label Text="&#xe166;"
+                                                           FontFamily="{StaticResource IconFontRegular}"
+                                                           FontSize="16"
+                                                           VerticalOptions="Center"
+                                                           TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
+                                                    <Label Text="Revert"
+                                                           FontFamily="ComfortaaBold"
+                                                           FontSize="12"
+                                                           VerticalOptions="Center"
+                                                           TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
+                                                </HorizontalStackLayout>
+                                            </Border>
+
+                                            <Label Grid.Column="2"
+                                                   Text="Earlier"
+                                                   FontSize="12"
+                                                   Opacity="0.6"
+                                                   VerticalOptions="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}">
+                                                <Label.Triggers>
+                                                    <DataTrigger TargetType="Label" Binding="{Binding IsDeletable}" Value="True">
+                                                        <Setter Property="IsVisible" Value="False" />
+                                                    </DataTrigger>
+                                                </Label.Triggers>
+                                            </Label>
+
+                                        </Grid>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </ScrollView>
 
                 <Button Grid.Row="2"
                         Text="Close"

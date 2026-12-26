@@ -1,7 +1,9 @@
 using Mogri.Interfaces.ViewModels.Popups;
 using Mogri.Models;
+using Mogri.ViewModels;
 using SkiaSharp;
 using Mogri.Enums;
+using Mogri.Helpers;
 
 namespace Mogri.Interfaces.Services;
 
@@ -18,6 +20,12 @@ public interface IFileService
     Task<bool> DeleteFileFromInternalStorageAsync(string filePath);
 
     Task<(Stream? Stream, string ContentType)> OpenNormalizedPhotoStreamAsync(FileResult photo);
+
+    Task<MaskViewModel?> GetMaskFileFromAppDataAsync(string imageFileName);
+
+    Task<bool> DeleteMaskFileFromAppDataAsync(string imageFileName);
+
+    Task<string> WriteMaskFileToAppDataAsync(string imageFileName, MaskViewModel mask);
 }
 
 public interface IImageService
@@ -34,6 +42,8 @@ public interface IImageService
     SKBitmap? GetResizedSKBitmap(SKBitmap? sourceBitmap, int maxWidth, int maxHeight, bool filterImage = false, bool onlyIfLarger = false);
 
     string? GetThumbnailString(SKBitmap? bitmap, string contentType, int width = 256, int height = 256);
+
+    List<Color>? ExtractColorPalette(SKBitmap? bitmap, int targetNumber = ColorPaletteHelper.DefaultTargetCount);
 }
 
 public interface ISegmentationService
@@ -95,6 +105,8 @@ public interface IPopupService
 public interface IToastService
 {
     Task ShowAsync(string message);
+
+    Task ShowActionAsync(string message, string actionText, Func<Task> action, TimeSpan? duration = null);
 }
 
 public interface IAnimationService

@@ -36,20 +36,49 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
 
     public Task<string> SaveImageAsync(SKBitmap sourceBitmap)
     {
+        return SaveImageAsync(sourceBitmap, null, false);
+    }
+
+    public Task<string> SaveImageAsync(SKBitmap sourceBitmap, IReadOnlyList<ICanvasRenderAction>? canvasActions, bool includePaintAndMasks)
+    {
         ArgumentNullException.ThrowIfNull(sourceBitmap);
 
         return Task.Run(async () =>
         {
-            using var memStream = new MemoryStream();
-            using var skiaStream = new SKManagedWStream(memStream);
+            SKBitmap? ownedComposite = null;
+            SKBitmap bitmapToSave = sourceBitmap;
 
-            sourceBitmap.Encode(skiaStream, SKEncodedImageFormat.Png, 100);
+            try
+            {
+                if (includePaintAndMasks && canvasActions is { Count: > 0 })
+                {
+                    using var rawMaskBitmap = _canvasActionBitmapService.CreateRenderedLayer(
+                        canvasActions,
+                        sourceBitmap.Width,
+                        sourceBitmap.Height);
+                    var mergedBitmap = _canvasBitmapService.CreateMaskedBitmap(sourceBitmap, rawMaskBitmap);
+                    if (mergedBitmap != null)
+                    {
+                        ownedComposite = mergedBitmap;
+                        bitmapToSave = mergedBitmap;
+                    }
+                }
 
-            var fileName = $"CanvasImage-{DateTime.Now.Ticks}.png";
-            memStream.Seek(0, SeekOrigin.Begin);
-            await _fileService.WriteImageFileToExternalStorageAsync(fileName, memStream, false);
+                using var memStream = new MemoryStream();
+                using var skiaStream = new SKManagedWStream(memStream);
 
-            return fileName;
+                bitmapToSave.Encode(skiaStream, SKEncodedImageFormat.Png, 100);
+
+                var fileName = $"CanvasImage-{DateTime.Now.Ticks}.png";
+                memStream.Seek(0, SeekOrigin.Begin);
+                await _fileService.WriteImageFileToExternalStorageAsync(fileName, memStream, false);
+
+                return fileName;
+            }
+            finally
+            {
+                ownedComposite?.Dispose();
+            }
         });
     }
 
@@ -72,7 +101,7 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
                 return null;
             }
 
-            return new CanvasWorkflowNavigationResult(CreateWorkflowNavigationParameters(payload, CreateWorkflowMaskImageData(rawMaskBitmap, request)));
+            return new CanvasWorkflowNavigationResult(CreateWorkflowNavigationParameters(payload, CreateWorkflowMaskImageData(rawMaskBitmap, request), isBoundingBoxSnip: false));
         });
     }
 
@@ -119,7 +148,7 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
                 return null;
             }
 
-            return new CanvasWorkflowNavigationResult(CreateWorkflowNavigationParameters(payload, CreateCroppedWorkflowMaskImageData(rawMaskBitmap, request, constrainedSize)));
+            return new CanvasWorkflowNavigationResult(CreateWorkflowNavigationParameters(payload, CreateCroppedWorkflowMaskImageData(rawMaskBitmap, request, constrainedSize), isBoundingBoxSnip: true));
         });
     }
 
@@ -182,7 +211,7 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
             && request.HasMaskActions;
     }
 
-    private static Dictionary<string, object> CreateWorkflowNavigationParameters(ImageTransferPayload payload, string? maskImageDataString = null)
+    private static Dictionary<string, object> CreateWorkflowNavigationParameters(ImageTransferPayload payload, string? maskImageDataString = null, bool isBoundingBoxSnip = false)
     {
         return new Dictionary<string, object>
         {
@@ -190,7 +219,8 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
             { NavigationParams.ImageHeight, payload.Height },
             { NavigationParams.InitImgString, payload.ImageDataString },
             { NavigationParams.InitImgThumbnail, payload.ThumbnailString ?? string.Empty },
-            { NavigationParams.MaskImgString, maskImageDataString ?? string.Empty }
+            { NavigationParams.MaskImgString, maskImageDataString ?? string.Empty },
+            { NavigationParams.IsBoundingBoxSnip, isBoundingBoxSnip }
         };
     }
 

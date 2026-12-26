@@ -25,6 +25,12 @@ public partial class CanvasPageViewModel
             return;
         }
 
+        if (_pendingBoundingBoxSnip != null
+            && (_pendingBoundingBoxSnip.SourceWidth != value.Width || _pendingBoundingBoxSnip.SourceHeight != value.Height))
+        {
+            _pendingBoundingBoxSnip = null;
+        }
+
         var resolvedSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(
             value.Width,
             value.Height,
@@ -123,6 +129,7 @@ public partial class CanvasPageViewModel
 
             if (action == newCanvasWithImageOption)
             {
+                _pendingBoundingBoxSnip = null;
                 await _canvasHistoryService.ClearAllAsync();
                 ClearSegmentationMask();
                 await LoadSourceBitmapUsingStream(fileStream, photo.FileName);
@@ -142,6 +149,7 @@ public partial class CanvasPageViewModel
 
                         if (resizedBitmap != null)
                         {
+                            _pendingBoundingBoxSnip = null;
                             replaceSourceBitmap(resizedBitmap);
                             _sourceFileName = null;
 
@@ -251,6 +259,7 @@ public partial class CanvasPageViewModel
             });
 
             _sourceFileName = fileName;
+            _pendingBoundingBoxSnip = null;
             await clearAllActionsAndHistoryAsync();
 
             var mask = await _fileService.GetMaskFileFromAppDataAsync(_sourceFileName);

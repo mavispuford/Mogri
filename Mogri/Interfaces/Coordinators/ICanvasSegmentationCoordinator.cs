@@ -12,6 +12,8 @@ public interface ICanvasSegmentationCoordinator
 
     Task SetImageAsync(SKBitmap bitmap);
 
+    Task WaitForPendingSetImageAsync(CancellationToken cancellationToken = default);
+
     Task<CanvasSegmentationMaskUpdateResult?> DoSegmentationAsync(CanvasSegmentationRequest request);
 
     Task<CanvasSegmentationMaskUpdateResult?> InvertMaskAsync(CanvasSegmentationInvertRequest request);

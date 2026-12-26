@@ -9,6 +9,25 @@ namespace Mogri.ViewModels;
 /// </summary>
 public partial class CanvasPageViewModel
 {
+    private sealed record PendingBoundingBoxSnip(SKRect BoundingBox, double BoundingBoxScale, int SourceWidth, int SourceHeight);
+
+    private PendingBoundingBoxSnip? _pendingBoundingBoxSnip;
+
+    private void capturePendingBoundingBoxSnip()
+    {
+        if (SourceBitmap == null || BoundingBoxScale <= 0d || BoundingBox.Width <= 0f || BoundingBox.Height <= 0f)
+        {
+            _pendingBoundingBoxSnip = null;
+            return;
+        }
+
+        _pendingBoundingBoxSnip = new PendingBoundingBoxSnip(
+            BoundingBox,
+            BoundingBoxScale,
+            SourceBitmap.Width,
+            SourceBitmap.Height);
+    }
+
     public override async void ApplyQueryAttributes(IDictionary<string, object> query)
     {
         if (query == null)
@@ -23,7 +42,13 @@ public partial class CanvasPageViewModel
             if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageString) &&
                 canvasImageString is string byteString)
             {
-                var isBoundingBoxReturn = CurrentTool != null && CurrentTool.Type == ToolType.BoundingBox;
+                var isFromSnipQuery = query.TryGetValue(NavigationParams.IsBoundingBoxSnip, out var isSnipObj) && isSnipObj is true;
+                var pendingSnip = _pendingBoundingBoxSnip;
+                var isBoundingBoxReturn = isFromSnipQuery
+                    && pendingSnip != null
+                    && SourceBitmap != null
+                    && SourceBitmap.Width == pendingSnip.SourceWidth
+                    && SourceBitmap.Height == pendingSnip.SourceHeight;
                 var textHandling = await promptForCanvasResultTextHandlingAsync(isBoundingBoxReturn);
 
                 if (textHandling == CanvasResultTextHandling.Cancel)
@@ -31,9 +56,9 @@ public partial class CanvasPageViewModel
                     return;
                 }
 
-                if (isBoundingBoxReturn)
+                if (isBoundingBoxReturn && pendingSnip != null)
                 {
-                    await BeginStitchingAsync(byteString, textHandling == CanvasResultTextHandling.ResolveText);
+                    await BeginStitchingAsync(byteString, pendingSnip, textHandling == CanvasResultTextHandling.ResolveText);
                 }
                 else
                 {
@@ -83,6 +108,7 @@ public partial class CanvasPageViewModel
 
         var snapshotId = await pushSnapshotAsync("To Canvas", false);
 
+        _pendingBoundingBoxSnip = null;
         PreserveZoomOnNextBitmapChange = true;
         replaceSourceBitmap(resultBitmap);
 
@@ -97,7 +123,7 @@ public partial class CanvasPageViewModel
         }
     }
 
-    private async Task BeginStitchingAsync(string byteString, bool resolveTextLayers)
+    private async Task BeginStitchingAsync(string byteString, PendingBoundingBoxSnip pendingSnip, bool resolveTextLayers)
     {
         var snapshotId = await pushSnapshotAsync("Stitch", false);
 
@@ -109,9 +135,14 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        var targetRect = getCanvasResultTargetRect();
+        var targetRect = getCanvasResultTargetRect(pendingSnip.BoundingBox, pendingSnip.BoundingBoxScale);
 
-        var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, stitchBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
+        var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(
+            SourceBitmap,
+            stitchBitmap,
+            pendingSnip.BoundingBox,
+            pendingSnip.BoundingBoxScale,
+            BoundingBoxEdgeBlend);
 
         if (snapshotId != null)
         {
@@ -160,22 +191,22 @@ public partial class CanvasPageViewModel
         return CanvasResultTextHandling.Cancel;
     }
 
-    private SKRect getCanvasResultTargetRect()
+    private SKRect getCanvasResultTargetRect(SKRect boundingBox, double boundingBoxScale)
     {
         var sourceBitmap = SourceBitmap;
         if (sourceBitmap == null
-            || BoundingBoxScale <= 0d
-            || BoundingBox.Width <= 0f
-            || BoundingBox.Height <= 0f)
+            || boundingBoxScale <= 0d
+            || boundingBox.Width <= 0f
+            || boundingBox.Height <= 0f)
         {
             return sourceBitmap?.Info.Rect ?? SKRect.Empty;
         }
 
         return new SKRect(
-            (float)(BoundingBox.Left * BoundingBoxScale),
-            (float)(BoundingBox.Top * BoundingBoxScale),
-            (float)(BoundingBox.Right * BoundingBoxScale),
-            (float)(BoundingBox.Bottom * BoundingBoxScale));
+            (float)(boundingBox.Left * boundingBoxScale),
+            (float)(boundingBox.Top * boundingBoxScale),
+            (float)(boundingBox.Right * boundingBoxScale),
+            (float)(boundingBox.Bottom * boundingBoxScale));
     }
 
     private void removeTextElementsIntersecting(SKRect targetRect)

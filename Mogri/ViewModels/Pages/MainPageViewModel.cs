@@ -41,6 +41,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private bool _hasAttemptedConnection;
     private bool _isConnectionConfigured = true;
     private bool _lastInitShowedErrorAlert;
+    private bool _isCurrentSourceFromCanvasSnip;
+    private bool _lastGenerationFromCanvasSnip;
     private float _targetProgress = 0;
 
     [ObservableProperty]
@@ -477,6 +479,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             }
 
             var expectedImageCount = settings.GetExpectedImageCount(_stableDiffusionService.Capabilities);
+            _lastGenerationFromCanvasSnip = HasInitImage && _isCurrentSourceFromCanvasSnip;
             for (var i = 0; i < expectedImageCount; i++)
             {
                 var resultItem = _serviceProvider.GetService<IResultItemViewModel>();
@@ -486,6 +489,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 }
 
                 resultItem.ParentCollection = Results;
+                resultItem.IsFromCanvasSnip = _lastGenerationFromCanvasSnip;
                 resultItem.ApplyQueryParamsFromResultItemCommand = new RelayCommand<IDictionary<string, object>>(ApplyQueryAttributes);
 
                 Results.Add(resultItem);
@@ -565,6 +569,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                     if (resultItem != null)
                     {
                         resultItem.ParentCollection = Results;
+                        resultItem.IsFromCanvasSnip = _lastGenerationFromCanvasSnip;
                         resultItem.ApplyQueryParamsFromResultItemCommand = new RelayCommand<IDictionary<string, object>>(ApplyQueryAttributes);
                         Results.Add(resultItem);
                     }
@@ -760,6 +765,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _settings.Mask = null;
         _resizedInitImage = null;
         _resizedMaskImage = null;
+        _isCurrentSourceFromCanvasSnip = false;
         updateHasInitImage();
         refreshStatusSummary();
     }
@@ -833,6 +839,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
                 NegativePrompt = settings.NegativePrompt;
 
+                if (string.IsNullOrEmpty(settings.InitImage))
+                {
+                    _isCurrentSourceFromCanvasSnip = false;
+                }
+
                 updateHasInitImage();
             }
 
@@ -842,6 +853,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 _resizedInitImage = null;
                 _settings.Mask = null;
                 _resizedMaskImage = null;
+                _isCurrentSourceFromCanvasSnip = query.TryGetValue(NavigationParams.IsBoundingBoxSnip, out var isSnipObj) && isSnipObj is true;
 
                 if (query.TryGetValue(NavigationParams.InitImgThumbnail, out var initImageThumbnailParam))
                 {
@@ -871,6 +883,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                     {
                         {NavigationParams.CanvasImageString, imageString}
                     };
+
+                    if (query.TryGetValue(NavigationParams.IsBoundingBoxSnip, out var isSnipObj) && isSnipObj is true)
+                    {
+                        parameters[NavigationParams.IsBoundingBoxSnip] = true;
+                    }
 
                     await NavigationService.PopToRootAndGoToAsync("///CanvasPageTab", parameters);
                 }
@@ -907,14 +924,33 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 if (requestedWidth.Value != _settings.Width ||
                     requestedHeight.Value != _settings.Height)
                 {
-                    var resChangeMessage = $"Would you like to keep the resolution at {_settings.Width}x{_settings.Height} or CHANGE it to {requestedWidth.Value}x{requestedHeight.Value}?";
-                    var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
+                    var previousWidth = _settings.Width;
+                    var previousHeight = _settings.Height;
+                    var targetWidth = requestedWidth.Value;
+                    var targetHeight = requestedHeight.Value;
 
-                    if (resChangeResult)
-                    {
-                        _settings.Width = requestedWidth.Value;
-                        _settings.Height = requestedHeight.Value;
-                    }
+                    _settings.Width = targetWidth;
+                    _settings.Height = targetHeight;
+                    refreshStatusSummary();
+
+                    var message = _isCurrentSourceFromCanvasSnip
+                        ? $"Section cropped • Resolution set to {targetWidth:F0}×{targetHeight:F0}"
+                        : $"Resolution matched to {targetWidth:F0}×{targetHeight:F0}";
+
+                    await _toastService.ShowActionAsync(
+                        message,
+                        "Undo",
+                        () =>
+                        {
+                            _settings.Width = previousWidth;
+                            _settings.Height = previousHeight;
+                            refreshStatusSummary();
+                            return Task.CompletedTask;
+                        });
+                }
+                else if (_isCurrentSourceFromCanvasSnip)
+                {
+                    await _toastService.ShowAsync("Section cropped and set as source image.");
                 }
             }
 

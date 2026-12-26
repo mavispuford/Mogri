@@ -23,6 +23,12 @@ public class GestureContainer : ContentView
     private double totalYDelta;
     private Timer? pinchTimer;
 
+    public double CurrentScale => currentScale;
+
+    public bool IsZoomed => currentScale > 1.01;
+
+    public event EventHandler<double>? ScaleChanged;
+
     public bool EnablePanning
     {
         get => (bool)GetValue(EnablePanningProperty);
@@ -98,6 +104,26 @@ public class GestureContainer : ContentView
         set => SetValue(SwipeRightCommandProperty, value);
     }
 
+    public void ApplyTransform(double scale, double translationX, double translationY)
+    {
+        currentScale = Math.Max(1, scale);
+        startScale = currentScale;
+        isPanning = false;
+        canPan = true;
+        canZoom = true;
+
+        if (Content != null)
+        {
+            cancelTranslationAnimations();
+            Content.Scale = currentScale;
+            Content.TranslationX = translationX;
+            Content.TranslationY = translationY;
+            clampTranslation();
+        }
+
+        ScaleChanged?.Invoke(this, currentScale);
+    }
+
     public void Reset(bool animate = false)
     {
         currentScale = 1;
@@ -122,6 +148,8 @@ public class GestureContainer : ContentView
                 Content.TranslationY = 0;
             }
         }
+
+        ScaleChanged?.Invoke(this, currentScale);
     }
 
     private PanGestureRecognizer _panGesture;
@@ -206,6 +234,7 @@ public class GestureContainer : ContentView
 
             _ = Content.ScaleToAsync(currentScale, 250, Easing.CubicInOut);
             _ = Content.TranslateToAsync(targetTranslationX, targetTranslationY, 250, Easing.CubicInOut);
+            ScaleChanged?.Invoke(this, currentScale);
         }
     }
 
@@ -248,6 +277,7 @@ public class GestureContainer : ContentView
                 currentScale = Math.Max(1, currentScale);
 
                 Content.Scale = currentScale;
+                ScaleChanged?.Invoke(this, currentScale);
 
                 if (currentScale == 1 &&
                     !Content.AnimationIsRunning(nameof(MauiControls.ViewExtensions.TranslateTo)) &&
