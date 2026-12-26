@@ -218,44 +218,61 @@ public class CanvasPageViewModelTests
         ctx.PopupService.Verify(
             p => p.DisplayActionSheetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string[]>()),
             Times.Never);
+        ctx.PopupService.Verify(
+            p => p.ShowPopupForResultAsync("CanvasSendModePopup", It.IsAny<IDictionary<string, object>?>()),
+            Times.Never);
     }
 
     [Fact]
-    public async Task SendToImageToImageWithOptionsCommand_WithMasks_PromptsWithSendCanvasAsTitle()
+    public async Task SendToImageToImageWithOptionsCommand_WithMasks_OpensModePopupAndUsesSelectedMode()
     {
         // Arrange
         var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        IDictionary<string, object>? popupParams = null;
+        CanvasWorkflowRequest? capturedRequest = null;
+
         ctx.PopupService
-            .Setup(p => p.DisplayActionSheetAsync("Send Canvas As", "Cancel", null, It.IsAny<string[]>()))
-            .ReturnsAsync("Cancel");
+            .Setup(p => p.ShowPopupForResultAsync("CanvasSendModePopup", It.IsAny<IDictionary<string, object>?>()))
+            .Callback<string, IDictionary<string, object>?>((_, parameters) => popupParams = parameters)
+            .ReturnsAsync(CanvasUseMode.MaskOnly);
+        ctx.WorkflowCoordinator
+            .Setup(w => w.CreateImageToImageNavigationAsync(It.IsAny<CanvasWorkflowRequest>()))
+            .Callback<CanvasWorkflowRequest>(request => capturedRequest = request)
+            .ReturnsAsync((CanvasWorkflowNavigationResult?)null);
 
         // Act
         await ctx.ViewModel.SendToImageToImageWithOptionsCommand.ExecuteAsync(null);
 
         // Assert
-        ctx.PopupService.Verify(
-            p => p.DisplayActionSheetAsync("Send Canvas As", "Cancel", null, It.IsAny<string[]>()),
-            Times.Once);
+        Assert.NotNull(popupParams);
+        Assert.Equal("Send Canvas As", popupParams![NavigationParams.OptionTitle]);
+        Assert.False(Assert.IsType<bool>(popupParams[NavigationParams.IsBoundingBoxSnip]));
+        Assert.NotNull(capturedRequest);
+        Assert.Equal(CanvasUseMode.MaskOnly, capturedRequest!.CanvasUseMode);
     }
 
     [Fact]
-    public async Task BeginCropImageRectWithOptionsCommand_WithMasks_PromptsWithSnipSelectionAsTitle()
+    public async Task BeginCropImageRectWithOptionsCommand_WithMasks_OpensModePopupAndRespectsCancel()
     {
         // Arrange
         var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
+        IDictionary<string, object>? popupParams = null;
+
         ctx.PopupService
-            .Setup(p => p.DisplayActionSheetAsync("Snip Selection As", "Cancel", null, It.IsAny<string[]>()))
-            .ReturnsAsync("Cancel");
+            .Setup(p => p.ShowPopupForResultAsync("CanvasSendModePopup", It.IsAny<IDictionary<string, object>?>()))
+            .Callback<string, IDictionary<string, object>?>((_, parameters) => popupParams = parameters)
+            .ReturnsAsync((object?)null);
 
         // Act
         await ctx.ViewModel.BeginCropImageRectWithOptionsCommand.ExecuteAsync(null);
 
         // Assert
-        ctx.PopupService.Verify(
-            p => p.DisplayActionSheetAsync("Snip Selection As", "Cancel", null, It.IsAny<string[]>()),
-            Times.Once);
+        Assert.NotNull(popupParams);
+        Assert.Equal("Snip Selection As", popupParams![NavigationParams.OptionTitle]);
+        Assert.True(Assert.IsType<bool>(popupParams[NavigationParams.IsBoundingBoxSnip]));
+        ctx.WorkflowCoordinator.Verify(w => w.CreateCropNavigationAsync(It.IsAny<CanvasCropWorkflowRequest>()), Times.Never);
     }
 
     [Fact]

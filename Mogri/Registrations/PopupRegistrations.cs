@@ -14,6 +14,7 @@ public static class PopupRegistrations
         registerPopup<IResultItemPopupViewModel, ResultItemPopup>(builder.Services, () => new ResultItemPopup());
         registerPopup<IColorPickerPopupViewModel, ColorPickerPopup>(builder.Services, () => new ColorPickerPopup());
         registerPopup<ICanvasHistoryPopupViewModel, CanvasHistoryPopup>(builder.Services, () => new CanvasHistoryPopup());
+        registerPopup<ICanvasSendModePopupViewModel, CanvasSendModePopup>(builder.Services, () => new CanvasSendModePopup());
         registerPopup<IEditMaskItemPopupViewModel, EditMaskItemPopup>(builder.Services, () => new EditMaskItemPopup());
         registerPopup<IPromptStyleEditPopupViewModel, PromptStyleEditPopup>(builder.Services, () => new PromptStyleEditPopup());
         registerPopup<IHistoryItemPopupViewModel, HistoryItemPopup>(builder.Services, () => new HistoryItemPopup());

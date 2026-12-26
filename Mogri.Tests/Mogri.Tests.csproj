@@ -75,6 +75,7 @@
     <Compile Include="..\Mogri\Models\GenerationTaskResult.cs" Link="Shared\Models\GenerationTaskResult.cs" />
     <Compile Include="..\Mogri\Models\ProgressResponse.cs" Link="Shared\Models\ProgressResponse.cs" />
     <Compile Include="..\Mogri\Models\CanvasCaptureResult.cs" Link="Shared\Models\CanvasCaptureResult.cs" />
+    <Compile Include="..\Mogri\Models\CanvasSendModeOption.cs" Link="Shared\Models\CanvasSendModeOption.cs" />
     <Compile Include="..\Mogri\Models\CanvasCropWorkflowRequest.cs" Link="Shared\Models\CanvasCropWorkflowRequest.cs" />
     <Compile Include="..\Mogri\Models\CanvasFlattenWorkflowRequest.cs" Link="Shared\Models\CanvasFlattenWorkflowRequest.cs" />
     <Compile Include="..\Mogri\Models\CanvasFlattenWorkflowResult.cs" Link="Shared\Models\CanvasFlattenWorkflowResult.cs" />
@@ -105,6 +106,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPromptPageViewModel.cs" Link="Shared\Interfaces\Pages\IPromptPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IPromptStyleSelectionPageViewModel.cs" Link="Shared\Interfaces\Pages\IPromptStyleSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\ICanvasHistoryPopupViewModel.cs" Link="Shared\Interfaces\Popups\ICanvasHistoryPopupViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\ICanvasSendModePopupViewModel.cs" Link="Shared\Interfaces\Popups\ICanvasSendModePopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupQueryAttributable.cs" Link="Shared\Interfaces\Popups\IPopupQueryAttributable.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupBaseViewModel.cs" Link="Shared\Interfaces\Popups\IPopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IHistoryItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IHistoryItemPopupViewModel.cs" />
@@ -143,6 +145,7 @@
     <Compile Include="..\Mogri\ViewModels\CanvasActions\CanvasHistoryItemViewModel.cs" Link="Shared\ViewModels\CanvasActions\CanvasHistoryItemViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\PopupBaseViewModel.cs" Link="Shared\ViewModels\Popups\PopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\CanvasHistoryPopupViewModel.cs" Link="Shared\ViewModels\Popups\CanvasHistoryPopupViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Popups\CanvasSendModePopupViewModel.cs" Link="Shared\ViewModels\Popups\CanvasSendModePopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\HistoryItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\HistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" Link="Shared\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\ResolutionSelectPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResolutionSelectPopupViewModel.cs" />

@@ -13,6 +13,7 @@ public static class ViewModelRegistrations
     {
         builder.Services.AddTransient<IColorPickerPopupViewModel, ColorPickerPopupViewModel>();
         builder.Services.AddTransient<ICanvasHistoryPopupViewModel, CanvasHistoryPopupViewModel>();
+        builder.Services.AddTransient<ICanvasSendModePopupViewModel, CanvasSendModePopupViewModel>();
         builder.Services.AddTransient<IEditMaskItemPopupViewModel, EditMaskItemPopupViewModel>();
         builder.Services.AddTransient<ICanvasHistoryItemViewModel, CanvasHistoryItemViewModel>();
         builder.Services.AddTransient<IImageToImageSettingsPageViewModel, ImageToImageSettingsPageViewModel>();

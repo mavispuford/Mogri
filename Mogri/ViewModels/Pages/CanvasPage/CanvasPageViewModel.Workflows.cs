@@ -63,7 +63,7 @@ public partial class CanvasPageViewModel
         await (PrepareForSavingCommand?.ExecuteAsync(FinishSavingCommand) ?? Task.CompletedTask);
     }
 
-    private async Task<bool> AskUseCanvasMode(string title)
+    private async Task<bool> AskUseCanvasMode(string title, bool isSnip)
     {
         if (!hasMaskActions())
         {
@@ -71,19 +71,19 @@ public partial class CanvasPageViewModel
             return true;
         }
 
-        const string inpaint = "Paint and Mask (inpainting)";
-        const string paintOnly = "Paint only (NO mask)";
-        const string maskOnly = "Mask only (NO Paint)";
-        const string imageOnly = "Image only";
+        var parameters = new Dictionary<string, object>
+        {
+            { NavigationParams.OptionTitle, title },
+            { NavigationParams.IsBoundingBoxSnip, isSnip }
+        };
 
-        var selection = await _popupService.DisplayActionSheetAsync(title, "Cancel", null, inpaint, paintOnly, maskOnly, imageOnly);
+        var result = await _popupService.ShowPopupForResultAsync("CanvasSendModePopup", parameters);
+        if (result is not CanvasUseMode selectedMode)
+        {
+            return false;
+        }
 
-        if (selection == inpaint) _currentCanvasUseMode = CanvasUseMode.Inpaint;
-        else if (selection == paintOnly) _currentCanvasUseMode = CanvasUseMode.PaintOnly;
-        else if (selection == maskOnly) _currentCanvasUseMode = CanvasUseMode.MaskOnly;
-        else if (selection == imageOnly) _currentCanvasUseMode = CanvasUseMode.ImageOnly;
-        else return false;
-
+        _currentCanvasUseMode = selectedMode;
         return true;
     }
 
@@ -117,7 +117,7 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        if (!await AskUseCanvasMode("Send Canvas As"))
+        if (!await AskUseCanvasMode("Send Canvas As", isSnip: false))
         {
             return;
         }
@@ -157,7 +157,7 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        if (!await AskUseCanvasMode("Snip Selection As"))
+        if (!await AskUseCanvasMode("Snip Selection As", isSnip: true))
         {
             return;
         }
