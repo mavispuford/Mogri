@@ -176,19 +176,24 @@ public class ImageToImageSettingsPageViewModelTests
         });
         await viewModel.OnNavigatedToAsync();
 
-        // Act
-        viewModel.ClearInitImageCommand.Execute(null);
+        try
+        {
+            // Act
+            viewModel.ClearInitImageCommand.Execute(null);
 
-        // Assert
-        Assert.False(viewModel.HasInitImage);
-        Assert.True(viewModel.HasMaskImage);
-        Assert.True(viewModel.IsMaskSectionVisible);
-        Assert.Null(viewModel.InitImageSource);
-        Assert.NotNull(viewModel.MaskImageSource);
-        Assert.Equal(IntPtr.Zero, initBitmap.Handle);
-        Assert.NotEqual(IntPtr.Zero, maskBitmap.Handle);
-
-        await viewModel.OnNavigatedFromAsync();
+            // Assert
+            Assert.False(viewModel.HasInitImage);
+            Assert.True(viewModel.HasMaskImage);
+            Assert.True(viewModel.IsMaskSectionVisible);
+            Assert.Null(viewModel.InitImageSource);
+            Assert.NotNull(viewModel.MaskImageSource);
+            Assert.Equal(IntPtr.Zero, initBitmap.Handle);
+            Assert.NotEqual(IntPtr.Zero, maskBitmap.Handle);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
     }
 
     [Fact]
@@ -205,19 +210,24 @@ public class ImageToImageSettingsPageViewModelTests
         });
         await viewModel.OnNavigatedToAsync();
 
-        // Act
-        viewModel.ClearMaskImageCommand.Execute(null);
+        try
+        {
+            // Act
+            viewModel.ClearMaskImageCommand.Execute(null);
 
-        // Assert
-        Assert.True(viewModel.HasInitImage);
-        Assert.False(viewModel.HasMaskImage);
-        Assert.True(viewModel.IsMaskSectionVisible);
-        Assert.NotNull(viewModel.InitImageSource);
-        Assert.Null(viewModel.MaskImageSource);
-        Assert.NotEqual(IntPtr.Zero, initBitmap.Handle);
-        Assert.Equal(IntPtr.Zero, maskBitmap.Handle);
-
-        await viewModel.OnNavigatedFromAsync();
+            // Assert
+            Assert.True(viewModel.HasInitImage);
+            Assert.False(viewModel.HasMaskImage);
+            Assert.True(viewModel.IsMaskSectionVisible);
+            Assert.NotNull(viewModel.InitImageSource);
+            Assert.Null(viewModel.MaskImageSource);
+            Assert.NotEqual(IntPtr.Zero, initBitmap.Handle);
+            Assert.Equal(IntPtr.Zero, maskBitmap.Handle);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
     }
 
     [Fact]

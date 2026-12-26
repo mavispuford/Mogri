@@ -48,8 +48,8 @@
                           ColumnDefinitions="*,auto,*"
                           RowSpacing="4"
                           ColumnSpacing="4"
-                          WidthRequest="200"
-                          HeightRequest="184"
+                          WidthRequest="264"
+                          HeightRequest="216"
                           HorizontalOptions="Center">
 
                         <Border Grid.Row="1"

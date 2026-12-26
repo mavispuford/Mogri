@@ -17,6 +17,7 @@ public static class NavigationParams
     public const string ImageWidth = nameof(ImageWidth);
     public const string InitImgString = nameof(InitImgString);
     public const string InitImgThumbnail = nameof(InitImgThumbnail);
+    public const string SourceImgString = nameof(SourceImgString);
     public const string IsBoundingBoxSnip = nameof(IsBoundingBoxSnip);
     public const string MaskImgString = nameof(MaskImgString);
     public const string ModelType = nameof(ModelType);

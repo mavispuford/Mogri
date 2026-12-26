@@ -28,7 +28,9 @@ public class LoraStrengthHelperTests
     [InlineData(0.0, "0.0")]
     [InlineData(1.0, "1.0")]
     [InlineData(0.75, "0.75")]
-    [InlineData(0.734, "0.73")]
+    [InlineData(0.734, "0.734")]
+    [InlineData(0.125, "0.125")]
+    [InlineData(0.004, "0.004")]
     [InlineData(-0.5, "-0.5")]
     [InlineData(3.5, "3.5")]
     public void FormatStrength_VariousValues_FormatsConcisely(double input, string expected)

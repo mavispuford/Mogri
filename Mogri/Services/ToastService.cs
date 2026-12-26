@@ -38,9 +38,16 @@ public class ToastService : IToastService
 
         return shell.Dispatcher.DispatchAsync(() =>
         {
+            var invoked = 0;
             var snackbar = Snackbar.Make(
                 message,
-                () => _ = executeActionSafelyAsync(action),
+                () =>
+                {
+                    if (Interlocked.Exchange(ref invoked, 1) == 0)
+                    {
+                        _ = executeActionSafelyAsync(action);
+                    }
+                },
                 actionText,
                 duration ?? TimeSpan.FromSeconds(6),
                 options);

@@ -347,7 +347,7 @@ public class HistoryPageVaultModeTests
         context.PopupService
             .Setup(service => service.DisplayAlertAsync(
                 "Confirm",
-                "Are you sure you would like to clear all of your vault?\n\n**This cannot be undone.**",
+                "Are you sure you would like to clear all of your vault?\n\nThis cannot be undone.",
                 "CLEAR ALL",
                 "Cancel"))
             .ReturnsAsync(false);
@@ -359,7 +359,7 @@ public class HistoryPageVaultModeTests
         context.PopupService.Verify(
             service => service.DisplayAlertAsync(
                 "Confirm",
-                "Are you sure you would like to clear all of your vault?\n\n**This cannot be undone.**",
+                "Are you sure you would like to clear all of your vault?\n\nThis cannot be undone.",
                 "CLEAR ALL",
                 "Cancel"),
             Times.Once);
@@ -375,7 +375,7 @@ public class HistoryPageVaultModeTests
         context.PopupService
             .Setup(service => service.DisplayAlertAsync(
                 "Confirm",
-                "Are you sure you would like to clear all of your history?\n\n**This cannot be undone.**",
+                "Are you sure you would like to clear all of your history?\n\nThis cannot be undone.",
                 "CLEAR ALL",
                 "Cancel"))
             .ReturnsAsync(false);
@@ -387,7 +387,7 @@ public class HistoryPageVaultModeTests
         context.PopupService.Verify(
             service => service.DisplayAlertAsync(
                 "Confirm",
-                "Are you sure you would like to clear all of your history?\n\n**This cannot be undone.**",
+                "Are you sure you would like to clear all of your history?\n\nThis cannot be undone.",
                 "CLEAR ALL",
                 "Cancel"),
             Times.Once);

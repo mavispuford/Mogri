@@ -165,11 +165,13 @@ public partial class CanvasPageViewModel
             }
             else if (action == scaleImageToBoundingBoxOption)
             {
+                string? snapshotId = null;
+                var committed = false;
                 try
                 {
                     IsBusy = true;
 
-                    var snapshotId = await pushSnapshotAsync("Insert Image", false);
+                    snapshotId = await pushSnapshotAsync("Insert Image", false);
 
                     using var loadedBitmap = LoadBitmapFromStream(fileStream);
 
@@ -184,12 +186,18 @@ public partial class CanvasPageViewModel
                                 insertSnapshotMarker(snapshotId, "Insert Image", false);
                             }
 
+                            committed = true;
                             replaceSourceBitmap(stitchedBitmap);
                         }
                     }
                 }
                 finally
                 {
+                    if (!committed && snapshotId != null)
+                    {
+                        await deleteSnapshotSafelyAsync(snapshotId);
+                    }
+
                     IsBusy = false;
                 }
             }

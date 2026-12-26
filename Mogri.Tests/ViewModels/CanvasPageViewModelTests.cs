@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using Moq;
 using Mogri.Enums;
 using Mogri.Interfaces.Coordinators;
@@ -16,7 +17,7 @@ public class CanvasPageViewModelTests
     public async Task UndoAndRedo_MaskStroke_RestoresWithoutDisposingUntilCleared()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         var stroke = CreateMaskStroke(order: 1);
         ctx.ViewModel.CanvasActions.Add(stroke);
 
@@ -42,7 +43,7 @@ public class CanvasPageViewModelTests
     public async Task UndoAndRedo_TextEdit_RoundTripsTextElements()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         var textElement = new TextElementViewModel("text-1", 1) { Text = "Original", Color = Colors.White, Alpha = 1f };
         ctx.ViewModel.TextElements.Add(textElement);
 
@@ -65,11 +66,12 @@ public class CanvasPageViewModelTests
     public async Task UndoAndRedo_BitmapSnapshot_SavesAndRestoresViaHistoryService()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         using var initialBitmap = CreateBitmap(SKColors.Red);
         using var restoredBitmap = CreateBitmap(SKColors.Blue);
         using var redoneBitmap = CreateBitmap(SKColors.Green);
 
+        ctx.ViewModel.SourceBitmap?.Dispose();
         ctx.ViewModel.SourceBitmap = initialBitmap.Copy();
         ctx.ViewModel.CanvasActions.Add(new SnapshotCanvasActionViewModel
         {
@@ -109,7 +111,7 @@ public class CanvasPageViewModelTests
     public async Task NewActionAfterUndo_ClearsRedoStack()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
         Assert.True(ctx.ViewModel.CanRedo);
@@ -125,7 +127,7 @@ public class CanvasPageViewModelTests
     public void SelectedTextElement_ColorAlphaNoiseChanges_LiveUpdateSelectedElement()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         var textTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.Text);
         ctx.ViewModel.CurrentTool = textTool;
         var textElement = new TextElementViewModel("text-1", 1)
@@ -156,7 +158,7 @@ public class CanvasPageViewModelTests
     public async Task SaveCommand_WithUnflattenedMasks_PromptsAndRespectsChoice()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         ctx.PopupService
             .Setup(p => p.DisplayActionSheetAsync("Unflattened Paint/Masks", "Cancel", null, "Include Paint & Masks", "Base Image Only"))
@@ -178,7 +180,7 @@ public class CanvasPageViewModelTests
     public async Task ApplyPaintAndMasksCommand_FlattensWithoutConfirmationAlertAndShowsToast()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         ctx.HistoryService
             .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
@@ -201,7 +203,7 @@ public class CanvasPageViewModelTests
     public async Task SendToImageToImageCommand_WithMasks_DefaultsToInpaintWithoutActionSheet()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         CanvasWorkflowRequest? captured = null;
         ctx.WorkflowCoordinator
@@ -227,7 +229,7 @@ public class CanvasPageViewModelTests
     public async Task SendToImageToImageWithOptionsCommand_WithMasks_OpensModePopupAndUsesSelectedMode()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         IDictionary<string, object>? popupParams = null;
         CanvasWorkflowRequest? capturedRequest = null;
@@ -256,7 +258,7 @@ public class CanvasPageViewModelTests
     public async Task BeginCropImageRectWithOptionsCommand_WithMasks_OpensModePopupAndRespectsCancel()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         IDictionary<string, object>? popupParams = null;
 
@@ -279,7 +281,7 @@ public class CanvasPageViewModelTests
     public async Task BeginCropImageRectCommand_ReturnAfterSwitchingTool_StitchesIntoOriginalBoundingBox()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.BoundingBox = new SKRect(10, 20, 110, 120);
         ctx.ViewModel.BoundingBoxScale = 2.0;
         var stitched = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -289,7 +291,8 @@ public class CanvasPageViewModelTests
             .ReturnsAsync((CanvasWorkflowNavigationResult?)null);
 
         using var stitchSource = CreateBitmap(SKColors.Red);
-        using var data = SKImage.FromBitmap(stitchSource).Encode(SKEncodedImageFormat.Png, 100);
+        using var stitchImage = SKImage.FromBitmap(stitchSource);
+        using var data = stitchImage.Encode(SKEncodedImageFormat.Png, 100);
         var pngBytes = data.ToArray();
         ctx.ImageService
             .Setup(s => s.GetStreamFromContentTypeStringAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -327,7 +330,7 @@ public class CanvasPageViewModelTests
     public void ToggleSegmentationAddCommand_DoesNotResetCoordinator()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
 
         // Act
         ctx.ViewModel.ToggleSegmentationAddCommand.Execute(null);
@@ -342,7 +345,7 @@ public class CanvasPageViewModelTests
     public async Task PatchCommand_WithOnlySnapshotActions_ShowsNothingToRemoveAlert()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(new SnapshotCanvasActionViewModel { Order = 1, SnapshotId = "s1", Description = "Snap" });
 
         // Act
@@ -359,7 +362,7 @@ public class CanvasPageViewModelTests
     public async Task PatchCommand_AwaitsPendingSetImageViaCoordinator()
     {
         // Arrange
-        var ctx = CreateViewModel();
+        using var ctx = CreateViewModel();
         ctx.ViewModel.CanvasActions.Add(CreateMaskStroke(order: 1));
         ctx.SegmentationCoordinator
             .Setup(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()))
@@ -379,16 +382,116 @@ public class CanvasPageViewModelTests
         ctx.WorkflowCoordinator.Verify(w => w.PatchAsync(It.IsAny<CanvasPatchWorkflowRequest>()), Times.Once);
     }
 
-    private static (
-        CanvasPageViewModel ViewModel,
-        Mock<ICanvasSegmentationCoordinator> SegmentationCoordinator,
-        Mock<ICanvasWorkflowCoordinator> WorkflowCoordinator,
-        Mock<ICanvasBitmapService> CanvasBitmapService,
-        Mock<ICanvasHistoryService> HistoryService,
-        Mock<IImageService> ImageService,
-        Mock<IPopupService> PopupService,
-        Mock<IToastService> ToastService)
-        CreateViewModel()
+    [Fact]
+    public async Task UndoAndRedo_FlattenSnapshot_DoesNotIncludeDeletedSnapshotMarkerInRedoSnapshot()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        using var initialBitmap = CreateBitmap(SKColors.Red);
+        using var restoredBitmap = CreateBitmap(SKColors.Blue);
+        using var redoneBitmap = CreateBitmap(SKColors.Green);
+        List<CanvasActionViewModel>? capturedRedoActions = null;
+
+        ctx.ViewModel.SourceBitmap?.Dispose();
+        ctx.ViewModel.SourceBitmap = initialBitmap.Copy();
+        var flattenSnapshot = new SnapshotCanvasActionViewModel
+        {
+            Order = 1,
+            SnapshotId = "flatten-snap",
+            Description = "Flatten",
+            IncludesCanvasActions = true
+        };
+        ctx.ViewModel.CanvasActions.Add(flattenSnapshot);
+
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .Callback<SKBitmap, IList<CanvasActionViewModel>?, IList<TextElementViewModel>?>((_, actions, _) =>
+            {
+                capturedRedoActions = actions?.ToList();
+            })
+            .ReturnsAsync("redo-flatten-snap");
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync("flatten-snap"))
+            .ReturnsAsync((restoredBitmap.Copy(), new List<CanvasActionViewModel>(), new List<TextElementViewModel>()));
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync("redo-flatten-snap"))
+            .ReturnsAsync((redoneBitmap.Copy(), new List<CanvasActionViewModel>(), new List<TextElementViewModel>()));
+
+        // Act
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+        await ctx.ViewModel.RedoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(capturedRedoActions);
+        Assert.DoesNotContain(capturedRedoActions!, a => a is SnapshotCanvasActionViewModel s && s.SnapshotId == "flatten-snap");
+        Assert.Single(ctx.ViewModel.CanvasActions.OfType<SnapshotCanvasActionViewModel>());
+    }
+
+    [Fact]
+    public async Task Undo_WhenSnapshotMissingOrEvicted_PreservesActiveTextAndActions()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var textElement = new TextElementViewModel("text-1", 1) { Text = "Keep me" };
+        ctx.ViewModel.TextElements.Add(textElement);
+        ctx.ViewModel.CanvasActions.Add(new SnapshotCanvasActionViewModel
+        {
+            Order = 2,
+            SnapshotId = "evicted-snap",
+            Description = "Flatten",
+            IncludesCanvasActions = true
+        });
+
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .ReturnsAsync("temp-redo-snap");
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync("evicted-snap"))
+            .ReturnsAsync(((SKBitmap?)null, (List<CanvasActionViewModel>?)null, (List<TextElementViewModel>?)null));
+
+        // Act
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Single(ctx.ViewModel.TextElements);
+        Assert.Equal("Keep me", ctx.ViewModel.TextElements[0].Text);
+        Assert.False(ctx.ViewModel.CanRedo);
+        ctx.HistoryService.Verify(h => h.DeleteSnapshotAsync("temp-redo-snap"), Times.Once);
+    }
+
+    private sealed class TestContext(
+        CanvasPageViewModel viewModel,
+        Mock<ICanvasSegmentationCoordinator> segmentationCoordinator,
+        Mock<ICanvasWorkflowCoordinator> workflowCoordinator,
+        Mock<ICanvasBitmapService> canvasBitmapService,
+        Mock<ICanvasHistoryService> historyService,
+        Mock<IImageService> imageService,
+        Mock<IPopupService> popupService,
+        Mock<IToastService> toastService) : IDisposable
+    {
+        public CanvasPageViewModel ViewModel { get; } = viewModel;
+        public Mock<ICanvasSegmentationCoordinator> SegmentationCoordinator { get; } = segmentationCoordinator;
+        public Mock<ICanvasWorkflowCoordinator> WorkflowCoordinator { get; } = workflowCoordinator;
+        public Mock<ICanvasBitmapService> CanvasBitmapService { get; } = canvasBitmapService;
+        public Mock<ICanvasHistoryService> HistoryService { get; } = historyService;
+        public Mock<IImageService> ImageService { get; } = imageService;
+        public Mock<IPopupService> PopupService { get; } = popupService;
+        public Mock<IToastService> ToastService { get; } = toastService;
+
+        public void Dispose()
+        {
+            WeakReferenceMessenger.Default.UnregisterAll(ViewModel);
+            foreach (var action in ViewModel.CanvasActions)
+            {
+                (action as IDisposable)?.Dispose();
+            }
+
+            ViewModel.SourceBitmap?.Dispose();
+            ViewModel.SourceBitmap = null;
+        }
+    }
+
+    private static TestContext CreateViewModel()
     {
         var segmentationCoordinator = new Mock<ICanvasSegmentationCoordinator>();
         var workflowCoordinator = new Mock<ICanvasWorkflowCoordinator>();
@@ -431,7 +534,7 @@ public class CanvasPageViewModelTests
             }
         });
 
-        return (viewModel, segmentationCoordinator, workflowCoordinator, canvasBitmapService, historyService, imageService, popupService, toastService);
+        return new TestContext(viewModel, segmentationCoordinator, workflowCoordinator, canvasBitmapService, historyService, imageService, popupService, toastService);
     }
 
     private static MaskLineViewModel CreateMaskStroke(int order)

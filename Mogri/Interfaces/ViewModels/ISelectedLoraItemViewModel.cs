@@ -30,4 +30,6 @@ public interface ISelectedLoraItemViewModel : IBaseViewModel
     bool IsOutOfSliderRange { get; }
 
     IRelayCommand CommitStrengthTextCommand { get; }
+
+    void InitWith(ILoraViewModel lora);
 }

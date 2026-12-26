@@ -24,9 +24,10 @@ public class CanvasWorkflowCoordinatorTests
 
         fileService
             .Setup(service => service.WriteImageFileToExternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>(), false))
-            .Returns<string, Stream, bool>(async (_, stream, _) =>
+            .Returns<string, Stream, bool>(async (name, stream, _) =>
             {
                 await stream.CopyToAsync(capturedStream);
+                return name;
             });
 
         var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
@@ -370,7 +371,11 @@ public class CanvasWorkflowCoordinatorTests
             .Returns(compositedBitmap.Copy());
         fileService
             .Setup(service => service.WriteImageFileToExternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>(), false))
-            .Returns<string, Stream, bool>(async (_, stream, _) => await stream.CopyToAsync(capturedStream));
+            .Returns<string, Stream, bool>(async (name, stream, _) =>
+            {
+                await stream.CopyToAsync(capturedStream);
+                return name;
+            });
 
         var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
 

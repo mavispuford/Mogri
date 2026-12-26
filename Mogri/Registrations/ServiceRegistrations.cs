@@ -37,6 +37,23 @@ public static class ServiceRegistrations
 #endif
         });
 
+        builder.Services.AddHttpClient(Helpers.BackendConnectionHelper.ConnectionTestHttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() =>
+            {
+#if ANDROID
+                return new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+                };
+#else
+                return new HttpClientHandler
+                {
+                    AllowAutoRedirect = false
+                };
+#endif
+            });
+
         builder.Services.AddSingleton<IBackendConnectionSettingsService, BackendConnectionSettingsService>();
         builder.Services.AddSingleton<IImageGenerationBackend, SdForgeNeoService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyUiService>();

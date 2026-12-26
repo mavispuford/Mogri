@@ -295,4 +295,154 @@ public class BackendConnectionHelperTests
         // Assert
         Assert.Equal(expected, result);
     }
+
+    [Fact]
+    public async Task ProbeConnectionAsync_SubpathBaseUrl_PreservesSubpathAndReturnsSuccess()
+    {
+        // Arrange
+        Uri? capturedUri = null;
+        using var handler = new StubHttpMessageHandler((request, _) =>
+        {
+            capturedUri = request.RequestUri;
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+            };
+            return Task.FromResult(response);
+        });
+        using var client = new HttpClient(handler);
+
+        // Act
+        var result = await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            new Uri("https://example.com/forge"),
+            "sdapi/v1/options",
+            fallbackOn404RelativePath: null,
+            "SD Forge Neo",
+            isComfyCloud: false,
+            TimeSpan.FromSeconds(5),
+            CancellationToken.None);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal("https://example.com/forge/sdapi/v1/options", capturedUri?.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task ProbeConnectionAsync_HtmlResponseOn200_ReturnsFailure()
+    {
+        // Arrange
+        using var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>Login</html>", System.Text.Encoding.UTF8, "text/html")
+            }));
+        using var client = new HttpClient(handler);
+
+        // Act
+        var result = await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            new Uri("https://example.com"),
+            "api/system_stats",
+            "api/object_info",
+            "ComfyUI",
+            isComfyCloud: false,
+            TimeSpan.FromSeconds(5),
+            CancellationToken.None);
+
+        // Assert
+        Assert.False(result.IsSuccess);
+        Assert.Contains("unexpected web page", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProbeConnectionAsync_RedirectResponse_ReturnsFailureWithoutFollowing()
+    {
+        // Arrange
+        using var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found)));
+        using var client = new HttpClient(handler);
+
+        // Act
+        var result = await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            new Uri("https://example.com"),
+            "sdapi/v1/options",
+            fallbackOn404RelativePath: null,
+            "SD Forge Neo",
+            isComfyCloud: false,
+            TimeSpan.FromSeconds(5),
+            CancellationToken.None);
+
+        // Assert
+        Assert.False(result.IsSuccess);
+        Assert.Contains("redirected", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProbeConnectionAsync_Primary404_FallsBackToSecondaryPath()
+    {
+        // Arrange
+        var requestedPaths = new List<string>();
+        using var handler = new StubHttpMessageHandler((request, _) =>
+        {
+            requestedPaths.Add(request.RequestUri?.AbsolutePath ?? string.Empty);
+            var status = request.RequestUri?.AbsolutePath.EndsWith("system_stats", StringComparison.Ordinal) == true
+                ? HttpStatusCode.NotFound
+                : HttpStatusCode.OK;
+            var response = new HttpResponseMessage(status)
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+            };
+            return Task.FromResult(response);
+        });
+        using var client = new HttpClient(handler);
+
+        // Act
+        var result = await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            new Uri("https://example.com/comfy"),
+            "api/system_stats",
+            "api/object_info",
+            "ComfyUI",
+            isComfyCloud: false,
+            TimeSpan.FromSeconds(5),
+            CancellationToken.None);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(["/comfy/api/system_stats", "/comfy/api/object_info"], requestedPaths);
+    }
+
+    [Fact]
+    public async Task ProbeConnectionAsync_TimeoutOnComfyCloud_ReturnsCloudSpecificMessage()
+    {
+        // Arrange
+        using var handler = new StubHttpMessageHandler((_, _) => throw new TaskCanceledException("Timed out"));
+        using var client = new HttpClient(handler);
+
+        // Act
+        var result = await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            new Uri("https://cloud.comfy.org"),
+            "api/system_stats",
+            "api/object_info",
+            "Comfy Cloud",
+            isComfyCloud: true,
+            TimeSpan.FromSeconds(5),
+            CancellationToken.None);
+
+        // Assert
+        Assert.False(result.IsSuccess);
+        Assert.Contains("Comfy Cloud", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("server URL", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            return handler(request, cancellationToken);
+        }
+    }
 }

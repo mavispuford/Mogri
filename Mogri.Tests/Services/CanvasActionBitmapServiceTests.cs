@@ -39,7 +39,7 @@ public class CanvasActionBitmapServiceTests
     }
 
     [Fact]
-    public void CreatePatchMask_WithEmptyActions_ReturnsBlackBackground()
+    public void CreatePatchMask_WithEmptyActions_ReturnsNull()
     {
         // Arrange
         ICanvasActionBitmapService service = CreateService();
@@ -48,8 +48,7 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(Array.Empty<ICanvasRenderAction>(), 2, 1, false);
 
         // Assert
-        Assert.Equal(SKColors.Black, result.GetPixel(0, 0));
-        Assert.Equal(SKColors.Black, result.GetPixel(1, 0));
+        Assert.Null(result);
     }
 
     [Fact]
@@ -67,6 +66,7 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(actions, 1, 1, false);
 
         // Assert
+        Assert.NotNull(result);
         Assert.Equal(SKColors.White, result.GetPixel(0, 0));
     }
 
@@ -90,6 +90,7 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(actions, 2, 1, true);
 
         // Assert
+        Assert.NotNull(result);
         Assert.Equal(SKColors.Black, result.GetPixel(0, 0));
         Assert.Equal(SKColors.White, result.GetPixel(1, 0));
     }
@@ -109,6 +110,7 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(actions, 5, 3, false);
 
         // Assert
+        Assert.NotNull(result);
         Assert.True(result.GetPixel(1, 1).Red > result.GetPixel(3, 1).Red);
     }
 
@@ -126,6 +128,7 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(actions, 20, 20, false);
 
         // Assert
+        Assert.NotNull(result);
         Assert.Equal(SKColors.White, result.GetPixel(10, 10));
         Assert.Equal(SKColors.Black, result.GetPixel(0, 0));
     }
@@ -150,6 +153,7 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(actions, 20, 20, false);
 
         // Assert
+        Assert.NotNull(result);
         Assert.True(result.GetPixel(10, 5).Red > 128);
         Assert.Equal(SKColors.Black, result.GetPixel(10, 2));
     }
@@ -172,8 +176,47 @@ public class CanvasActionBitmapServiceTests
         using var result = service.CreatePatchMask(actions, 4, 2, true);
 
         // Assert
+        Assert.NotNull(result);
         Assert.Equal(SKColors.White, result.GetPixel(2, 1));
         Assert.Equal(SKColors.Black, result.GetPixel(0, 0));
+    }
+
+    [Fact]
+    public void CreatePatchMask_WithUseLastOnlyAndTrailingErase_UsesLastAdditiveMaskMinusErase()
+    {
+        // Arrange
+        ICanvasActionBitmapService service = CreateService();
+        var actions = new ICanvasRenderAction[]
+        {
+            new StrokeMaskAction(true, 2f, new SKPoint(0, 1), new SKPoint(10, 1)),
+            new StrokeMaskAction(false, 2f, new SKPoint(6, 1), new SKPoint(10, 1))
+        };
+
+        // Act
+        using var result = service.CreatePatchMask(actions, 12, 3, true);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.True(result.GetPixel(2, 1).Red > 200);
+        Assert.Equal(0, result.GetPixel(8, 1).Red);
+    }
+
+    [Fact]
+    public void CreatePatchMask_WhenEraseRemovesEntireMask_ReturnsNull()
+    {
+        // Arrange
+        ICanvasActionBitmapService service = CreateService();
+        var actions = new ICanvasRenderAction[]
+        {
+            new StrokeMaskAction(true, 2f, new SKPoint(2, 2)),
+            new StrokeMaskAction(false, 10f, new SKPoint(2, 2))
+        };
+
+        // Act
+        using var result = service.CreatePatchMask(actions, 8, 8, true);
+
+        // Assert
+        Assert.Null(result);
     }
 
     private static ICanvasActionBitmapService CreateService()

@@ -176,4 +176,22 @@ public class ModelTypeHelperTests
         // Assert
         Assert.Equal(expected, result);
     }
+
+    [Theory]
+    [InlineData("flux1-krea-dev.safetensors", ModelType.Flux)]
+    [InlineData("flux/flux1-krea-dev.safetensors", ModelType.Flux)]
+    [InlineData("krea2-turbo.safetensors", ModelType.Krea2Turbo)]
+    [InlineData("krea2-raw.safetensors", ModelType.Krea2Raw)]
+    public void TryInferFromModelIdentity_KreaVariants_DistinguishesFluxKreaFromKrea2(string key, ModelType expected)
+    {
+        // Arrange
+        var displayName = key;
+
+        // Act
+        var matched = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var actual);
+
+        // Assert
+        Assert.True(matched);
+        Assert.Equal(expected, actual);
+    }
 }

@@ -45,10 +45,14 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
     private ObservableCollection<ICanvasHistoryItemViewModel> _checkpointItems = new();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSectionDivider))]
     private bool _hasLayers;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSectionDivider))]
     private bool _hasCheckpoints;
+
+    public bool ShowSectionDivider => HasLayers && HasCheckpoints;
 
     [ObservableProperty]
     private bool _isEmpty = true;

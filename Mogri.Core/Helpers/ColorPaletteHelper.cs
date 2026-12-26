@@ -30,26 +30,23 @@ public static class ColorPaletteHelper
         }
 
         var frequencies = new Dictionary<(byte R, byte G, byte B), int>();
+        var pixels = bitmap.Pixels;
 
-        for (var row = 0; row < bitmap.Height; row++)
+        foreach (var pixel in pixels)
         {
-            for (var col = 0; col < bitmap.Width; col++)
+            if (pixel.Alpha < MinAlphaThreshold)
             {
-                var pixel = bitmap.GetPixel(col, row);
-                if (pixel.Alpha < MinAlphaThreshold)
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var key = (pixel.Red, pixel.Green, pixel.Blue);
-                if (frequencies.TryGetValue(key, out var count))
-                {
-                    frequencies[key] = count + 1;
-                }
-                else
-                {
-                    frequencies[key] = 1;
-                }
+            var key = (pixel.Red, pixel.Green, pixel.Blue);
+            if (frequencies.TryGetValue(key, out var count))
+            {
+                frequencies[key] = count + 1;
+            }
+            else
+            {
+                frequencies[key] = 1;
             }
         }
 
@@ -66,7 +63,9 @@ public static class ColorPaletteHelper
             .Select(entry => toLabColor(entry.Key.R, entry.Key.G, entry.Key.B))
             .ToList();
 
-        var minDeltaE = Math.Max(0.0, initialMinDeltaE);
+        var minDeltaE = double.IsFinite(initialMinDeltaE)
+            ? Math.Max(0.0, initialMinDeltaE)
+            : InitialMinDeltaE;
         List<LabColor> selected = orderedColors;
 
         do

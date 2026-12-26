@@ -36,11 +36,16 @@ public static class MathHelper
 
     public static double ConstrainDimensionValue(double value)
     {
+        if (!double.IsFinite(value))
+        {
+            return Constants.MinimumWidthHeight;
+        }
+
         return double.Clamp(Math.Round(value / Constants.ResolutionValueDivisor) * Constants.ResolutionValueDivisor, Constants.MinimumWidthHeight, Constants.MaximumWidthHeight);
     }
 
     /// <summary>
-    /// Parses a colon-separated aspect ratio string (e.g. "16:9" or "2.39:1") using invariant number formatting.
+    /// Parses a colon-separated aspect ratio string (e.g. "16:9" or "2.39:1") using invariant or current-culture number formatting.
     /// </summary>
     public static bool TryParseAspectRatio(string? input, out double aspectWidth, out double aspectHeight)
     {
@@ -58,10 +63,8 @@ public static class MathHelper
             return false;
         }
 
-        if (!double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedWidth) ||
-            !double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedHeight) ||
-            !double.IsFinite(parsedWidth) ||
-            !double.IsFinite(parsedHeight) ||
+        if (!tryParseAspectComponent(parts[0], out var parsedWidth) ||
+            !tryParseAspectComponent(parts[1], out var parsedHeight) ||
             parsedWidth <= 0 ||
             parsedHeight <= 0)
         {
@@ -70,6 +73,21 @@ public static class MathHelper
 
         aspectWidth = parsedWidth;
         aspectHeight = parsedHeight;
+        return true;
+    }
+
+    private static bool tryParseAspectComponent(string text, out double value)
+    {
+        var trimmed = text.Trim();
+        var parsed = double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                     double.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
+
+        if (!parsed || !double.IsFinite(value))
+        {
+            value = 0;
+            return false;
+        }
+
         return true;
     }
 
@@ -98,7 +116,15 @@ public static class MathHelper
             }
         }
 
-        return $"{aspectWidth.ToString("0.####", CultureInfo.InvariantCulture)}:{aspectHeight.ToString("0.####", CultureInfo.InvariantCulture)}";
+        var formattedWidth = aspectWidth.ToString("0.####", CultureInfo.InvariantCulture);
+        var formattedHeight = aspectHeight.ToString("0.####", CultureInfo.InvariantCulture);
+        if (formattedWidth == "0" || formattedHeight == "0")
+        {
+            formattedWidth = aspectWidth.ToString("0.########", CultureInfo.InvariantCulture);
+            formattedHeight = aspectHeight.ToString("0.########", CultureInfo.InvariantCulture);
+        }
+
+        return $"{formattedWidth}:{formattedHeight}";
     }
 
     /// <summary>

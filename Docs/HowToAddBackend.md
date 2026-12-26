@@ -25,12 +25,21 @@ namespace Mogri.Services
     public class MyNewBackendService : IImageGenerationBackend
     {
         public string Name => "My New Backend"; // Displayed in Settings UI
+        public BackendCapabilities Capabilities => BackendCapabilities.None;
         public bool Initialized { get; private set; }
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
         {
             // Connect to your API
             Initialized = true;
+        }
+
+        public async Task<BackendConnectionTestResult> TestConnectionAsync(
+            BackendConnectionSettings settings,
+            CancellationToken cancellationToken = default)
+        {
+            // Non-mutating connectivity probe using the provided draft settings
+            return BackendConnectionTestResult.Success($"Connected to {Name}.");
         }
 
         // Implement all other required methods...

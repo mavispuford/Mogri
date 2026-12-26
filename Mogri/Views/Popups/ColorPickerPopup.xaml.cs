@@ -34,14 +34,32 @@ public partial class ColorPickerPopup : BasePopup
         layoutSwatchGrid(ImageSwatchesGrid);
     }
 
+    private bool _swatchLayoutPending;
+
     private void onSwatchesGridChildrenChanged(object? sender, ElementEventArgs e)
     {
-        layoutSwatchGrid(SwatchesGrid);
+        scheduleSwatchGridLayout();
     }
 
     private void onImageSwatchesGridChildrenChanged(object? sender, ElementEventArgs e)
     {
-        layoutSwatchGrid(ImageSwatchesGrid);
+        scheduleSwatchGridLayout();
+    }
+
+    private void scheduleSwatchGridLayout()
+    {
+        if (_swatchLayoutPending)
+        {
+            return;
+        }
+
+        _swatchLayoutPending = true;
+        Dispatcher.Dispatch(() =>
+        {
+            _swatchLayoutPending = false;
+            layoutSwatchGrid(SwatchesGrid);
+            layoutSwatchGrid(ImageSwatchesGrid);
+        });
     }
 
     private void layoutSwatchGrid(Grid grid)

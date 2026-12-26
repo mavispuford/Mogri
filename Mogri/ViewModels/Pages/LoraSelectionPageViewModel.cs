@@ -21,9 +21,11 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     private readonly IImageGenerationCoordinator _stableDiffusionService;
     private readonly IPopupService _popupService;
     private readonly IMainThreadService _mainThreadService;
+    private readonly IServiceProvider _serviceProvider;
 
     private List<ILoraViewModel> _allLoras = [];
     private PromptSettings? _settings;
+    private bool _hasLoadedLoras;
 
     [ObservableProperty]
     public partial List<ILoraCatalogItemViewModel> AvailableLoras { get; set; } = [];
@@ -86,11 +88,13 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         IPopupService popupService,
         IMainThreadService mainThreadService,
         INavigationService navigationService,
-        ILoadingCoordinator loadingCoordinator) : base(loadingCoordinator, navigationService)
+        ILoadingCoordinator loadingCoordinator,
+        IServiceProvider serviceProvider) : base(loadingCoordinator, navigationService)
     {
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
         _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
+        _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
     }
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -123,19 +127,25 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
             IsShowAllLorasVisible = capabilities.SupportsLoraMetadata;
 
             _allLoras = await _stableDiffusionService.GetLorasAsync();
+            _hasLoadedLoras = true;
 
             var selectedItems = new List<ISelectedLoraItemViewModel>();
             if (_settings?.Loras?.Any() == true)
             {
-                var matchingLoras = _allLoras
-                    .Where(available => _settings.Loras.Any(saved => saved.Name.Equals(available.Name, StringComparison.Ordinal)))
-                    .ToList();
+                // Preserve the user's configured LoRA order because application order can affect output.
+                var availableByName = _allLoras
+                    .GroupBy(available => available.Name, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
 
-                foreach (var lora in matchingLoras)
+                foreach (var savedLora in _settings.Loras)
                 {
-                    var savedLora = _settings.Loras.First(p => p.Name.Equals(lora.Name, StringComparison.Ordinal));
+                    if (!availableByName.TryGetValue(savedLora.Name, out var lora))
+                    {
+                        continue;
+                    }
+
                     lora.Strength = savedLora.Strength;
-                    selectedItems.Add(new SelectedLoraItemViewModel(lora));
+                    selectedItems.Add(createSelectedLoraItem(lora));
                 }
             }
 
@@ -211,7 +221,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
             .ToHashSet(StringComparer.Ordinal);
 
         AvailableLoras = filteredList
-            .Select(lora => (ILoraCatalogItemViewModel)new LoraCatalogItemViewModel(
+            .Select(lora => createCatalogLoraItem(
                 lora,
                 supportsLoraMetadata: supportsMetadata,
                 showAllLoras: ShowAllLoras,
@@ -260,6 +270,12 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     [RelayCommand]
     private async Task Confirm()
     {
+        if (!_hasLoadedLoras)
+        {
+            await Cancel();
+            return;
+        }
+
         if (SelectedLoras != null && _settings != null)
         {
             var newSettings = _settings.Clone();
@@ -297,7 +313,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         }
         else
         {
-            SelectedLoras.Add(new SelectedLoraItemViewModel(item.Lora));
+            SelectedLoras.Add(createSelectedLoraItem(item.Lora));
             item.IsSelected = true;
         }
 
@@ -358,6 +374,26 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     private void EnableShowAllLoras()
     {
         ShowAllLoras = true;
+    }
+
+    private ISelectedLoraItemViewModel createSelectedLoraItem(ILoraViewModel lora)
+    {
+        var item = _serviceProvider.GetService(typeof(ISelectedLoraItemViewModel)) as ISelectedLoraItemViewModel
+            ?? new SelectedLoraItemViewModel();
+        item.InitWith(lora);
+        return item;
+    }
+
+    private ILoraCatalogItemViewModel createCatalogLoraItem(
+        ILoraViewModel lora,
+        bool supportsLoraMetadata,
+        bool showAllLoras,
+        bool isSelected)
+    {
+        var item = _serviceProvider.GetService(typeof(ILoraCatalogItemViewModel)) as ILoraCatalogItemViewModel
+            ?? new LoraCatalogItemViewModel();
+        item.InitWith(lora, supportsLoraMetadata, showAllLoras, isSelected);
+        return item;
     }
 
     public override bool OnBackButtonPressed()

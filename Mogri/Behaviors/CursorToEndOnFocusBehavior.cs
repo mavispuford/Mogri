@@ -27,6 +27,11 @@ public class CursorToEndOnFocusBehavior : Behavior<Entry>
         // Dispatch so cursor positioning runs after the native tap placement on iOS and Android.
         entry.Dispatcher.Dispatch(() =>
         {
+            if (!entry.IsFocused)
+            {
+                return;
+            }
+
             var length = entry.Text?.Length ?? 0;
             entry.CursorPosition = length;
             entry.SelectionLength = 0;

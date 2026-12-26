@@ -274,9 +274,12 @@
                              CascadeInputTransparent="False"
                              Spacing="10">
             
-            <HorizontalStackLayout x:Name="ContextButtonsLayout"
-                                   HorizontalOptions="Center"
-                                   Spacing="10">
+            <ScrollView Orientation="Horizontal"
+                        HorizontalScrollBarVisibility="Never"
+                        HorizontalOptions="Center">
+                <HorizontalStackLayout x:Name="ContextButtonsLayout"
+                                       HorizontalOptions="Center"
+                                       Spacing="10">
 
                 <Border x:Name="BrushSizeButton"
                         Style="{StaticResource ContextButtonStyle}">
@@ -502,7 +505,8 @@
                         Style="{StaticResource ContextButtonStyle}"
                         Stroke="{StaticResource LivingCoral}"
                         StrokeThickness="1.5"
-                        IsVisible="{Binding IsZoomed}">
+                        IsVisible="{Binding IsZoomed}"
+                        SemanticProperties.Description="Reset zoom">
                     <ContentView>
                         <ContentView.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding ResetZoomCommand}" Tapped="Vibrate_Button_Tapped" />
@@ -529,6 +533,7 @@
                 </Border>
 
             </HorizontalStackLayout>
+            </ScrollView>
 
             <Grid x:Name="SecondaryButtonsLayout">
                 <Border x:Name="ActiveSliderContainer"
@@ -566,7 +571,8 @@
                    TextColor="White"
                    FontFamily="ComfortaaRegular"
                    FontSize="11"
-                   MaxLines="1" />
+                   MaxLines="1"
+                   LineBreakMode="TailTruncation" />
         </Border>
 
         <VerticalStackLayout x:Name="ActionsContainer"

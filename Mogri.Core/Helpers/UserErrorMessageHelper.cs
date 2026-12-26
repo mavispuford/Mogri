@@ -28,6 +28,14 @@ public static partial class UserErrorMessageHelper
         var statusCode = extractHttpStatusCode(chain);
         var rawDetails = buildTechnicalDetails(chain, statusCode);
 
+        if (chain.Any(isOutOfMemoryMessage))
+        {
+            return createMessage(
+                "Server Out of Memory",
+                "The server ran out of memory for this request. Try a smaller resolution or batch size.",
+                rawDetails);
+        }
+
         if (statusCode.HasValue)
         {
             var statusMapped = mapHttpStatusCode(statusCode.Value);
@@ -45,12 +53,12 @@ public static partial class UserErrorMessageHelper
                 rawDetails);
         }
 
-        if (chain.Any(isOutOfMemoryMessage))
+        if (chain.Any(ex => ex is OperationCanceledException oce && oce.CancellationToken.IsCancellationRequested))
         {
             return createMessage(
-                "Server Out of Memory",
-                "The server ran out of memory for this request. Try a smaller resolution or batch size.",
-                rawDetails);
+                "Operation Cancelled",
+                "The operation was cancelled.",
+                null);
         }
 
         if (chain.Any(ex => ex is WebSocketException) ||
@@ -109,6 +117,16 @@ public static partial class UserErrorMessageHelper
 
         if (details != null)
         {
+            if (containsIgnoreCase(details, "OutOfMemory") ||
+                containsIgnoreCase(details, "CUDA out of memory") ||
+                containsIgnoreCase(details, "Allocation on device"))
+            {
+                return createMessage(
+                    "Server Out of Memory",
+                    "The server ran out of memory for this request. Try a smaller resolution or batch size.",
+                    details);
+            }
+
             var statusCode = extractStatusCodeFromText(details);
             if (statusCode.HasValue)
             {
@@ -124,16 +142,6 @@ public static partial class UserErrorMessageHelper
                 return createMessage(
                     "Request Timed Out",
                     "The server took too long to respond. Please try again.",
-                    details);
-            }
-
-            if (containsIgnoreCase(details, "OutOfMemory") ||
-                containsIgnoreCase(details, "CUDA out of memory") ||
-                containsIgnoreCase(details, "Allocation on device"))
-            {
-                return createMessage(
-                    "Server Out of Memory",
-                    "The server ran out of memory for this request. Try a smaller resolution or batch size.",
                     details);
             }
 
@@ -274,7 +282,20 @@ public static partial class UserErrorMessageHelper
 
     private static bool isTimeoutException(Exception ex)
     {
-        return ex is TimeoutException or TaskCanceledException or OperationCanceledException;
+        if (ex is TimeoutException)
+        {
+            return true;
+        }
+
+        if (ex is TaskCanceledException taskCanceledException)
+        {
+            return !taskCanceledException.CancellationToken.IsCancellationRequested ||
+                   taskCanceledException.InnerException is TimeoutException ||
+                   containsIgnoreCase(taskCanceledException.Message, "timeout") ||
+                   containsIgnoreCase(taskCanceledException.Message, "timed out");
+        }
+
+        return false;
     }
 
     private static bool isOutOfMemoryMessage(Exception ex)
@@ -284,11 +305,33 @@ public static partial class UserErrorMessageHelper
                containsIgnoreCase(ex.Message, "Allocation on device");
     }
 
+    private static bool isGenericWrapperMessage(string message)
+    {
+        return string.Equals(message, "ComfyUI API Error", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(message, "SD Forge Neo API Error", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(message, "An error occurred while sending the request.", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string? buildTechnicalDetails(IReadOnlyList<Exception> chain, int? statusCode)
     {
-        var message = chain
+        var messages = chain
             .Select(ex => ex.Message?.Trim())
-            .FirstOrDefault(msg => !string.IsNullOrWhiteSpace(msg));
+            .Where(msg => !string.IsNullOrWhiteSpace(msg))
+            .Cast<string>()
+            .ToList();
+
+        var message = messages.FirstOrDefault();
+
+        if (message != null && isGenericWrapperMessage(message))
+        {
+            var innerMessage = messages
+                .Skip(1)
+                .FirstOrDefault(msg => !string.Equals(msg, message, StringComparison.Ordinal));
+            if (!string.IsNullOrWhiteSpace(innerMessage))
+            {
+                message = $"{message}: {innerMessage}";
+            }
+        }
 
         if (string.IsNullOrWhiteSpace(message))
         {
@@ -303,12 +346,34 @@ public static partial class UserErrorMessageHelper
         return message;
     }
 
+    private static string? sanitizeTechnicalDetails(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var sanitized = UrlUserInfoRegex().Replace(raw, "$1://[redacted]@");
+        sanitized = BearerTokenRegex().Replace(sanitized, "$1[redacted]");
+        sanitized = QuerySecretRegex().Replace(sanitized, "$1[redacted]");
+        sanitized = HeaderSecretRegex().Replace(sanitized, "$1[redacted]");
+
+        const int maxLength = 600;
+        if (sanitized.Length > maxLength)
+        {
+            return sanitized[..maxLength] + "...";
+        }
+
+        return sanitized;
+    }
+
     private static UserErrorMessage createMessage(string title, string message, string? rawDetails)
     {
-        var details = string.IsNullOrWhiteSpace(rawDetails) ||
-                      string.Equals(rawDetails, message, StringComparison.Ordinal)
+        var sanitizedDetails = sanitizeTechnicalDetails(rawDetails);
+        var details = string.IsNullOrWhiteSpace(sanitizedDetails) ||
+                      string.Equals(sanitizedDetails, message, StringComparison.Ordinal)
             ? null
-            : rawDetails;
+            : sanitizedDetails;
 
         return new UserErrorMessage(title, message, details);
     }
@@ -319,6 +384,18 @@ public static partial class UserErrorMessageHelper
                source.Contains(value, StringComparison.OrdinalIgnoreCase);
     }
 
-    [GeneratedRegex(@"\b(?:HTTP(?:/\d(?:\.\d)?)?\s*|status(?:\s+code)?\s*[:=]?\s*|\()(?<code>400|401|403|404|408|422|429|5\d\d)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:(?:\bHTTP(?:/\d(?:\.\d)?)?\s*|\bstatus(?:\s+code)?\s*[:=]?\s*)|(?:^|\s)\()(?<code>400|401|403|404|408|422|429|5\d\d)(?:\b|\))", RegexOptions.IgnoreCase)]
     private static partial Regex HttpStatusCodeRegex();
+
+    [GeneratedRegex(@"\b(https?|wss?)://[^/\s:@]+:[^/\s@]+@", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlUserInfoRegex();
+
+    [GeneratedRegex(@"(\bBearer\s+)[^\s""'<>]+", RegexOptions.IgnoreCase)]
+    private static partial Regex BearerTokenRegex();
+
+    [GeneratedRegex(@"([?&](?:api[_-]?key|token|access[_-]?token|secret)=)[^&\s""'<>]+", RegexOptions.IgnoreCase)]
+    private static partial Regex QuerySecretRegex();
+
+    [GeneratedRegex(@"(\b(?:Authorization|X-API-Key|CF-Access-Client-Secret)\s*:\s*)[^\r\n]+", RegexOptions.IgnoreCase)]
+    private static partial Regex HeaderSecretRegex();
 }

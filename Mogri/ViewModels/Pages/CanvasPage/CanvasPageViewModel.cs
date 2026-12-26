@@ -174,9 +174,6 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     public partial bool ShowActions { get; set; }
 
     [ObservableProperty]
-    public partial bool ShowContextMenu { get; set; } = false;
-
-    [ObservableProperty]
     public partial bool GettingColorPalette { get; set; } = false;
 
     [ObservableProperty]
@@ -361,6 +358,7 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
             if (!_isSyncingSelectedTextStyle && CurrentTool?.Type == ToolType.Text && SelectedTextElement != null && !Equals(SelectedTextElement.Color, value))
             {
                 PushTextSnapshot();
+                _hasCapturedSelectedTextStyleUndo = false;
                 SelectedTextElement.Color = value;
             }
         }
@@ -520,7 +518,6 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
         applyStoredAlphaForTool(value.Type);
         applyStoredNoiseForTool(value.Type);
 
-        ShowContextMenu = value.Type == ToolType.MagicWand;
         OnPropertyChanged(nameof(ShowMagicWandHint));
         OnPropertyChanged(nameof(MagicWandHintText));
         OnPropertyChanged(nameof(HasSelectedText));
@@ -530,7 +527,12 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
 
     partial void OnCurrentAlphaChanged(double value)
     {
-        if (!_isSyncingSelectedTextStyle && CurrentTool?.Type == ToolType.Text && SelectedTextElement != null)
+        if (_isSyncingSelectedTextStyle)
+        {
+            return;
+        }
+
+        if (CurrentTool?.Type == ToolType.Text && SelectedTextElement != null)
         {
             if (!_hasCapturedSelectedTextStyleUndo)
             {
@@ -556,7 +558,12 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
 
     partial void OnCurrentNoiseChanged(double value)
     {
-        if (!_isSyncingSelectedTextStyle && CurrentTool?.Type == ToolType.Text && SelectedTextElement != null)
+        if (_isSyncingSelectedTextStyle)
+        {
+            return;
+        }
+
+        if (CurrentTool?.Type == ToolType.Text && SelectedTextElement != null)
         {
             if (!_hasCapturedSelectedTextStyleUndo)
             {

@@ -378,7 +378,7 @@ public class CanvasSegmentationCoordinatorTests
                 return true;
             });
 
-        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
         var setImageTask = coordinator.SetImageAsync(bitmap);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
@@ -413,7 +413,7 @@ public class CanvasSegmentationCoordinatorTests
                 return true;
             });
 
-        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
         var setImageTask = coordinator.SetImageAsync(bitmap);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
@@ -455,7 +455,7 @@ public class CanvasSegmentationCoordinatorTests
                 return padded;
             });
 
-        var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
 
         // Act
         using var firstResult = (await coordinator.DoSegmentationAsync(new CanvasSegmentationRequest

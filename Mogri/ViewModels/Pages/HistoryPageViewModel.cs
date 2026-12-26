@@ -384,7 +384,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
     private async Task ClearHistory()
     {
         var targetName = IsVaultMode ? "vault" : "history";
-        var result = await _popupService.DisplayAlertAsync("Confirm", $"Are you sure you would like to clear all of your {targetName}?\n\n**This cannot be undone.**", "CLEAR ALL", "Cancel");
+        var result = await _popupService.DisplayAlertAsync("Confirm", $"Are you sure you would like to clear all of your {targetName}?\n\nThis cannot be undone.", "CLEAR ALL", "Cancel");
 
         if (!result)
         {

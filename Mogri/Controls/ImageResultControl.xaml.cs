@@ -35,6 +35,8 @@ public partial class ImageResultControl : ContentView
         set => SetValue(IsLoadingProperty, value);
     }
 
+    private bool _isAnimatingIn;
+
     public ImageResultControl()
     {
         InitializeComponent();
@@ -80,24 +82,28 @@ public partial class ImageResultControl : ContentView
 
     private async Task animateImageInAsync()
     {
-        if (ImageControl.Scale == 0)
+        if (_isAnimatingIn || Source == null || ImageControl.Scale != 0)
+        {
+            return;
+        }
+
+        _isAnimatingIn = true;
+        try
         {
             // Avoid possible animation hitches caused by image loading
             await Task.Delay(300);
 
-            try
+            if (Handler != null)
             {
-                if (Handler != null)
-                {
-                    await ImageControl.ScaleToAsync(1, 250u, Easing.CubicInOut);
-                }
+                await ImageControl.ScaleToAsync(1, 250u, Easing.CubicInOut);
             }
-            finally
+        }
+        finally
+        {
+            _isAnimatingIn = false;
+            if (ImageControl.Scale < 1)
             {
-                if (ImageControl.Scale < 1)
-                {
-                    ImageControl.Scale = 1;
-                }
+                ImageControl.Scale = 1;
             }
         }
     }

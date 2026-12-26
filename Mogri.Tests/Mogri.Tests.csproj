@@ -53,9 +53,21 @@
     <Compile Include="..\Mogri\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" Link="Shared\Interfaces\Coordinators\IGenerationTaskCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\IImageGenerationCoordinator.cs" Link="Shared\Interfaces\Coordinators\IImageGenerationCoordinator.cs" />
     <Compile Include="..\Mogri\Interfaces\Coordinators\ILoadingCoordinator.cs" Link="Shared\Interfaces\Coordinators\ILoadingCoordinator.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IAnimationService.cs" Link="Shared\Interfaces\Services\IAnimationService.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\ICanvasHistoryService.cs" Link="Shared\Interfaces\Services\ICanvasHistoryService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\ICheckpointSettingsService.cs" Link="Shared\Interfaces\Services\ICheckpointSettingsService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IFileService.cs" Link="Shared\Interfaces\Services\IFileService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IHapticsService.cs" Link="Shared\Interfaces\Services\IHapticsService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IHistoryService.cs" Link="Shared\Interfaces\Services\IHistoryService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IImageService.cs" Link="Shared\Interfaces\Services\IImageService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IMainThreadService.cs" Link="Shared\Interfaces\Services\IMainThreadService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\INavigationService.cs" Link="Shared\Interfaces\Services\INavigationService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IPatchService.cs" Link="Shared\Interfaces\Services\IPatchService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IPopupService.cs" Link="Shared\Interfaces\Services\IPopupService.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\IPresetService.cs" Link="Shared\Interfaces\Services\IPresetService.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\IPromptStyleService.cs" Link="Shared\Interfaces\Services\IPromptStyleService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\ISegmentationService.cs" Link="Shared\Interfaces\Services\ISegmentationService.cs" />
+    <Compile Include="..\Mogri\Interfaces\Services\IToastService.cs" Link="Shared\Interfaces\Services\IToastService.cs" />
     <Compile Include="..\Mogri\Models\PromptStyleEntity.cs" Link="Shared\Models\PromptStyleEntity.cs" />
     <Compile Include="..\Mogri\Services\AnimationService.cs" Link="Shared\Services\AnimationService.cs" />
     <Compile Include="..\Mogri\Services\BackendConnectionSettingsService.cs" Link="Shared\Services\BackendConnectionSettingsService.cs" />

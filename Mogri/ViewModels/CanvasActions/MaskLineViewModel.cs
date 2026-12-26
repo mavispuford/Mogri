@@ -1,4 +1,3 @@
-using CommunityToolkit.Maui.Core.Extensions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Mogri.Enums;
 using Mogri.Helpers;

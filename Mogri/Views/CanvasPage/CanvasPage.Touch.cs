@@ -19,6 +19,7 @@ public partial class CanvasPage
     // Multi-touch pinch-zoom/pan state.
     private readonly Dictionary<long, SKPoint> _activeViewportTouches = new();
     private bool _isCanvasPinchPanActive;
+    private bool _pinchTransformUpdatePending;
     private bool _suppressSingleTouchUntilAllReleased;
     private long? _activePrimaryTouchId;
     private SKPoint _pinchStartMidpoint;
@@ -44,7 +45,8 @@ public partial class CanvasPage
         var location = e.Location;
 
         var viewportLocation = toViewportPoint(location);
-        var isTouchEnding = e.ActionType is SKTouchAction.Released or SKTouchAction.Cancelled or SKTouchAction.Exited;
+        var isTouchEnding = e.ActionType is SKTouchAction.Released or SKTouchAction.Cancelled ||
+                            (e.ActionType == SKTouchAction.Exited && !e.InContact);
 
         if (e.ActionType == SKTouchAction.Pressed)
         {
@@ -87,7 +89,7 @@ public partial class CanvasPage
                 beginCanvasPinchPan();
             }
 
-            updateCanvasPinchPan();
+            scheduleCanvasPinchPanUpdate();
             e.Handled = true;
             return;
         }
@@ -107,6 +109,7 @@ public partial class CanvasPage
             if (_isCanvasPinchPanActive)
             {
                 _isCanvasPinchPanActive = false;
+                _pinchTransformUpdatePending = false;
                 if (_activeViewportTouches.Count == 0)
                 {
                     _suppressSingleTouchUntilAllReleased = false;
@@ -237,9 +240,10 @@ public partial class CanvasPage
         }
         else if (isTouchEnding)
         {
-            var shouldCommit = e.ActionType == SKTouchAction.Released;
+            var isPrimaryTouch = _activePrimaryTouchId.HasValue && _activePrimaryTouchId.Value == e.Id;
+            var shouldCommit = e.ActionType == SKTouchAction.Released && isPrimaryTouch;
 
-            if (_currentLine != null)
+            if (_currentLine != null && isPrimaryTouch)
             {
                 if (shouldCommit && CanvasActions != null)
                 {
@@ -255,11 +259,11 @@ public partial class CanvasPage
                 MaskCanvasView.InvalidateSurface();
             }
 
-            if (CurrentTool.Type == ToolType.MagicWand)
+            if (CurrentTool.Type == ToolType.MagicWand && isPrimaryTouch)
             {
-                if (shouldCommit)
+                if (shouldCommit && _segmentationLine != null)
                 {
-                    if (_segmentationLine != null && _segmentationLine.Path.Count > 1)
+                    if (_segmentationLine.Path.Count > 1)
                     {
                         var left = _segmentationLine.Path.Min(p => p.X);
                         var right = _segmentationLine.Path.Max(p => p.X);
@@ -312,7 +316,7 @@ public partial class CanvasPage
             localInGrid,
             MaskGrid.Width,
             MaskGrid.Height,
-            ZoomContainer.CurrentScale,
+            MaskGrid.Scale,
             MaskGrid.TranslationX,
             MaskGrid.TranslationY);
     }
@@ -374,14 +378,37 @@ public partial class CanvasPage
             return;
         }
 
+        ZoomContainer.CancelAnimations();
+
         _pinchStartMidpoint = new SKPoint((first.X + second.X) / 2f, (first.Y + second.Y) / 2f);
         _pinchStartDistance = getPointDistance(first, second);
-        _pinchStartScale = ZoomContainer.CurrentScale;
+        _pinchStartScale = Math.Max(CanvasZoomHelper.MinScale, MaskGrid.Scale);
         _pinchStartTranslationX = MaskGrid.TranslationX;
         _pinchStartTranslationY = MaskGrid.TranslationY;
         _isCanvasPinchPanActive = true;
+        _pinchTransformUpdatePending = false;
         _suppressSingleTouchUntilAllReleased = true;
         _activePrimaryTouchId = null;
+    }
+
+    private void scheduleCanvasPinchPanUpdate()
+    {
+        // Defer transform application until after synchronous multi-pointer events from the same
+        // MotionEvent are converted into viewport coordinates using a single consistent transform snapshot.
+        if (_pinchTransformUpdatePending)
+        {
+            return;
+        }
+
+        _pinchTransformUpdatePending = true;
+        Dispatcher.Dispatch(() =>
+        {
+            _pinchTransformUpdatePending = false;
+            if (_isCanvasPinchPanActive)
+            {
+                updateCanvasPinchPan();
+            }
+        });
     }
 
     private void updateCanvasPinchPan()
@@ -438,6 +465,7 @@ public partial class CanvasPage
     {
         _activeViewportTouches.Clear();
         _isCanvasPinchPanActive = false;
+        _pinchTransformUpdatePending = false;
         _suppressSingleTouchUntilAllReleased = false;
         _activePrimaryTouchId = null;
         clearPreTouchState();

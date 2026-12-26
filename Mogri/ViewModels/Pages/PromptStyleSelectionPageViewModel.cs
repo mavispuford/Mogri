@@ -75,11 +75,11 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
         var entities = await _promptStyleService.GetAllAsync();
         _allPromptStyles = entities.Select(mapEntityToPromptStyleViewModel).ToList();
 
-        AvailablePromptStyles = _allPromptStyles.ToList();
+        applyFilter(FilterText);
 
         if (selectedStyleNames.Count > 0)
         {
-            var matchingStyles = AvailablePromptStyles.Where(style => selectedStyleNames.Contains(style.Name));
+            var matchingStyles = _allPromptStyles.Where(style => selectedStyleNames.Contains(style.Name));
             SelectedPromptStyles = new ObservableCollection<object>(matchingStyles);
         }
         else
@@ -244,6 +244,11 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
     }
 
     partial void OnFilterTextChanged(string value)
+    {
+        applyFilter(value);
+    }
+
+    private void applyFilter(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

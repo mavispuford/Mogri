@@ -77,16 +77,7 @@ public class ColorPaletteHelperTests
     public void ExtractPalette_RichMultiColorImage_CapsAtTargetNumber(int targetCount)
     {
         // Arrange
-        using var bitmap = new SKBitmap(64, 64);
-        for (var y = 0; y < bitmap.Height; y++)
-        {
-            for (var x = 0; x < bitmap.Width; x++)
-            {
-                var hue = x / (float)(bitmap.Width - 1) * 360f;
-                var lightness = 20f + y / (float)(bitmap.Height - 1) * 65f;
-                bitmap.SetPixel(x, y, SKColor.FromHsl(hue, 85f, lightness));
-            }
-        }
+        using var bitmap = CreateGradientBitmap(64, 64);
 
         // Act
         var palette = ColorPaletteHelper.ExtractPalette(bitmap, targetCount);
@@ -111,6 +102,22 @@ public class ColorPaletteHelperTests
         // Assert
         var onlyColor = Assert.Single(palette);
         Assert.Equal(new SKColor(255, 180, 0), onlyColor);
+    }
+
+    private static SKBitmap CreateGradientBitmap(int width, int height)
+    {
+        var bitmap = new SKBitmap(width, height);
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var hue = x / (float)(width - 1) * 360f;
+                var lightness = 20f + y / (float)(height - 1) * 65f;
+                bitmap.SetPixel(x, y, SKColor.FromHsl(hue, 85f, lightness));
+            }
+        }
+
+        return bitmap;
     }
 
     private static void FillRect(SKBitmap bitmap, int startX, int startY, int width, int height, SKColor color)

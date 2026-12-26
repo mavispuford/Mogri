@@ -12,9 +12,10 @@
             HorizontalOptions="Fill"
             VerticalOptions="Center"
             MaximumWidthRequest="460"
+            MaximumHeightRequest="620"
             Margin="16,24"
             Padding="16">
-        <Grid RowDefinitions="Auto, Auto, Auto" RowSpacing="12">
+        <Grid RowDefinitions="Auto, *, Auto" RowSpacing="12">
 
             <!-- Header -->
             <Grid Grid.Row="0" ColumnDefinitions="*, 44" ColumnSpacing="8">
@@ -59,7 +60,8 @@
                                 <Border.Triggers>
                                     <DataTrigger TargetType="Border" Binding="{Binding IsDefault}" Value="True">
                                         <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
-                                        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource Primary050}}" />
+                                        <Setter Property="StrokeThickness" Value="2" />
+                                        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource CadetDark}}" />
                                     </DataTrigger>
                                 </Border.Triggers>
                                 <Border.GestureRecognizers>

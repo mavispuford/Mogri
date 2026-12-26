@@ -174,7 +174,8 @@
 
                                         <Entry Grid.Column="2"
                                                Text="{Binding StrengthText, Mode=TwoWay}"
-                                               Keyboard="Numeric"
+                                               Keyboard="Default"
+                                               ReturnCommand="{Binding CommitStrengthTextCommand}"
                                                FontSize="16"
                                                HorizontalTextAlignment="End"
                                                VerticalOptions="Center">
@@ -186,8 +187,8 @@
                                         </Entry>
                                     </Grid>
 
-                                    <Slider Minimum="{Binding SliderMinimum}"
-                                            Maximum="{Binding SliderMaximum}"
+                                    <Slider Minimum="0"
+                                            Maximum="2"
                                             Value="{Binding SliderStrength, Mode=TwoWay}"
                                             HeightRequest="44" />
 

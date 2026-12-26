@@ -15,13 +15,13 @@ public partial class SelectedLoraItemViewModel : BaseViewModel, ISelectedLoraIte
     private bool _isSyncingStrength;
     private double _lastProgrammaticSliderStrength;
 
-    public ILoraViewModel Lora { get; }
+    public ILoraViewModel Lora { get; private set; } = null!;
 
     public string Name => Lora.Name;
 
-    public string Title { get; }
+    public string Title { get; private set; } = string.Empty;
 
-    public string? FolderSubtitle { get; }
+    public string? FolderSubtitle { get; private set; }
 
     public bool HasFolderSubtitle => !string.IsNullOrWhiteSpace(FolderSubtitle);
 
@@ -41,7 +41,16 @@ public partial class SelectedLoraItemViewModel : BaseViewModel, ISelectedLoraIte
     [ObservableProperty]
     public partial bool IsOutOfSliderRange { get; set; }
 
+    public SelectedLoraItemViewModel()
+    {
+    }
+
     public SelectedLoraItemViewModel(ILoraViewModel lora)
+    {
+        InitWith(lora);
+    }
+
+    public void InitWith(ILoraViewModel lora)
     {
         Lora = lora ?? throw new ArgumentNullException(nameof(lora));
 
@@ -49,6 +58,11 @@ public partial class SelectedLoraItemViewModel : BaseViewModel, ISelectedLoraIte
         var (title, subtitle) = SearchableOptionHelper.SplitDisplayPath(displaySource);
         Title = string.IsNullOrWhiteSpace(title) ? lora.Name : title;
         FolderSubtitle = subtitle;
+        OnPropertyChanged(nameof(Lora));
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(FolderSubtitle));
+        OnPropertyChanged(nameof(HasFolderSubtitle));
 
         _isSyncingStrength = true;
         try

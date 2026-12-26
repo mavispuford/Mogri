@@ -85,11 +85,11 @@
                             </Entry>
                         </Grid>
 
-                        <Grid ColumnDefinitions="40, *, 40" ColumnSpacing="4">
+                        <Grid ColumnDefinitions="44, *, 44" ColumnSpacing="4">
                             <ImageButton Grid.Column="0"
-                                         WidthRequest="40"
+                                         WidthRequest="44"
                                          HeightRequest="44"
-                                         Padding="8"
+                                         Padding="10"
                                          BackgroundColor="Transparent"
                                          IsEnabled="{Binding CanDecrementStrength}"
                                          Command="{Binding DecrementStrengthCommand}"
@@ -116,9 +116,9 @@
                                     VerticalOptions="Center" />
 
                             <ImageButton Grid.Column="2"
-                                         WidthRequest="40"
+                                         WidthRequest="44"
                                          HeightRequest="44"
-                                         Padding="8"
+                                         Padding="10"
                                          BackgroundColor="Transparent"
                                          IsEnabled="{Binding CanIncrementStrength}"
                                          Command="{Binding IncrementStrengthCommand}"
@@ -172,7 +172,7 @@
                             </ImageButton>
                         </Grid>
 
-                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource White}}"
+                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource Cadet}}"
                                 StrokeShape="RoundRectangle 10"
                                 Stroke="Transparent"
                                 StrokeThickness="0"
@@ -192,7 +192,7 @@
                                        HorizontalTextAlignment="Center"
                                        VerticalTextAlignment="Center"
                                        Padding="20"
-                                       TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource LivingCoral}}"
+                                       TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}"
                                        FontAttributes="Bold"
                                        IsVisible="{Binding InitImageSource, Converter={StaticResource IsNullConverter}}" />
 
@@ -257,7 +257,7 @@
                             </ImageButton>
                         </Grid>
 
-                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource White}}"
+                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource Cadet}}"
                                 StrokeShape="RoundRectangle 10"
                                 Stroke="Transparent"
                                 StrokeThickness="0"
@@ -277,7 +277,7 @@
                                        HorizontalTextAlignment="Center"
                                        VerticalTextAlignment="Center"
                                        Padding="20"
-                                       TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource LivingCoral}}"
+                                       TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}"
                                        FontAttributes="Bold"
                                        IsVisible="{Binding MaskImageSource, Converter={StaticResource IsNullConverter}}" />
 

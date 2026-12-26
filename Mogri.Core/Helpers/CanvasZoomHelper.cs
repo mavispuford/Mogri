@@ -49,7 +49,7 @@ public static class CanvasZoomHelper
         var scaleRatio = startDistance > 1f ? currentDistance / startDistance : 1f;
         var newScale = Math.Clamp(safeStartScale * scaleRatio, MinScale, maxScale);
 
-        if (newScale <= 1.001)
+        if (newScale <= ZoomedThreshold)
         {
             return (MinScale, 0d, 0d);
         }

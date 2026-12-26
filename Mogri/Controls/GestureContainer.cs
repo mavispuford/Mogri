@@ -480,12 +480,19 @@ public class GestureContainer : ContentView
         Content.TranslationY = Math.Clamp(Content.TranslationY, -maxTranslationY, maxTranslationY);
     }
 
+    public void CancelAnimations()
+    {
+        cancelTranslationAnimations();
+    }
+
     private void cancelTranslationAnimations()
     {
         if (Content == null)
         {
             return;
         }
+
+        Content.CancelAnimations();
 
         if (Content.AnimationIsRunning("TranslationAnimationX"))
         {

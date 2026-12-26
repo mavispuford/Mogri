@@ -1,3 +1,4 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
@@ -21,6 +22,9 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     private readonly ICheckpointSettingsService _checkpointSettingsService;
 
     private PromptSettings _settings = new();
+    private ModelType _initialModelType;
+    private string? _initialVae;
+    private string? _initialTextEncoder;
     private bool _isInitializing;
     private bool _isSyncingModelType;
     private bool _isSyncingBatch;
@@ -60,6 +64,12 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
     [ObservableProperty]
     public partial string? BatchSize { get; set; }
+
+    [ObservableProperty]
+    public partial double BatchCountSliderValue { get; set; } = 1;
+
+    [ObservableProperty]
+    public partial double BatchSizeSliderValue { get; set; } = 1;
 
     [ObservableProperty]
     public partial string? Steps { get; set; }
@@ -106,9 +116,19 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     [NotifyPropertyChangedFor(nameof(HasSelectedModel))]
     public partial IModelViewModel? Model { get; set; }
 
-    public string SelectedModelDisplayText => Model == null
-        ? "Select a model"
-        : SearchableOptionHelper.SplitDisplayPath(Model.DisplayName).Title;
+    public string SelectedModelDisplayText
+    {
+        get
+        {
+            if (Model == null)
+            {
+                return "Select a model";
+            }
+
+            var title = SearchableOptionHelper.SplitDisplayPath(Model.DisplayName).Title;
+            return string.IsNullOrWhiteSpace(title) ? Model.Key : title;
+        }
+    }
 
     public string? SelectedModelFolderText => Model == null
         ? null
@@ -467,12 +487,16 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             if (IsBatchCountVisible)
             {
                 BatchCount = rounded.ToString();
+                BatchCountSliderValue = rounded;
                 BatchSize = "1";
+                BatchSizeSliderValue = 1;
             }
             else
             {
                 BatchCount = "1";
+                BatchCountSliderValue = 1;
                 BatchSize = rounded.ToString();
+                BatchSizeSliderValue = rounded;
             }
 
             updateBatchLabels();
@@ -481,6 +505,28 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         {
             _isSyncingBatch = false;
         }
+    }
+
+    partial void OnBatchCountSliderValueChanged(double value)
+    {
+        if (_isInitializing || _isSyncingBatch)
+        {
+            return;
+        }
+
+        var rounded = Math.Clamp((int)Math.Round(value), 1, 9);
+        BatchCount = rounded.ToString();
+    }
+
+    partial void OnBatchSizeSliderValueChanged(double value)
+    {
+        if (_isInitializing || _isSyncingBatch)
+        {
+            return;
+        }
+
+        var rounded = Math.Clamp((int)Math.Round(value), 1, 9);
+        BatchSize = rounded.ToString();
     }
 
     partial void OnBatchCountChanged(string? value)
@@ -581,7 +627,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             var upscalers = await _stableDiffusionService.GetUpscalersAsync();
             AvailableUpscalerValues = upscalers.Select(u => u.Name).ToList();
 
-            var models = await _stableDiffusionService.GetModelsAsync();
+            var models = (await _stableDiffusionService.GetModelsAsync()).ToList();
             if (_settings.Model != null &&
                 !models.Any(model => ModelIdentityHelper.AreEquivalent(
                     model.DisplayName,
@@ -645,24 +691,25 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         _isInitializing = true;
         try
         {
-            CfgScale = defaultSettings.GuidanceScale.ToString();
-            DistilledCfgScale = profile.DefaultDistilledCfg?.ToString();
+            CfgScale = profile.DefaultCfg.ToString(CultureInfo.InvariantCulture);
+            DistilledCfgScale = profile.DefaultDistilledCfg?.ToString(CultureInfo.InvariantCulture);
             EnableUpscaling = defaultSettings.EnableUpscaling;
-            Height = defaultSettings.Height.ToString();
-            BatchCount = defaultSettings.BatchCount.ToString();
-            BatchSize = defaultSettings.BatchSize.ToString();
+            Height = profile.DefaultHeight.ToString(CultureInfo.InvariantCulture);
+            BatchCount = defaultSettings.BatchCount.ToString(CultureInfo.InvariantCulture);
+            BatchSize = defaultSettings.BatchSize.ToString(CultureInfo.InvariantCulture);
+            BatchCountSliderValue = defaultSettings.BatchCount;
+            BatchSizeSliderValue = defaultSettings.BatchSize;
             EnableTiling = defaultSettings.EnableTiling;
-            Model = defaultSettings.Model;
-            Sampler = defaultSettings.Sampler;
-            Scheduler = defaultSettings.Scheduler;
+            Sampler = profile.DefaultSampler;
+            Scheduler = profile.DefaultScheduler;
             Vae = resolveVae(profile.DefaultVae);
             TextEncoder = resolveTextEncoder(profile.DefaultTextEncoder, SelectedModelType);
             Seed = formatSeedForDisplay(defaultSettings.Seed);
-            Steps = defaultSettings.Steps.ToString();
+            Steps = profile.DefaultSteps.ToString(CultureInfo.InvariantCulture);
             Upscaler = defaultSettings.Upscaler;
-            UpscaleLevel = defaultSettings.UpscaleLevel.ToString();
-            UpscaleSteps = defaultSettings.UpscaleSteps.ToString();
-            Width = defaultSettings.Width.ToString();
+            UpscaleLevel = defaultSettings.UpscaleLevel.ToString(CultureInfo.InvariantCulture);
+            UpscaleSteps = defaultSettings.UpscaleSteps.ToString(CultureInfo.InvariantCulture);
+            Width = profile.DefaultWidth.ToString(CultureInfo.InvariantCulture);
         }
         finally
         {
@@ -689,6 +736,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         {
             mapPropertiesToSettings();
 
+            var shouldPersistModelResources = true;
             if (CurrentCapabilities.ReloadsGlobalCheckpointOnModelChange)
             {
                 var currentModel = await _stableDiffusionService.GetSelectedModelAsync();
@@ -709,11 +757,15 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
                 if (!modelChangeResult)
                 {
+                    shouldPersistModelResources = false;
                     _settings.Model = currentModel;
+                    _settings.ModelType = _initialModelType;
+                    _settings.Vae = _initialVae;
+                    _settings.TextEncoder = _initialTextEncoder;
                 }
             }
 
-            if (_settings.Model != null)
+            if (_settings.Model != null && shouldPersistModelResources)
             {
                 if (usesAuxiliaryModelResources(_settings.ModelType) && !string.IsNullOrEmpty(_settings.Vae))
                 {
@@ -896,6 +948,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             { NavigationParams.Width, Width ?? "512" },
             { NavigationParams.Height, Height ?? "512" },
             { NavigationParams.InitImgString, initImgString ?? string.Empty },
+            { NavigationParams.SourceImgString, _settings.InitImage ?? string.Empty },
             { NavigationParams.ModelType, SelectedModelType }
         };
 
@@ -920,16 +973,23 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     [RelayCommand]
     private async Task SavePreset()
     {
-        var name = await _popupService.DisplayPromptAsync("Save Preset", "Enter a name for this preset:");
-        if (string.IsNullOrWhiteSpace(name))
+        try
         {
-            return;
-        }
+            var name = await _popupService.DisplayPromptAsync("Save Preset", "Enter a name for this preset:");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return;
+            }
 
-        mapPropertiesToSettings();
-        await _presetService.SavePresetAsync(name, _settings);
-        AvailablePresets = await _presetService.GetPresetsAsync();
-        await _popupService.DisplayAlertAsync("Success", "Preset saved successfully.", "OK");
+            mapPropertiesToSettings();
+            await _presetService.SavePresetAsync(name, _settings);
+            AvailablePresets = await _presetService.GetPresetsAsync();
+            await _popupService.DisplayAlertAsync("Success", "Preset saved successfully.", "OK");
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to save preset. Please try again.");
+        }
     }
 
     [RelayCommand]
@@ -941,57 +1001,70 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             return;
         }
 
-        var presets = AvailablePresets.ToArray();
-        var name = await _popupService.DisplayActionSheetAsync("Load Preset", "Cancel", null, presets);
-        if (string.IsNullOrEmpty(name) || name == "Cancel")
+        try
         {
-            return;
+            var presets = AvailablePresets.ToArray();
+            var name = await _popupService.DisplayActionSheetAsync("Load Preset", "Cancel", null, presets);
+            if (string.IsNullOrEmpty(name) || name == "Cancel")
+            {
+                return;
+            }
+
+            var settings = await _presetService.LoadPresetAsync(name);
+            if (settings != null && _settings != null)
+            {
+                var currentPrompt = _settings.Prompt;
+                var currentNegativePrompt = _settings.NegativePrompt;
+                var currentPromptStyles = _settings.PromptStyles;
+                var currentLoras = _settings.Loras;
+
+                var currentInitImage = _settings.InitImage;
+                var currentInitImageThumbnail = _settings.InitImageThumbnail;
+                var currentMask = _settings.Mask;
+
+                _settings = settings;
+
+                if (!string.IsNullOrEmpty(currentPrompt))
+                {
+                    _settings.Prompt = currentPrompt;
+                }
+
+                if (!string.IsNullOrEmpty(currentNegativePrompt))
+                {
+                    _settings.NegativePrompt = currentNegativePrompt;
+                }
+
+                if (currentPromptStyles.Any())
+                {
+                    _settings.PromptStyles = currentPromptStyles;
+                }
+
+                if (currentLoras.Any())
+                {
+                    _settings.Loras = currentLoras;
+                }
+
+                if (!string.IsNullOrEmpty(currentInitImage))
+                {
+                    _settings.InitImage = currentInitImage;
+                }
+
+                if (!string.IsNullOrEmpty(currentInitImageThumbnail))
+                {
+                    _settings.InitImageThumbnail = currentInitImageThumbnail;
+                }
+
+                if (!string.IsNullOrEmpty(currentMask))
+                {
+                    _settings.Mask = currentMask;
+                }
+
+                mapSettingsToProperties();
+            }
         }
-
-        var settings = await _presetService.LoadPresetAsync(name);
-        if (settings != null && _settings != null)
+        catch (Exception ex)
         {
-            var currentPrompt = _settings.Prompt;
-            var currentNegativePrompt = _settings.NegativePrompt;
-            var currentPromptStyles = _settings.PromptStyles;
-            var currentLoras = _settings.Loras;
-
-            var currentInitImage = _settings.InitImage;
-            var currentMask = _settings.Mask;
-
-            _settings = settings;
-
-            if (!string.IsNullOrEmpty(currentPrompt))
-            {
-                _settings.Prompt = currentPrompt;
-            }
-
-            if (!string.IsNullOrEmpty(currentNegativePrompt))
-            {
-                _settings.NegativePrompt = currentNegativePrompt;
-            }
-
-            if (currentPromptStyles.Any())
-            {
-                _settings.PromptStyles = currentPromptStyles;
-            }
-
-            if (currentLoras.Any())
-            {
-                _settings.Loras = currentLoras;
-            }
-
-            if (!string.IsNullOrEmpty(currentInitImage))
-            {
-                _settings.InitImage = currentInitImage;
-            }
-
-            if (!string.IsNullOrEmpty(currentMask))
-            {
-                _settings.Mask = currentMask;
-            }
-
-            mapSettingsToProperties();
+            await _popupService.DisplayErrorAsync(ex, "Failed to load preset. Please try again.");
         }
     }
 
@@ -1037,12 +1110,18 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         _isInitializing = true;
         try
         {
-            CfgScale = _settings.GuidanceScale.ToString();
-            DistilledCfgScale = _settings.DistilledCfgScale?.ToString();
+            _initialModelType = _settings.ModelType;
+            _initialVae = _settings.Vae;
+            _initialTextEncoder = _settings.TextEncoder;
+
+            CfgScale = _settings.GuidanceScale.ToString(CultureInfo.InvariantCulture);
+            DistilledCfgScale = _settings.DistilledCfgScale?.ToString(CultureInfo.InvariantCulture);
             EnableUpscaling = _settings.EnableUpscaling;
-            Height = _settings.Height.ToString();
-            BatchCount = _settings.BatchCount.ToString();
-            BatchSize = _settings.BatchSize.ToString();
+            Height = _settings.Height.ToString(CultureInfo.InvariantCulture);
+            BatchCount = _settings.BatchCount.ToString(CultureInfo.InvariantCulture);
+            BatchSize = _settings.BatchSize.ToString(CultureInfo.InvariantCulture);
+            BatchCountSliderValue = Math.Clamp(_settings.BatchCount, 1, 9);
+            BatchSizeSliderValue = Math.Clamp(_settings.BatchSize, 1, 9);
             EnableTiling = _settings.EnableTiling;
             Model = _settings.Model != null
                 ? AvailableModelValues?.FirstOrDefault(m => ModelIdentityHelper.AreEquivalent(
@@ -1101,8 +1180,10 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             Steps = _settings.Steps.ToString();
             Upscaler = _settings.Upscaler;
             UpscaleLevel = _settings.UpscaleLevel == 0 ? "2" : _settings.UpscaleLevel.ToString();
-            UpscaleSteps = _settings.UpscaleSteps.ToString();
-            Width = _settings.Width.ToString();
+            UpscaleSteps = _settings.UpscaleSteps <= 0
+                ? new PromptSettings().UpscaleSteps.ToString()
+                : _settings.UpscaleSteps.ToString();
+            Width = _settings.Width.ToString(CultureInfo.InvariantCulture);
 
             updateDerivedState();
         }
@@ -1114,21 +1195,21 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
     private void mapPropertiesToSettings()
     {
-        if (double.TryParse(CfgScale, out var pCfgScale) ||
-            double.TryParse(CfgScalePlaceholder, out pCfgScale))
+        if (tryParseDouble(CfgScale, out var pCfgScale) ||
+            tryParseDouble(CfgScalePlaceholder, out pCfgScale))
         {
             _settings.GuidanceScale = pCfgScale;
         }
 
-        if (double.TryParse(DistilledCfgScale, out var pDistilledCfgScale) ||
-            double.TryParse(DistilledCfgScalePlaceholder, out pDistilledCfgScale))
+        if (tryParseDouble(DistilledCfgScale, out var pDistilledCfgScale) ||
+            tryParseDouble(DistilledCfgScalePlaceholder, out pDistilledCfgScale))
         {
             _settings.DistilledCfgScale = pDistilledCfgScale;
         }
 
         _settings.EnableUpscaling = EnableUpscaling;
 
-        if (double.TryParse(Height, out var pHeight))
+        if (tryParseDouble(Height, out var pHeight))
         {
             _settings.Height = pHeight;
         }
@@ -1152,7 +1233,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
         _settings.Sampler = Sampler ?? "Euler a";
 
-        _settings.Seed = long.TryParse(Seed, out var pSeed) ? pSeed : -1;
+        _settings.Seed = long.TryParse(Seed, out var pSeed) && pSeed >= 0 ? pSeed : -1;
 
         if (int.TryParse(Steps, out var pSteps) ||
             int.TryParse(StepsPlaceholder, out pSteps))
@@ -1172,7 +1253,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             _settings.UpscaleSteps = pUpscaleSteps;
         }
 
-        if (double.TryParse(Width, out var pWidth))
+        if (tryParseDouble(Width, out var pWidth))
         {
             _settings.Width = pWidth;
         }
@@ -1184,6 +1265,10 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         {
             _settings.Vae = Vae;
             _settings.TextEncoder = TextEncoder;
+            if (_settings.ModelType != ModelType.Flux)
+            {
+                _settings.TextEncoderSecondary = null;
+            }
         }
         else
         {
@@ -1195,9 +1280,14 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
     private void updateDerivedState()
     {
+        var profile = GenerationProfile.GetDefault(SelectedModelType);
+        StepsPlaceholder = profile.DefaultSteps.ToString(CultureInfo.InvariantCulture);
+        CfgScalePlaceholder = profile.DefaultCfg.ToString(CultureInfo.InvariantCulture);
+        DistilledCfgScalePlaceholder = profile.DefaultDistilledCfg?.ToString(CultureInfo.InvariantCulture);
+
         updateResourceVisibility(SelectedModelType);
         IsDistilledCfgScaleVisible = CurrentCapabilities.SupportsDistilledCfgScale &&
-            GenerationProfile.GetDefault(SelectedModelType).DefaultDistilledCfg.HasValue;
+            profile.DefaultDistilledCfg.HasValue;
         DistilledCfgScaleLabel = ModelTypeHelper.GetDistilledCfgLabel(SelectedModelType, CurrentCapabilities);
         IsSeamlessVisible = CurrentCapabilities.SupportsSeamless && SelectedModelType == ModelType.SDXL;
 
@@ -1231,6 +1321,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             var effectiveBatchSize = IsBatchSizeVisible ? batchSize : 1;
             var total = effectiveBatchCount * effectiveBatchSize;
 
+            BatchCountSliderValue = batchCount;
+            BatchSizeSliderValue = batchSize;
             ImagesCount = Math.Clamp(total, 1, 9);
             ImagesSummaryText = ModelTypeHelper.FormatImagesSummary(batchCount, batchSize, IsBatchCountVisible, IsBatchSizeVisible);
             AdvancedBatchSummary = total == 1
@@ -1371,6 +1463,27 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     private static int parseClampedBatchValue(string? value)
     {
         return int.TryParse(value, out var parsed) ? Math.Clamp(parsed, 1, 9) : 1;
+    }
+
+    private static bool tryParseDouble(string? text, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        var parsed = double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                     double.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
+
+        if (!parsed || !double.IsFinite(value))
+        {
+            value = 0;
+            return false;
+        }
+
+        return true;
     }
 
     private static bool tryGetPreference(string key, string defaultValue, out string value)

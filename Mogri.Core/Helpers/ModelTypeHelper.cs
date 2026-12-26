@@ -49,13 +49,16 @@ public static partial class ModelTypeHelper
             return false;
         }
 
-        if (ContainsAny(identity, "zimage", "z_image", "z-image"))
+        if (containsAny(identity, "zimage", "z_image", "z-image"))
         {
             modelType = ModelType.ZImageTurbo;
             return true;
         }
 
-        if (identity.Contains("krea", StringComparison.OrdinalIgnoreCase))
+        var isExplicitKrea2 = containsAny(identity, "krea2", "krea_2", "krea-2", "krea 2");
+        if (isExplicitKrea2 ||
+            (identity.Contains("krea", StringComparison.OrdinalIgnoreCase) &&
+             !identity.Contains("flux", StringComparison.OrdinalIgnoreCase)))
         {
             modelType = identity.Contains("raw", StringComparison.OrdinalIgnoreCase)
                 ? ModelType.Krea2Raw
@@ -69,13 +72,13 @@ public static partial class ModelTypeHelper
             return true;
         }
 
-        if (ContainsAny(identity, "sd15", "sd1.5", "sd_15", "sd-15", "sd_1.5", "sd-1.5", "v1-5", "v1_5"))
+        if (containsAny(identity, "sd15", "sd1.5", "sd_15", "sd-15", "sd_1.5", "sd-1.5", "v1-5", "v1_5"))
         {
             modelType = ModelType.SD15;
             return true;
         }
 
-        if (ContainsAny(identity, "sdxl", "sd_xl", "sd-xl", "pony", "illustrious", "noobai") ||
+        if (containsAny(identity, "sdxl", "sd_xl", "sd-xl", "pony", "illustrious", "noobai") ||
             SdxlTokenRegex().IsMatch(identity))
         {
             modelType = ModelType.SDXL;
@@ -190,7 +193,7 @@ public static partial class ModelTypeHelper
             : total.ToString();
     }
 
-    private static bool ContainsAny(string value, params string[] candidates)
+    private static bool containsAny(string value, params string[] candidates)
     {
         return candidates.Any(candidate => value.Contains(candidate, StringComparison.OrdinalIgnoreCase));
     }

@@ -177,7 +177,7 @@ public class AndroidGenerationTaskCoordinator : IGenerationTaskCoordinator
                 }
             }
         }
-        catch (System.OperationCanceledException)
+        catch (System.OperationCanceledException) when (cts.IsCancellationRequested)
         {
             wasCancelled = true;
             result.Success = false;

@@ -209,6 +209,40 @@ public class GenerationTaskCoordinatorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task StartAsync_WhenHttpTimeoutOccurs_ReportsTimedOutErrorInsteadOfCancelled(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var generationCoordinator = new Mock<IImageGenerationCoordinator>();
+        generationCoordinator
+            .Setup(c => c.SubmitImageRequestAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Returns(ThrowTimeoutAsync());
+        var coordinator = CreateCoordinator(useIosCoordinator, generationCoordinator.Object, savedFiles);
+        var request = CreateRequest(seed: 1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("Request Timed Out", result.ErrorTitle);
+        Assert.NotEqual("Generation cancelled.", result.ErrorMessage);
+    }
+
+    private static async IAsyncEnumerable<ApiResponse> ThrowTimeoutAsync()
+    {
+        await Task.Yield();
+        throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task StartAsync_WhenBackendReturnsAllSeeds_UsesExactReturnedSeeds(bool useIosCoordinator)
     {
         // Arrange

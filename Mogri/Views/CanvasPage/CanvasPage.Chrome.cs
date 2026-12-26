@@ -322,6 +322,19 @@ public partial class CanvasPage
 
     private void OnCurrentToolChanged()
     {
+        if (_currentLine != null)
+        {
+            _currentLine.Dispose();
+            _currentLine = null;
+            MaskCanvasView.InvalidateSurface();
+        }
+
+        if (_segmentationLine != null)
+        {
+            _segmentationLine.Dispose();
+            _segmentationLine = null;
+        }
+
         resetCanvasMultiTouchState();
 
         if (CurrentTool?.ContextButtons == null)

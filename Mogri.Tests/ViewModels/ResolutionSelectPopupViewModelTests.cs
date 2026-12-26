@@ -272,23 +272,29 @@ public class ResolutionSelectPopupViewModelTests
             { NavigationParams.ModelType, ModelType.SDXL }
         });
 
-        await viewModel.OnAppearingAsync();
-        Assert.True(viewModel.HasSourceImageAspectRatio);
+        try
+        {
+            await viewModel.OnAppearingAsync();
+            Assert.True(viewModel.HasSourceImageAspectRatio);
 
-        viewModel.SelectAspectRatioPresetCommand.Execute("16:9");
-        Assert.Equal("16:9", viewModel.SelectedPresetRatio);
+            viewModel.SelectAspectRatioPresetCommand.Execute("16:9");
+            Assert.Equal("16:9", viewModel.SelectedPresetRatio);
 
-        // Act
-        viewModel.MatchSourceImageAspectRatioCommand.Execute(null);
+            // Act
+            viewModel.MatchSourceImageAspectRatioCommand.Execute(null);
 
-        // Assert
-        Assert.Equal("195:422", viewModel.AspectRatioString);
-        Assert.Equal(1170d / 2532d, viewModel.AspectRatioDouble, 6);
-        Assert.Null(viewModel.SelectedPresetRatio);
-        Assert.Equal(0, viewModel.Width % Constants.ResolutionValueDivisor);
-        Assert.Equal(0, viewModel.Height % Constants.ResolutionValueDivisor);
+            // Assert
+            Assert.Equal("195:422", viewModel.AspectRatioString);
+            Assert.Equal(1170d / 2532d, viewModel.AspectRatioDouble, 6);
+            Assert.Null(viewModel.SelectedPresetRatio);
+            Assert.Equal(0, viewModel.Width % Constants.ResolutionValueDivisor);
+            Assert.Equal(0, viewModel.Height % Constants.ResolutionValueDivisor);
+        }
+        finally
+        {
+            await viewModel.OnDisappearingAsync();
+        }
 
-        await viewModel.OnDisappearingAsync();
         Assert.Null(viewModel.InitImageSource);
         Assert.Equal(IntPtr.Zero, bitmap.Handle);
     }
@@ -334,6 +340,69 @@ public class ResolutionSelectPopupViewModelTests
         Assert.Equal("3:1", viewModel.AspectRatioString);
         Assert.Equal(Constants.MaximumWidthHeight, viewModel.Width);
         Assert.Equal(680, viewModel.Height);
+    }
+
+    [Fact]
+    public async Task MatchSourceImageAspectRatioCommand_WithSourceImgString_UsesFullResolutionDimensionsOverThumbnail()
+    {
+        // Arrange
+        var thumbBitmap = new SKBitmap(256, 170);
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(s => s.GetImageSourceFromContentTypeStringAsync("thumb-img", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SKBitmapImageSource { Bitmap = thumbBitmap });
+        imageService
+            .Setup(s => s.GetStreamFromContentTypeStringAsync("full-img", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream([1, 2, 3]));
+        imageService
+            .Setup(s => s.GetImageDimensionsFromStream(It.IsAny<Stream>()))
+            .Returns((1500, 1000));
+
+        var viewModel = CreateViewModel(imageService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.Width, 1024d },
+            { NavigationParams.Height, 1024d },
+            { NavigationParams.InitImgString, "thumb-img" },
+            { NavigationParams.SourceImgString, "full-img" },
+            { NavigationParams.ModelType, ModelType.SDXL }
+        });
+
+        try
+        {
+            await viewModel.OnAppearingAsync();
+
+            // Act
+            viewModel.MatchSourceImageAspectRatioCommand.Execute(null);
+
+            // Assert
+            Assert.Equal("3:2", viewModel.AspectRatioString);
+            Assert.Equal(1.5, viewModel.AspectRatioDouble, 6);
+        }
+        finally
+        {
+            await viewModel.OnDisappearingAsync();
+        }
+    }
+
+    [Fact]
+    public void WidthEntryValue_WhenNaN_DoesNotCorruptWidth()
+    {
+        // Arrange
+        var viewModel = CreateViewModel();
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.Width, 1024d },
+            { NavigationParams.Height, 1024d }
+        });
+        viewModel.PreserveAspectRatio = false;
+
+        // Act
+        viewModel.WidthEntryValue = "NaN";
+
+        // Assert
+        Assert.Equal(1024d, viewModel.Width);
+        Assert.True(double.IsFinite(viewModel.Width));
     }
 
     private static ResolutionSelectPopupViewModel CreateViewModel(IImageService? imageService = null)

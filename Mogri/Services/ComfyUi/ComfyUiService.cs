@@ -434,58 +434,20 @@ public class ComfyUiService : IImageGenerationBackend
             baseUri = parsedUri!;
         }
 
-        try
-        {
-            using var client = _httpClientFactory.CreateClient();
-            client.BaseAddress = baseUri;
-            client.Timeout = TimeSpan.FromSeconds(5);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("MogriApp/1.0");
-            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-            BackendConnectionHelper.ConfigureComfyClientHeaders(client, UsesComfyCloudApiKey, settings);
+        using var client = _httpClientFactory.CreateClient(BackendConnectionHelper.ConnectionTestHttpClientName);
+        BackendConnectionHelper.ConfigureComfyClientHeaders(client, UsesComfyCloudApiKey, settings);
 
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
+        var timeout = UsesComfyCloudApiKey ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(5);
 
-            using var statsResponse = await client.GetAsync("/api/system_stats", HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            if (statsResponse.IsSuccessStatusCode)
-            {
-                return BackendConnectionTestResult.Success($"Connected to {Name}.");
-            }
-
-            if (statsResponse.StatusCode == HttpStatusCode.NotFound)
-            {
-                using var objectInfoResponse = await client.GetAsync("/api/object_info", HttpCompletionOption.ResponseHeadersRead, cts.Token);
-                if (objectInfoResponse.IsSuccessStatusCode)
-                {
-                    return BackendConnectionTestResult.Success($"Connected to {Name}.");
-                }
-
-                return BackendConnectionTestResult.Failure(
-                    BackendConnectionHelper.FormatConnectionTestHttpFailure(
-                        objectInfoResponse.StatusCode,
-                        objectInfoResponse.ReasonPhrase,
-                        UsesComfyCloudApiKey));
-            }
-
-            return BackendConnectionTestResult.Failure(
-                BackendConnectionHelper.FormatConnectionTestHttpFailure(
-                    statsResponse.StatusCode,
-                    statsResponse.ReasonPhrase,
-                    UsesComfyCloudApiKey));
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return BackendConnectionTestResult.Failure("Connection timed out. Check the server URL and network.");
-        }
-        catch (HttpRequestException ex)
-        {
-            return BackendConnectionTestResult.Failure($"Unable to reach server: {ex.Message}");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return BackendConnectionTestResult.Failure(
-                UserErrorMessageHelper.FromException(ex, "Connection test failed.").Message);
-        }
+        return await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            baseUri,
+            "api/system_stats",
+            "api/object_info",
+            Name,
+            UsesComfyCloudApiKey,
+            timeout,
+            cancellationToken);
     }
 
     public async Task<bool> CheckServerAsync(CancellationToken cancellationToken = default)
@@ -1115,7 +1077,7 @@ public class ComfyUiService : IImageGenerationBackend
         => Task.FromResult(_textEncoders);
 
     public Task<List<IModelViewModel>> GetModelsAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_models);
+        => Task.FromResult(_models.ToList());
 
     public Task<List<ILoraViewModel>> GetLorasAsync(CancellationToken cancellationToken = default)
     {

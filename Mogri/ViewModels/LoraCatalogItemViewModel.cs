@@ -10,19 +10,19 @@ namespace Mogri.ViewModels;
 /// </summary>
 public partial class LoraCatalogItemViewModel : BaseViewModel, ILoraCatalogItemViewModel
 {
-    public ILoraViewModel Lora { get; }
+    public ILoraViewModel Lora { get; private set; } = null!;
 
     public string Name => Lora.Name;
 
     public string Alias => Lora.Alias;
 
-    public string Title { get; }
+    public string Title { get; private set; } = string.Empty;
 
-    public string? FolderSubtitle { get; }
+    public string? FolderSubtitle { get; private set; }
 
     public bool HasFolderSubtitle => !string.IsNullOrWhiteSpace(FolderSubtitle);
 
-    public string? MetadataBadgeText { get; }
+    public string? MetadataBadgeText { get; private set; }
 
     public bool HasMetadataBadge => !string.IsNullOrWhiteSpace(MetadataBadgeText);
 
@@ -31,7 +31,20 @@ public partial class LoraCatalogItemViewModel : BaseViewModel, ILoraCatalogItemV
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
 
+    public LoraCatalogItemViewModel()
+    {
+    }
+
     public LoraCatalogItemViewModel(
+        ILoraViewModel lora,
+        bool supportsLoraMetadata,
+        bool showAllLoras,
+        bool isSelected)
+    {
+        InitWith(lora, supportsLoraMetadata, showAllLoras, isSelected);
+    }
+
+    public void InitWith(
         ILoraViewModel lora,
         bool supportsLoraMetadata,
         bool showAllLoras,
@@ -43,8 +56,17 @@ public partial class LoraCatalogItemViewModel : BaseViewModel, ILoraCatalogItemV
         var (title, subtitle) = SearchableOptionHelper.SplitDisplayPath(displaySource);
         Title = string.IsNullOrWhiteSpace(title) ? lora.Name : title;
         FolderSubtitle = subtitle;
+        OnPropertyChanged(nameof(Lora));
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(Alias));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(FolderSubtitle));
+        OnPropertyChanged(nameof(HasFolderSubtitle));
 
         MetadataBadgeText = resolveMetadataBadge(lora.BaseModel, supportsLoraMetadata, showAllLoras);
+        OnPropertyChanged(nameof(MetadataBadgeText));
+        OnPropertyChanged(nameof(HasMetadataBadge));
+        OnPropertyChanged(nameof(IsUnknownBaseModel));
         IsSelected = isSelected;
     }
 

@@ -27,8 +27,8 @@ public class ResourceLifecycleTests
             .Setup(service => service.GetFileStreamFromInternalStorageAsync("history.png"))
             .ReturnsAsync(stream);
         fileService
-            .Setup(service => service.WriteImageFileToExternalStorageAsync("history.png", stream, true))
-            .Returns(Task.CompletedTask);
+            .Setup(service => service.WriteImageFileToExternalStorageAsync("history.png", stream, false))
+            .ReturnsAsync("history.png");
 
         var historyItem = CreateHistoryItem("history.png");
         var viewModel = CreateHistoryItemPopupViewModel(fileService: fileService);
@@ -92,8 +92,8 @@ public class ResourceLifecycleTests
             .Returns(firstBitmap)
             .Returns(secondBitmap);
         imageService
-            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), true, true))
-            .Returns<SKBitmap, int, int, bool, bool>((bitmap, _, _, _, _) => bitmap);
+            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), false, true, true))
+            .Returns<SKBitmap, int, int, bool, bool, bool>((bitmap, _, _, _, _, _) => bitmap);
 
         var mainThreadService = new Mock<IMainThreadService>();
         mainThreadService
@@ -159,8 +159,8 @@ public class ResourceLifecycleTests
             .Setup(service => service.GetSkBitmapFromStream(It.IsAny<Stream>()))
             .Returns(bitmap);
         imageService
-            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), true, true))
-            .Returns<SKBitmap, int, int, bool, bool>((source, _, _, _, _) => source);
+            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), false, true, true))
+            .Returns<SKBitmap, int, int, bool, bool, bool>((source, _, _, _, _, _) => source);
 
         var viewModel = CreateHistoryItemPopupViewModel(fileService: fileService, imageService: imageService);
         viewModel.PropertyChanged += (_, args) =>
@@ -193,8 +193,8 @@ public class ResourceLifecycleTests
             .Setup(service => service.GetFileStreamFromInternalStorageAsync("result.png"))
             .ReturnsAsync(stream);
         fileService
-            .Setup(service => service.WriteImageFileToExternalStorageAsync("result.png", stream, true))
-            .Returns(Task.CompletedTask);
+            .Setup(service => service.WriteImageFileToExternalStorageAsync("result.png", stream, false))
+            .ReturnsAsync("result.png");
 
         var resultItem = CreateResultItem("result.png");
         var viewModel = new ResultItemPopupViewModel(
@@ -618,7 +618,7 @@ public class ResourceLifecycleTests
         // Assert
         Assert.Equal(IntPtr.Zero, bitmap.Handle);
         Assert.False(viewModel.IsLoadingInitImage);
-        popupService.Verify(service => service.DisplayAlertAsync("Error", "Failed to load image", "OK"), Times.Once);
+        popupService.Verify(service => service.DisplayAlertAsync("Error", "Failed to load image. Please try again.", "Details", "OK"), Times.Once);
     }
 
     [Fact]
@@ -649,8 +649,8 @@ public class ResourceLifecycleTests
             .Returns(firstBitmap)
             .Returns(secondBitmap);
         imageService
-            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), true, true))
-            .Returns<SKBitmap, int, int, bool, bool>((source, _, _, _, _) => source);
+            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), false, true, true))
+            .Returns<SKBitmap, int, int, bool, bool, bool>((source, _, _, _, _, _) => source);
 
         var generationCoordinator = new Mock<IImageGenerationCoordinator>();
         generationCoordinator

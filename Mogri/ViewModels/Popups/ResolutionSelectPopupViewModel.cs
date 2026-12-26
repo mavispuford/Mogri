@@ -26,6 +26,9 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
 
     private readonly IImageService _imageService;
     private string? _initImgString;
+    private string? _sourceImgString;
+    private CancellationTokenSource? _loadImageCts;
+    private bool _isDisappearing;
     private double _targetPixelBudget = 1024d * 1024d;
     private double _sourceImageAspectWidth;
     private double _sourceImageAspectHeight;
@@ -136,6 +139,23 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
             _initImgString = initImgString;
         }
 
+        if (query.TryGetValue(NavigationParams.SourceImgString, out var sourceImgParam) &&
+            sourceImgParam is string sourceImgString &&
+            !string.IsNullOrEmpty(sourceImgString))
+        {
+            _sourceImgString = sourceImgString;
+        }
+
+        if (!double.IsFinite(Width) || Width <= 0)
+        {
+            Width = MinimumWidthHeight;
+        }
+
+        if (!double.IsFinite(Height) || Height <= 0)
+        {
+            Height = MinimumWidthHeight;
+        }
+
         // Capture the exact ratio before clamping so large source/canvas dimensions keep arbitrary ratios intact.
         var aspectRatioResult = MathHelper.CalculateAspectRatio(Width, Height);
         AspectRatioDouble = aspectRatioResult.AspectRatioDouble > 0
@@ -185,30 +205,95 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
     {
         await base.OnAppearingAsync();
 
-        if (InitImageSource == null && !string.IsNullOrEmpty(_initImgString))
-        {
-            InitImageSource = await _imageService.GetImageSourceFromContentTypeStringAsync(_initImgString, CancellationToken.None);
-        }
+        _isDisappearing = false;
+        cancelAndDisposeLoadImageCts();
 
-        if (InitImageSource is SKBitmapImageSource { Bitmap: { Width: > 0, Height: > 0 } bitmap })
+        var cts = new CancellationTokenSource();
+        _loadImageCts = cts;
+        var token = cts.Token;
+
+        try
         {
-            _sourceImageAspectWidth = bitmap.Width;
-            _sourceImageAspectHeight = bitmap.Height;
-            HasSourceImageAspectRatio = true;
+            if (InitImageSource == null && !string.IsNullOrEmpty(_initImgString))
+            {
+                var initImgString = _initImgString;
+                var loadedSource = await Task.Run(
+                    () => _imageService.GetImageSourceFromContentTypeStringAsync(initImgString, token),
+                    token);
+
+                if (token.IsCancellationRequested || _isDisappearing || !ReferenceEquals(_loadImageCts, cts))
+                {
+                    disposeImageSource(loadedSource);
+                    return;
+                }
+
+                InitImageSource = loadedSource;
+            }
+
+            if (!string.IsNullOrEmpty(_sourceImgString))
+            {
+                var sourceImgString = _sourceImgString;
+                var dimensions = await Task.Run(async () =>
+                {
+                    using var stream = await _imageService.GetStreamFromContentTypeStringAsync(sourceImgString, token);
+                    return _imageService.GetImageDimensionsFromStream(stream);
+                }, token);
+
+                if (!token.IsCancellationRequested && !_isDisappearing &&
+                    dimensions is { Width: > 0, Height: > 0 })
+                {
+                    _sourceImageAspectWidth = dimensions.Value.Width;
+                    _sourceImageAspectHeight = dimensions.Value.Height;
+                    HasSourceImageAspectRatio = true;
+                    return;
+                }
+            }
+
+            if (!_isDisappearing && !token.IsCancellationRequested &&
+                InitImageSource is SKBitmapImageSource { Bitmap: { Width: > 0, Height: > 0 } bitmap })
+            {
+                _sourceImageAspectWidth = bitmap.Width;
+                _sourceImageAspectHeight = bitmap.Height;
+                HasSourceImageAspectRatio = true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Popup closed before image loading completed.
         }
     }
 
     public override Task OnDisappearingAsync()
     {
-        if (InitImageSource is SKBitmapImageSource skSource)
+        _isDisappearing = true;
+        cancelAndDisposeLoadImageCts();
+
+        disposeImageSource(InitImageSource);
+        InitImageSource = null;
+
+        return base.OnDisappearingAsync();
+    }
+
+    private void cancelAndDisposeLoadImageCts()
+    {
+        var cts = Interlocked.Exchange(ref _loadImageCts, null);
+        if (cts == null)
+        {
+            return;
+        }
+
+        cts.Cancel();
+        cts.Dispose();
+    }
+
+    private static void disposeImageSource(ImageSource? source)
+    {
+        if (source is SKBitmapImageSource skSource)
         {
             var bitmap = skSource.Bitmap;
             skSource.Bitmap = null;
-            InitImageSource = null;
             bitmap?.Dispose();
         }
-
-        return base.OnDisappearingAsync();
     }
 
     [RelayCommand]
@@ -315,7 +400,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
     partial void OnWidthEntryValueChanged(string? value)
     {
         if (_isUpdating) return;
-        if (double.TryParse(value, out double width))
+        if (double.TryParse(value, out double width) && double.IsFinite(width))
         {
             updateWidth(width, nameof(WidthEntryValue));
         }
@@ -324,7 +409,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
     partial void OnHeightEntryValueChanged(string? value)
     {
         if (_isUpdating) return;
-        if (double.TryParse(value, out double height))
+        if (double.TryParse(value, out double height) && double.IsFinite(height))
         {
             updateHeight(height, nameof(HeightEntryValue));
         }

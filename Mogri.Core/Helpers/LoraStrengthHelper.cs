@@ -38,7 +38,7 @@ public static class LoraStrengthHelper
     public static string FormatStrength(double strength)
     {
         var normalized = Math.Abs(strength) < 1e-9 ? 0.0 : strength;
-        return normalized.ToString("0.0#", CultureInfo.InvariantCulture);
+        return normalized.ToString("0.0###", CultureInfo.InvariantCulture);
     }
 
     /// <summary>

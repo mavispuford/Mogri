@@ -122,8 +122,8 @@
                         <Button Text="Retry"
                                 Command="{Binding RetryConnectionCommand}"
                                 BackgroundColor="Transparent"
-                                TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"
-                                BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}"
+                                BorderColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Gray600}}"
                                 BorderWidth="1"
                                 FontSize="12"
                                 Padding="12,6"
@@ -189,8 +189,8 @@
                     <!-- Locked Seed -->
                     <Border Style="{StaticResource AccentChipBorderStyle}"
                             IsVisible="{Binding HasSeedChip}"
-                            Padding="10,2,4,2">
-                        <Grid ColumnDefinitions="auto, 28" ColumnSpacing="4" VerticalOptions="Center">
+                            Padding="10,2,2,2">
+                        <Grid ColumnDefinitions="auto, 36" ColumnSpacing="4" VerticalOptions="Center">
                             <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
                                 <HorizontalStackLayout.GestureRecognizers>
                                     <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
@@ -203,9 +203,9 @@
                                 <Label Text="{Binding SeedChipText}" Style="{StaticResource StatusChipLabelStyle}" />
                             </HorizontalStackLayout>
                             <ImageButton Grid.Column="1"
-                                         WidthRequest="28"
-                                         HeightRequest="28"
-                                         Padding="6"
+                                         WidthRequest="36"
+                                         HeightRequest="36"
+                                         Padding="9"
                                          BackgroundColor="Transparent"
                                          Command="{Binding ClearSeedCommand}"
                                          SemanticProperties.Description="Clear locked seed">
@@ -219,8 +219,8 @@
                     <!-- Source Image / Mask -->
                     <Border Style="{StaticResource AccentChipBorderStyle}"
                             IsVisible="{Binding HasSourceChip}"
-                            Padding="10,2,4,2">
-                        <Grid ColumnDefinitions="auto, 28" ColumnSpacing="4" VerticalOptions="Center">
+                            Padding="10,2,2,2">
+                        <Grid ColumnDefinitions="auto, 36" ColumnSpacing="4" VerticalOptions="Center">
                             <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
                                 <HorizontalStackLayout.GestureRecognizers>
                                     <TapGestureRecognizer Command="{Binding ShowImageToImageSettingsCommand}" />
@@ -233,9 +233,9 @@
                                 <Label Text="{Binding SourceChipText}" Style="{StaticResource StatusChipLabelStyle}" />
                             </HorizontalStackLayout>
                             <ImageButton Grid.Column="1"
-                                         WidthRequest="28"
-                                         HeightRequest="28"
-                                         Padding="6"
+                                         WidthRequest="36"
+                                         HeightRequest="36"
+                                         Padding="9"
                                          BackgroundColor="Transparent"
                                          Command="{Binding ClearSourceImageCommand}"
                                          SemanticProperties.Description="Clear source image">

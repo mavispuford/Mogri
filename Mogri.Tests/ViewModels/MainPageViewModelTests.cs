@@ -371,6 +371,71 @@ public class MainPageViewModelTests
         toastService.Verify(t => t.ShowActionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Func<Task>>(), It.IsAny<TimeSpan?>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ApplyQueryAttributes_StaleUndoAfterSettingsChanged_DoesNotOverwriteNewResolution()
+    {
+        // Arrange
+        Func<Task>? undoCallback = null;
+        var toastService = new Mock<IToastService>();
+        var toastShown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        toastService
+            .Setup(t => t.ShowActionAsync(It.IsAny<string>(), "Undo", It.IsAny<Func<Task>>(), null))
+            .Callback<string, string, Func<Task>, TimeSpan?>((_, _, callback, _) =>
+            {
+                undoCallback = callback;
+                toastShown.TrySetResult(true);
+            })
+            .Returns(Task.CompletedTask);
+
+        var (viewModel, _, _, _, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true,
+            toastServiceOverride: toastService.Object);
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Width = 1024, Height = 1024 } }
+        });
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.InitImgString, "data:image/png;base64,AQID" },
+            { NavigationParams.ImageWidth, 512d },
+            { NavigationParams.ImageHeight, 768d }
+        });
+        await toastShown.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // User applies a different resolution before tapping Undo
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Width = 832, Height = 1216 } }
+        });
+
+        // Act
+        Assert.NotNull(undoCallback);
+        await undoCallback!();
+
+        // Assert
+        Assert.Equal("832×1216", viewModel.SizeChipText);
+    }
+
+    [Fact]
+    public async Task Create_WhenCheckServerFails_MarksServerDisconnected()
+    {
+        // Arrange
+        var (viewModel, _, imageGenerationCoordinator, _, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true);
+        imageGenerationCoordinator.Setup(c => c.CheckServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        // Act
+        await viewModel.CreateCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.False(viewModel.ServerConnected);
+        Assert.True(viewModel.ShowDisconnectedBanner);
+    }
+
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,

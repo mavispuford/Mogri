@@ -29,36 +29,73 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
         return bitmap;
     }
 
-    public SKBitmap CreatePatchMask(IEnumerable<ICanvasRenderAction>? actions, int width, int height, bool useLastOnly)
+    public SKBitmap? CreatePatchMask(IEnumerable<ICanvasRenderAction>? actions, int width, int height, bool useLastOnly)
     {
-        var mask = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
-
-        using var canvas = new SKCanvas(mask);
-
-        // Background is black (keep original)
-        canvas.Clear(SKColors.Black);
-
         var maskActions = (actions ?? Enumerable.Empty<ICanvasRenderAction>())
             .Where(action => action is ICanvasMaskStrokeAction or ICanvasBitmapMaskAction)
             .ToList();
-        var actionsToRender = useLastOnly
-            ? maskActions.TakeLast(1)
-            : maskActions;
 
-        foreach (var action in actionsToRender)
+        IEnumerable<ICanvasRenderAction> actionsToRender;
+        if (useLastOnly)
         {
-            switch (action)
+            var lastAdditiveIndex = maskActions.FindLastIndex(action =>
+                action is ICanvasBitmapMaskAction { Bitmap: not null } ||
+                action is ICanvasMaskStrokeAction { AddsToMask: true });
+
+            if (lastAdditiveIndex < 0)
             {
-                case ICanvasMaskStrokeAction strokeAction:
-                    DrawMaskStroke(canvas, strokeAction);
-                    break;
-                case ICanvasBitmapMaskAction bitmapMaskAction when bitmapMaskAction.Bitmap != null:
-                    DrawBitmapMask(canvas, bitmapMaskAction.Bitmap, width, height);
-                    break;
+                return null;
+            }
+
+            // Include trailing erase strokes applied after the last additive mask so erased regions stay excluded.
+            actionsToRender = maskActions.Skip(lastAdditiveIndex);
+        }
+        else
+        {
+            actionsToRender = maskActions;
+        }
+
+        var mask = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+
+        using (var canvas = new SKCanvas(mask))
+        {
+            // Background is black (keep original)
+            canvas.Clear(SKColors.Black);
+
+            foreach (var action in actionsToRender)
+            {
+                switch (action)
+                {
+                    case ICanvasMaskStrokeAction strokeAction:
+                        DrawMaskStroke(canvas, strokeAction);
+                        break;
+                    case ICanvasBitmapMaskAction bitmapMaskAction when bitmapMaskAction.Bitmap != null:
+                        DrawBitmapMask(canvas, bitmapMaskAction.Bitmap, width, height);
+                        break;
+                }
             }
         }
 
+        if (!hasMaskPixels(mask))
+        {
+            mask.Dispose();
+            return null;
+        }
+
         return mask;
+    }
+
+    private static bool hasMaskPixels(SKBitmap mask)
+    {
+        foreach (var pixel in mask.Pixels)
+        {
+            if (pixel.Red > 0 || pixel.Green > 0 || pixel.Blue > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void DrawMaskStroke(SKCanvas canvas, ICanvasMaskStrokeAction strokeAction)

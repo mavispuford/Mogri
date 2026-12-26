@@ -136,8 +136,6 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         {
             _isSyncingStrength = false;
         }
-
-        updateStrengthState(Strength, updateText: false);
     }
 
     partial void OnFitImageClientSideChanged(bool value)
@@ -299,7 +297,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         return true;
     }
 
-    private async Task mapSettingsToProperties()
+    private async Task mapSettingsToPropertiesAsync()
     {
         if (_settings == null)
         {
@@ -591,14 +589,20 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
                 }
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", "Failed to load image", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load image. Please try again.");
         }
         finally
         {
-            IsLoadingInitImage = false;
-            IsLoadingMaskImage = false;
+            if (forInitImage)
+            {
+                IsLoadingInitImage = false;
+            }
+            else
+            {
+                IsLoadingMaskImage = false;
+            }
         }
     }
 
@@ -606,7 +610,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
     {
         await base.OnNavigatedToAsync();
 
-        await mapSettingsToProperties();
+        await mapSettingsToPropertiesAsync();
     }
 
     public override async Task OnNavigatedFromAsync()

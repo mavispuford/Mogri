@@ -172,6 +172,12 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         try
         {
+            int generation;
+            lock (_rawMaskLock)
+            {
+                generation = _maskGeneration;
+            }
+
             var maskBitmap = await _segmentationService.DoSegmentation(request.Points);
             if (maskBitmap == null)
             {
@@ -181,7 +187,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             SKBitmap paddedBitmap;
             lock (_rawMaskLock)
             {
-                if (_disposed)
+                if (_disposed || _maskGeneration != generation)
                 {
                     maskBitmap.Dispose();
                     return null;
@@ -213,6 +219,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                     _rawSegmentationBitmap = mergedBitmap;
                 }
 
+                _maskGeneration++;
                 paddedBitmap = _canvasBitmapService.ApplyMaskPadding(_rawSegmentationBitmap, request.Padding)
                     ?? _rawSegmentationBitmap.Copy();
             }

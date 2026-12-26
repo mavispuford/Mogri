@@ -15,6 +15,7 @@ public interface ICanvasHistoryPopupViewModel : IPopupBaseViewModel
     ObservableCollection<ICanvasHistoryItemViewModel> CheckpointItems { get; }
     bool HasLayers { get; }
     bool HasCheckpoints { get; }
+    bool ShowSectionDivider { get; }
     bool IsEmpty { get; }
     IAsyncRelayCommand ClearAllCommand { get; }
     IAsyncRelayCommand ClearMasksCommand { get; }

@@ -41,7 +41,7 @@ public class ViewModelFrameworkAdapterTests
             service => service.WriteImageFileToExternalStorageAsync(
                 "result.png",
                 It.IsAny<Stream>(),
-                true),
+                false),
             Times.Once);
         toastService.Verify(service => service.ShowAsync("Image saved."), Times.Once);
     }
@@ -84,7 +84,7 @@ public class ViewModelFrameworkAdapterTests
             service => service.WriteImageFileToExternalStorageAsync(
                 "history.png",
                 It.IsAny<Stream>(),
-                true),
+                false),
             Times.Once);
         toastService.Verify(service => service.ShowAsync("Image saved."), Times.Once);
     }
@@ -279,7 +279,7 @@ public class ViewModelFrameworkAdapterTests
             .Setup(service => service.GetSkBitmapFromStream(It.IsAny<Stream>()))
             .Returns(originalBitmap);
         imageService
-            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), 2048, 2048, true, true))
+            .Setup(service => service.GetResizedSKBitmap(It.IsAny<SKBitmap>(), 2048, 2048, false, true, true))
             .Returns(displayBitmap);
         popupService
             .Setup(service => service.DisplayAlertAsync("Image Info", It.IsAny<string>(), "Copy to clipboard", "Close"))

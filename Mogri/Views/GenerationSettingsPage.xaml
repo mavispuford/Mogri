@@ -361,7 +361,6 @@
                                 <Picker Grid.Column="2"
                                         Title="Model Type"
                                         ItemsSource="{Binding AvailableModelTypeOptions}"
-                                        ItemDisplayBinding="{Binding DisplayName}"
                                         SelectedItem="{Binding SelectedModelTypeOption}"
                                         FontSize="16"
                                         HorizontalOptions="Fill"
@@ -542,7 +541,7 @@
                                 </Grid>
                                 <Slider Minimum="1"
                                         Maximum="9"
-                                        Value="{Binding BatchCount}"
+                                        Value="{Binding BatchCountSliderValue}"
                                         ValueChanged="Slider_ValueChanged"
                                         HeightRequest="44" />
                             </VerticalStackLayout>
@@ -560,7 +559,7 @@
                                 </Grid>
                                 <Slider Minimum="1"
                                         Maximum="9"
-                                        Value="{Binding BatchSize}"
+                                        Value="{Binding BatchSizeSliderValue}"
                                         ValueChanged="Slider_ValueChanged"
                                         HeightRequest="44" />
                             </VerticalStackLayout>

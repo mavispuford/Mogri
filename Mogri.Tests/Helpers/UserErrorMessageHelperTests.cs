@@ -223,6 +223,84 @@ public class UserErrorMessageHelperTests
         popupService.Verify(p => p.DisplayAlertAsync(It.IsAny<string>(), It.IsAny<string>(), "Details", "OK"), Times.Never);
     }
 
+    [Fact]
+    public void FromException_WithHttp500AndOutOfMemory_PrioritizesOutOfMemory()
+    {
+        // Arrange
+        var ex = new HttpRequestException("CUDA out of memory while allocating tensor", null, HttpStatusCode.InternalServerError);
+
+        // Act
+        var result = UserErrorMessageHelper.FromException(ex);
+
+        // Assert
+        Assert.Equal("Server Out of Memory", result.Title);
+    }
+
+    [Fact]
+    public void FromErrorMessage_WithParenthesizedDimension_DoesNotMisclassifyAsHttpStatusCode()
+    {
+        // Arrange
+        var raw = "Expected shape(512, 768) in node(404)";
+
+        // Act
+        var result = UserErrorMessageHelper.FromErrorMessage(raw, "Fallback failure", "Generation Error");
+
+        // Assert
+        Assert.Equal("Generation Error", result.Title);
+        Assert.Equal("Fallback failure", result.Message);
+    }
+
+    [Fact]
+    public void FromException_WithUserCanceledOperation_ReturnsOperationCancelled()
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var ex = new OperationCanceledException("User cancelled", cts.Token);
+
+        // Act
+        var result = UserErrorMessageHelper.FromException(ex);
+
+        // Assert
+        Assert.Equal("Operation Cancelled", result.Title);
+        Assert.Null(result.TechnicalDetails);
+    }
+
+    [Fact]
+    public void FromException_WithWrappedGenericApiError_PreservesInnerMessage()
+    {
+        // Arrange
+        var inner = new FakeApiException(500, "Model file corrupt");
+        var outer = new Exception("ComfyUI API Error", inner);
+
+        // Act
+        var result = UserErrorMessageHelper.FromException(outer);
+
+        // Assert
+        Assert.Equal("Server Error", result.Title);
+        Assert.NotNull(result.TechnicalDetails);
+        Assert.Contains("ComfyUI API Error", result.TechnicalDetails, StringComparison.Ordinal);
+        Assert.Contains("Model file corrupt", result.TechnicalDetails, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FromException_WithCredentialsInMessage_RedactsSecretsAndTruncates()
+    {
+        // Arrange
+        var padding = new string('x', 700);
+        var ex = new InvalidOperationException($"Failed https://alice:secret@host.local?api_key=abc123 Authorization: Bearer my-token\n{padding}");
+
+        // Act
+        var result = UserErrorMessageHelper.FromException(ex, "Request failed.");
+
+        // Assert
+        Assert.NotNull(result.TechnicalDetails);
+        Assert.DoesNotContain("secret", result.TechnicalDetails, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", result.TechnicalDetails, StringComparison.Ordinal);
+        Assert.DoesNotContain("my-token", result.TechnicalDetails, StringComparison.Ordinal);
+        Assert.EndsWith("...", result.TechnicalDetails, StringComparison.Ordinal);
+    }
+
     private sealed class FakeApiException(int statusCode, string message) : Exception(message)
     {
         public int ResponseStatusCode { get; } = statusCode;

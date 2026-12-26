@@ -134,7 +134,7 @@ namespace Mogri.Services
         {
             ArgumentNullException.ThrowIfNull(settings);
 
-            if (!BackendConnectionHelper.TryValidateServerUrl(settings.ServerUrl, out var baseUri, out var urlError))
+            if (!BackendConnectionHelper.TryValidateServerUrl(settings.ServerUrl, out var baseUri, out var urlError) || baseUri == null)
             {
                 return BackendConnectionTestResult.Failure(urlError ?? "Invalid server URL.");
             }
@@ -144,41 +144,18 @@ namespace Mogri.Services
                 return BackendConnectionTestResult.Failure(authError ?? "Invalid auth header settings.");
             }
 
-            try
-            {
-                using var client = _httpClientFactory.CreateClient();
-                client.BaseAddress = baseUri;
-                client.Timeout = TimeSpan.FromSeconds(5);
-                BackendConnectionHelper.ApplyCustomAuthHeader(client, settings.AuthHeaderName, settings.AuthHeaderValue);
+            using var client = _httpClientFactory.CreateClient(BackendConnectionHelper.ConnectionTestHttpClientName);
+            BackendConnectionHelper.ApplyCustomAuthHeader(client, settings.AuthHeaderName, settings.AuthHeaderValue);
 
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cts.CancelAfter(TimeSpan.FromSeconds(5));
-
-                using var response = await client.GetAsync("sdapi/v1/options", HttpCompletionOption.ResponseHeadersRead, cts.Token);
-                if (response.IsSuccessStatusCode)
-                {
-                    return BackendConnectionTestResult.Success($"Connected to {Name}.");
-                }
-
-                return BackendConnectionTestResult.Failure(
-                    BackendConnectionHelper.FormatConnectionTestHttpFailure(
-                        response.StatusCode,
-                        response.ReasonPhrase,
-                        isComfyCloud: false));
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                return BackendConnectionTestResult.Failure("Connection timed out. Check the server URL and network.");
-            }
-            catch (HttpRequestException ex)
-            {
-                return BackendConnectionTestResult.Failure($"Unable to reach server: {ex.Message}");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                return BackendConnectionTestResult.Failure(
-                    UserErrorMessageHelper.FromException(ex, "Connection test failed.").Message);
-            }
+            return await BackendConnectionHelper.ProbeConnectionAsync(
+                client,
+                baseUri,
+                "sdapi/v1/options",
+                fallbackOn404RelativePath: null,
+                Name,
+                isComfyCloud: false,
+                TimeSpan.FromSeconds(5),
+                cancellationToken);
         }
 
         public async Task<bool> CheckServerAsync(CancellationToken cancellationToken = default)

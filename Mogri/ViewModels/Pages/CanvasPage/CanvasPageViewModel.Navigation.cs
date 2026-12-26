@@ -109,7 +109,9 @@ public partial class CanvasPageViewModel
         var snapshotId = await pushSnapshotAsync("To Canvas", false);
 
         _pendingBoundingBoxSnip = null;
-        PreserveZoomOnNextBitmapChange = true;
+        PreserveZoomOnNextBitmapChange = SourceBitmap != null &&
+            SourceBitmap.Width == resultBitmap.Width &&
+            SourceBitmap.Height == resultBitmap.Height;
         replaceSourceBitmap(resultBitmap);
 
         if (resolveTextLayers)
@@ -125,36 +127,50 @@ public partial class CanvasPageViewModel
 
     private async Task BeginStitchingAsync(string byteString, PendingBoundingBoxSnip pendingSnip, bool resolveTextLayers)
     {
-        var snapshotId = await pushSnapshotAsync("Stitch", false);
+        string? snapshotId = null;
+        var committed = false;
 
-        using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
-
-        using var stitchBitmap = SKBitmap.Decode(stream);
-        if (stitchBitmap == null)
+        try
         {
-            return;
+            snapshotId = await pushSnapshotAsync("Stitch", false);
+
+            using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
+
+            using var stitchBitmap = SKBitmap.Decode(stream);
+            if (stitchBitmap == null)
+            {
+                return;
+            }
+
+            var targetRect = getCanvasResultTargetRect(pendingSnip.BoundingBox, pendingSnip.BoundingBoxScale);
+
+            var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(
+                SourceBitmap,
+                stitchBitmap,
+                pendingSnip.BoundingBox,
+                pendingSnip.BoundingBoxScale,
+                BoundingBoxEdgeBlend);
+
+            if (snapshotId != null)
+            {
+                insertSnapshotMarker(snapshotId, "Stitch", false);
+            }
+
+            committed = true;
+            PreserveZoomOnNextBitmapChange = true;
+            replaceSourceBitmap(finalBitmap);
+
+            if (resolveTextLayers)
+            {
+                removeTextElementsIntersecting(targetRect);
+            }
         }
-
-        var targetRect = getCanvasResultTargetRect(pendingSnip.BoundingBox, pendingSnip.BoundingBoxScale);
-
-        var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(
-            SourceBitmap,
-            stitchBitmap,
-            pendingSnip.BoundingBox,
-            pendingSnip.BoundingBoxScale,
-            BoundingBoxEdgeBlend);
-
-        if (snapshotId != null)
+        finally
         {
-            insertSnapshotMarker(snapshotId, "Stitch", false);
-        }
-
-        PreserveZoomOnNextBitmapChange = true;
-        replaceSourceBitmap(finalBitmap);
-
-        if (resolveTextLayers)
-        {
-            removeTextElementsIntersecting(targetRect);
+            if (!committed && snapshotId != null)
+            {
+                await deleteSnapshotSafelyAsync(snapshotId);
+            }
         }
     }
 

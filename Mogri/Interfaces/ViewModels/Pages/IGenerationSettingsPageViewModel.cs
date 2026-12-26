@@ -51,6 +51,10 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 
     string? BatchSize { get; set; }
 
+    double BatchCountSliderValue { get; set; }
+
+    double BatchSizeSliderValue { get; set; }
+
     string? Steps { get; set; }
 
     string? StepsPlaceholder { get; set; }

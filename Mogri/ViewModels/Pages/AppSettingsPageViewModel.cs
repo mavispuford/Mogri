@@ -190,9 +190,11 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
             return;
         }
 
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         var token = cts.Token;
-        _testConnectionCts = cts;
+        var previousCts = Interlocked.Exchange(ref _testConnectionCts, cts);
+        previousCts?.Cancel();
+
         IsTestingConnection = true;
         ConnectionTestMessage = null;
         IsConnectionTestSuccess = false;
@@ -221,7 +223,6 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
             if (ReferenceEquals(Interlocked.CompareExchange(ref _testConnectionCts, null, cts), cts))
             {
                 IsTestingConnection = false;
-                cts.Dispose();
             }
         }
     }
@@ -229,6 +230,8 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
     [RelayCommand]
     private async Task ConfirmSettings()
     {
+        cancelConnectionTest();
+
         if (!_isLoaded && !await loadAllSettingsAsync())
         {
             return;
@@ -415,14 +418,8 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
 
     private void cancelConnectionTest()
     {
+        // Disposal is owned by TestConnection's `using` block so in-flight linked CTS calls never hit ObjectDisposedException.
         var cts = Interlocked.Exchange(ref _testConnectionCts, null);
-        if (cts == null)
-        {
-            return;
-        }
-
-        cts.Cancel();
-        cts.Dispose();
-        IsTestingConnection = false;
+        cts?.Cancel();
     }
 }

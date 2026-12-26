@@ -170,7 +170,7 @@
                         </VerticalStackLayout>
 
                         <BoxView HeightRequest="1"
-                                 IsVisible="{Binding HasCheckpoints}"
+                                 IsVisible="{Binding ShowSectionDivider}"
                                  Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray500}}"
                                  Opacity="0.5" />
 
@@ -214,8 +214,10 @@
                                                     StrokeThickness="1"
                                                     Stroke="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Secondary}}"
                                                     BackgroundColor="Transparent"
-                                                    Padding="10,6"
-                                                    VerticalOptions="Center">
+                                                    MinimumHeightRequest="44"
+                                                    Padding="12,8"
+                                                    VerticalOptions="Center"
+                                                    SemanticProperties.Description="Revert checkpoint">
                                                 <Border.GestureRecognizers>
                                                     <TapGestureRecognizer Command="{Binding DeleteCommand}" />
                                                 </Border.GestureRecognizers>

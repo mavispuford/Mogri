@@ -41,32 +41,71 @@ public partial class PillControl : ContentView
         set => SetValue(CommandParameterProperty, value);
     }
 
+    private CancellationTokenSource? _animateCts;
+
     public PillControl()
     {
         InitializeComponent();
 
         Loaded += onLoaded;
+        Unloaded += onUnloaded;
     }
 
     private async void onLoaded(object? sender, EventArgs e)
     {
-        Loaded -= onLoaded;
+        if (Scale >= 1)
+        {
+            return;
+        }
+
+        cancelAndDisposeAnimateCts();
+        var cts = new CancellationTokenSource();
+        _animateCts = cts;
+        var token = cts.Token;
 
         try
         {
-            await Task.Delay(300);
+            await Task.Delay(300, token);
 
             await MainThread.InvokeOnMainThreadAsync(async () =>
             {
-                if (Handler != null)
+                if (!token.IsCancellationRequested && Handler != null)
                 {
                     await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
                 }
             });
         }
+        catch (OperationCanceledException)
+        {
+            // Unloaded before animation completed; will retry on next Loaded event.
+        }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Error animating PillControl: {ex}");
         }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _animateCts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private void onUnloaded(object? sender, EventArgs e)
+    {
+        cancelAndDisposeAnimateCts();
+    }
+
+    private void cancelAndDisposeAnimateCts()
+    {
+        var cts = Interlocked.Exchange(ref _animateCts, null);
+        if (cts == null)
+        {
+            return;
+        }
+
+        cts.Cancel();
+        cts.Dispose();
     }
 }

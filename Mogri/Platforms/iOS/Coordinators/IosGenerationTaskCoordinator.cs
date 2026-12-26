@@ -90,7 +90,7 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             result.Success = false;
             result.ErrorMessage = "Generation cancelled.";

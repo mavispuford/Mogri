@@ -73,8 +73,9 @@ public partial class SearchableOptionPopupViewModel : PopupBaseViewModel, ISearc
         if (query.TryGetValue(NavigationParams.OptionItems, out var itemsParam) &&
             itemsParam is IReadOnlyList<SearchableOptionItem> items)
         {
+            var hasCallerSelection = items.Any(item => item.IsSelected);
             _allOptions = items
-                .Select(item => selectedKey != null
+                .Select(item => selectedKey != null && !hasCallerSelection
                     ? item with { IsSelected = string.Equals(item.Key, selectedKey, StringComparison.Ordinal) }
                     : item)
                 .ToList();

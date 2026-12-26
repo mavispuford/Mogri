@@ -59,7 +59,7 @@ public sealed class CanvasWorkflowCoordinator : ICanvasWorkflowCoordinator
                     var mergedBitmap = _canvasBitmapService.CreateMaskedBitmap(sourceBitmap, rawMaskBitmap);
                     if (mergedBitmap != null)
                     {
-                        ownedComposite = mergedBitmap;
+                        ownedComposite = ReferenceEquals(mergedBitmap, sourceBitmap) ? null : mergedBitmap;
                         bitmapToSave = mergedBitmap;
                     }
                 }

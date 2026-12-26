@@ -82,8 +82,6 @@ public interface ICanvasPageViewModel : IPageViewModel
 
     IAsyncRelayCommand ClearCommand { get; }
 
-    bool ShowContextMenu { get; set; }
-
     bool GettingColorPalette { get; set; }
 
     bool ShowActions { get; set; }

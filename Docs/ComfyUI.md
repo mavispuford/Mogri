@@ -8,7 +8,7 @@ This page describes the ComfyUI-specific setup, supported features, resource dis
 
 1. Install ComfyUI and the model resources required by the model family you want to use.
 2. For a local server, start ComfyUI with `--listen` so the phone can reach it over the local network. Use `--port` if you need a port other than the default `8188`.
-3. In Mogri, open Settings, select **ComfyUI**, and enter the server URL, for example `http://192.168.1.x:8188`.
+3. In Mogri, open Settings, select **ComfyUI**, and enter the server URL, for example `http://192.168.1.x:8188`. Tap **Test Connection** to verify reachability without saving or replacing the active connection (Mogri probes `/api/system_stats` and falls back to `/api/object_info` if needed).
 4. Use Mogri's resource refresh action after installing models, LoRAs, VAEs, text encoders, or upscalers.
 
 For the network configuration details on the ComfyUI side, see the [ComfyUI LAN guide](https://comfyui-wiki.com/en/faq/how-to-access-comfyui-on-lan).

@@ -81,7 +81,7 @@ public partial class CanvasSendModePopupViewModel : PopupBaseViewModel, ICanvasS
     }
 
     [RelayCommand]
-    private async Task SelectMode(CanvasSendModeOption? option)
+    private async Task SelectModeAsync(CanvasSendModeOption? option)
     {
         if (option == null)
         {
@@ -92,7 +92,7 @@ public partial class CanvasSendModePopupViewModel : PopupBaseViewModel, ICanvasS
     }
 
     [RelayCommand]
-    private async Task Cancel()
+    private async Task CancelAsync()
     {
         await ClosePopupAsync(null);
     }
