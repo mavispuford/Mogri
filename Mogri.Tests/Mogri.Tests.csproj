@@ -101,6 +101,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPopupBaseViewModel.cs" Link="Shared\Interfaces\Popups\IPopupBaseViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IHistoryItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IHistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPromptStyleEditPopupViewModel.cs" Link="Shared\Interfaces\Popups\IPromptStyleEditPopupViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResolutionSelectPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResolutionSelectPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResultItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResultItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AboutPageViewModel.cs" Link="Shared\ViewModels\Pages\AboutPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AppSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\AppSettingsPageViewModel.cs" />
@@ -125,6 +126,7 @@
     <Compile Include="..\Mogri\ViewModels\Popups\CanvasHistoryPopupViewModel.cs" Link="Shared\ViewModels\Popups\CanvasHistoryPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\HistoryItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\HistoryItemPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" Link="Shared\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Popups\ResolutionSelectPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResolutionSelectPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\ResultItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResultItemPopupViewModel.cs" />
   </ItemGroup>
 </Project>

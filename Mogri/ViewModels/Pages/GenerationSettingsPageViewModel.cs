@@ -729,7 +729,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         {
             { NavigationParams.Width, Width ?? "512" },
             { NavigationParams.Height, Height ?? "512" },
-            { NavigationParams.InitImgString, initImgString ?? string.Empty }
+            { NavigationParams.InitImgString, initImgString ?? string.Empty },
+            { NavigationParams.ModelType, SelectedModelType }
         };
 
         var result = await _popupService.ShowPopupForResultAsync("ResolutionSelectPopup", parameters) as IDictionary<string, object>;

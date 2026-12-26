@@ -796,6 +796,33 @@ public class GenerationSettingsPageViewModelTests
         navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ShowResolutionSelectCommand_PassesSelectedModelTypeToPopup()
+    {
+        // Arrange
+        IDictionary<string, object>? capturedParameters = null;
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.ShowPopupForResultAsync("ResolutionSelectPopup", It.IsAny<IDictionary<string, object>>()))
+            .Callback<string, IDictionary<string, object>>((_, parameters) => capturedParameters = parameters)
+            .ReturnsAsync((object?)null);
+
+        var viewModel = CreateViewModel(
+            new PromptSettings { ModelType = ModelType.SD15, Width = 512, Height = 512 },
+            BackendCapabilities.None,
+            popupService: popupService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.ShowResolutionSelectCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(capturedParameters);
+        Assert.Equal(ModelType.SD15, capturedParameters[NavigationParams.ModelType]);
+        Assert.Equal("512", capturedParameters[NavigationParams.Width]);
+        Assert.Equal("512", capturedParameters[NavigationParams.Height]);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,

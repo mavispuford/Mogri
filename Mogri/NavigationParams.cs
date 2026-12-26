@@ -18,6 +18,7 @@ public static class NavigationParams
     public const string InitImgString = nameof(InitImgString);
     public const string InitImgThumbnail = nameof(InitImgThumbnail);
     public const string MaskImgString = nameof(MaskImgString);
+    public const string ModelType = nameof(ModelType);
     public const string PromptPlaceholder = nameof(PromptPlaceholder);
     public const string PromptSettings = nameof(PromptSettings);
     public const string PromptStyle = nameof(PromptStyle);

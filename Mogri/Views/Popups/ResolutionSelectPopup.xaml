@@ -2,8 +2,7 @@
 <popups:BasePopup xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
                   xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
                   xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
-                  xmlns:controls="clr-namespace:Mogri.Controls;assembly=Mogri"
-                  xmlns:converters="clr-namespace:Mogri.Converters;assembly=Mogri"
+                  xmlns:behaviors="clr-namespace:Mogri.Behaviors"
                   xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels.Popups"
                   xmlns:popups="clr-namespace:Mogri.Views.Popups"
                   x:Class="Mogri.Views.Popups.ResolutionSelectPopup"
@@ -11,10 +10,12 @@
     <Border x:Name="MainBorder"
             Background="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Cadet}}"
             Stroke="Transparent"
-            StrokeShape="RoundRectangle 10"
+            StrokeShape="RoundRectangle 12"
             HorizontalOptions="Fill"
             VerticalOptions="Center"
-            Padding="15">
+            MaximumWidthRequest="420"
+            Margin="16"
+            Padding="16">
         <Border.Resources>
             <ResourceDictionary>
                 <Style TargetType="Label">
@@ -24,123 +25,235 @@
                 <Style TargetType="Entry">
                     <Setter Property="FontSize" Value="16" />
                 </Style>
+
+                <Style TargetType="Button" x:Key="RatioChip">
+                    <Setter Property="FontFamily" Value="ComfortaaBold" />
+                    <Setter Property="FontSize" Value="13" />
+                    <Setter Property="CornerRadius" Value="10" />
+                    <Setter Property="Padding" Value="0,8" />
+                    <Setter Property="MinimumHeightRequest" Value="44" />
+                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}" />
+                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}" />
+                </Style>
             </ResourceDictionary>
         </Border.Resources>
-                
-        <VerticalStackLayout x:Name="MainLayout"
-                             Spacing="10"
-                             Padding="20">
 
-            <Grid RowDefinitions="*,auto,*"
-                  ColumnDefinitions="*,auto,*"
-                  RowSpacing="4"
-                  ColumnSpacing="4"
-                  WidthRequest="240"
-                  HeightRequest="240">
-                
-                <Border Grid.Row="1"
-                        Grid.Column="1"
-                        Width="{Binding ExampleRectangleContainerWidth, Mode=OneWayToSource}"
-                        Height="{Binding ExampleRectangleContainerHeight, Mode=OneWayToSource}"
-                        WidthRequest="200"
-                        HeightRequest="200"
-                        StrokeThickness="4"
-                        Stroke="{AppThemeBinding Light={StaticResource Gray100}, Dark={StaticResource Gray900}}"
-                        BackgroundColor="{AppThemeBinding Light={StaticResource Gray200TwentySixPercent}, Dark={StaticResource Black}}">
-                    <Grid WidthRequest="{Binding ExampleRectangleWidth}"
-                          HeightRequest="{Binding ExampleRectangleHeight}"
-                          HorizontalOptions="Fill"
-                          VerticalOptions="Fill">
+        <Grid RowDefinitions="*, Auto" RowSpacing="12">
+            <ScrollView Grid.Row="0" MaximumHeightRequest="560">
+                <VerticalStackLayout x:Name="MainLayout"
+                                     Spacing="10"
+                                     Padding="4">
 
-                        <Rectangle Fill="{StaticResource Cadet}" HorizontalOptions="Fill" VerticalOptions="Fill" />
-                        <Image Aspect="Fill" Source="{Binding InitImageSource}" HorizontalOptions="Fill" VerticalOptions="Fill" />
+                    <Grid RowDefinitions="*,auto,*"
+                          ColumnDefinitions="*,auto,*"
+                          RowSpacing="4"
+                          ColumnSpacing="4"
+                          WidthRequest="200"
+                          HeightRequest="184"
+                          HorizontalOptions="Center">
 
+                        <Border Grid.Row="1"
+                                Grid.Column="1"
+                                Width="{Binding ExampleRectangleContainerWidth, Mode=OneWayToSource}"
+                                Height="{Binding ExampleRectangleContainerHeight, Mode=OneWayToSource}"
+                                WidthRequest="140"
+                                HeightRequest="140"
+                                StrokeThickness="4"
+                                Stroke="{AppThemeBinding Light={StaticResource Gray100}, Dark={StaticResource Gray900}}"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200TwentySixPercent}, Dark={StaticResource Black}}">
+                            <Grid WidthRequest="{Binding ExampleRectangleWidth}"
+                                  HeightRequest="{Binding ExampleRectangleHeight}"
+                                  HorizontalOptions="Fill"
+                                  VerticalOptions="Fill">
+
+                                <Rectangle Fill="{StaticResource Cadet}" HorizontalOptions="Fill" VerticalOptions="Fill" />
+                                <Image Aspect="Fill" Source="{Binding InitImageSource}" HorizontalOptions="Fill" VerticalOptions="Fill" />
+
+                            </Grid>
+
+                        </Border>
+
+                        <!-- Width indicator -->
+                        <Grid Grid.Row="2"
+                              Grid.Column="1"
+                              RowDefinitions="auto,auto"
+                              ColumnSpacing="0"
+                              HorizontalOptions="Center">
+
+                            <Rectangle HeightRequest="10" WidthRequest="2" HorizontalOptions="Start" Fill="{StaticResource Gray400}"/>
+                            <Rectangle HeightRequest="2" WidthRequest="{Binding ExampleRectangleWidth}" Fill="{StaticResource Gray300}"/>
+                            <Rectangle HeightRequest="10" WidthRequest="2" HorizontalOptions="End" Fill="{StaticResource Gray400}"/>
+
+                            <Label Grid.Row="1"
+                                   HorizontalTextAlignment="Center"
+                                   FontSize="13"
+                                   Text="{Binding Width}" />
+
+                        </Grid>
+
+                        <!-- Height indicator -->
+                        <Grid Grid.Row="1"
+                              Grid.Column="2"
+                              ColumnDefinitions="auto,auto"
+                              RowSpacing="0"
+                              VerticalOptions="Center">
+
+                            <Rectangle HeightRequest="2" WidthRequest="10" VerticalOptions="Start" Fill="{StaticResource Gray400}"/>
+                            <Rectangle HeightRequest="{Binding ExampleRectangleHeight}" WidthRequest="2" Fill="{StaticResource Gray300}"/>
+                            <Rectangle HeightRequest="2" WidthRequest="10" VerticalOptions="End" Fill="{StaticResource Gray400}"/>
+
+                            <Label Grid.Column="1"
+                                   VerticalTextAlignment="Center"
+                                   FontSize="13"
+                                   Text="{Binding Height}" />
+
+                        </Grid>
                     </Grid>
-                    
-                </Border>
 
-                <!-- Width -->
-                
-                <Grid Grid.Row="2"
-                      Grid.Column="1"
-                      RowDefinitions="auto,auto"
-                      ColumnSpacing="0"
-                      HorizontalOptions="Center">
+                    <!-- Preset aspect ratio chips -->
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6" Margin="0,6,0,0">
+                        <Button Grid.Column="0"
+                                Text="1:1"
+                                Style="{StaticResource RatioChip}"
+                                Command="{Binding SelectAspectRatioPresetCommand}"
+                                CommandParameter="1:1">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding SelectedPresetRatio}" Value="1:1">
+                                    <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="TextColor" Value="{StaticResource White}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Grid.Column="1"
+                                Text="3:4"
+                                Style="{StaticResource RatioChip}"
+                                Command="{Binding SelectAspectRatioPresetCommand}"
+                                CommandParameter="3:4">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding SelectedPresetRatio}" Value="3:4">
+                                    <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="TextColor" Value="{StaticResource White}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Grid.Column="2"
+                                Text="4:3"
+                                Style="{StaticResource RatioChip}"
+                                Command="{Binding SelectAspectRatioPresetCommand}"
+                                CommandParameter="4:3">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding SelectedPresetRatio}" Value="4:3">
+                                    <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="TextColor" Value="{StaticResource White}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Grid.Column="3"
+                                Text="9:16"
+                                Style="{StaticResource RatioChip}"
+                                Command="{Binding SelectAspectRatioPresetCommand}"
+                                CommandParameter="9:16">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding SelectedPresetRatio}" Value="9:16">
+                                    <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="TextColor" Value="{StaticResource White}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Grid.Column="4"
+                                Text="16:9"
+                                Style="{StaticResource RatioChip}"
+                                Command="{Binding SelectAspectRatioPresetCommand}"
+                                CommandParameter="16:9">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding SelectedPresetRatio}" Value="16:9">
+                                    <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="TextColor" Value="{StaticResource White}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                    </Grid>
 
-                    <Rectangle HeightRequest="10" WidthRequest="2" HorizontalOptions="Start" Fill="{StaticResource Gray400}"/>
-                    <Rectangle HeightRequest="2" WidthRequest="{Binding ExampleRectangleWidth}" Fill="{StaticResource Gray300}"/>
-                    <Rectangle HeightRequest="10" WidthRequest="2" HorizontalOptions="End" Fill="{StaticResource Gray400}"/>
+                    <Button Text="Match Image"
+                            IsVisible="{Binding HasSourceImageAspectRatio}"
+                            Command="{Binding MatchSourceImageAspectRatioCommand}"
+                            Style="{StaticResource RatioChip}"
+                            HorizontalOptions="Center"
+                            Padding="16,6" />
 
-                    <Label Grid.Row="1"
-                           HorizontalTextAlignment="Center"
-                           Text="{Binding Width}" />
+                    <!-- Custom aspect ratio & orientation swap -->
+                    <Grid ColumnDefinitions="auto, *, 44" ColumnSpacing="8">
+                        <Label Grid.Column="0" Text="Aspect Ratio:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
+                        <Entry Grid.Column="1"
+                               x:Name="AspectRatioEntry"
+                               Text="{Binding AspectRatioEntryValue}"
+                               Placeholder="e.g. 3:2"
+                               VerticalOptions="Center"
+                               HorizontalOptions="Fill"
+                               HorizontalTextAlignment="End">
+                            <Entry.Behaviors>
+                                <behaviors:CursorToEndOnFocusBehavior />
+                                <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
+                            </Entry.Behaviors>
+                        </Entry>
+                        <ImageButton Grid.Column="2"
+                                     WidthRequest="44"
+                                     HeightRequest="44"
+                                     Padding="10"
+                                     BackgroundColor="Transparent"
+                                     Command="{Binding SwapOrientationCommand}"
+                                     SemanticProperties.Description="Swap width and height">
+                            <ImageButton.Source>
+                                <FontImageSource Glyph="&#xe8d4;"
+                                                 FontFamily="{StaticResource IconFontRegular}"
+                                                 Size="24"
+                                                 Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                            </ImageButton.Source>
+                        </ImageButton>
+                    </Grid>
 
-                </Grid>
-                
-                <!-- Height -->
+                    <Grid ColumnDefinitions="*,auto">
+                        <Label Grid.Column="0" Text="Preserve Aspect Ratio:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
+                        <Switch Grid.Column="1" VerticalOptions="Center" IsToggled="{Binding PreserveAspectRatio}" />
+                    </Grid>
 
-                <Grid Grid.Row="1"
-                      Grid.Column="2"
-                      ColumnDefinitions="auto,auto"
-                      RowSpacing="0"
-                      VerticalOptions="Center">
+                    <Grid ColumnDefinitions="auto,*">
+                        <Label Grid.Column="0" Text="Width:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
+                        <Entry Grid.Column="1" x:Name="WidthEntry" Text="{Binding WidthEntryValue}" Keyboard="Numeric" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
+                            <Entry.Behaviors>
+                                <behaviors:CursorToEndOnFocusBehavior />
+                                <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
+                            </Entry.Behaviors>
+                        </Entry>
+                    </Grid>
+                    <Slider Minimum="{Binding MinimumWidthHeight}" Maximum="{Binding MaximumWidthHeight}" Value="{Binding WidthSliderValue}" DragCompletedCommand="{Binding UpdateAllValuesCommand}" HeightRequest="44" />
 
-                    <Rectangle HeightRequest="2" WidthRequest="10" VerticalOptions="Start" Fill="{StaticResource Gray400}"/>
-                    <Rectangle HeightRequest="{Binding ExampleRectangleHeight}" WidthRequest="2" Fill="{StaticResource Gray300}"/>
-                    <Rectangle HeightRequest="2" WidthRequest="10" VerticalOptions="End" Fill="{StaticResource Gray400}"/>
+                    <Grid ColumnDefinitions="auto,*">
+                        <Label Grid.Column="0" Text="Height:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
+                        <Entry Grid.Column="1" x:Name="HeightEntry" Text="{Binding HeightEntryValue}" Keyboard="Numeric" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
+                            <Entry.Behaviors>
+                                <behaviors:CursorToEndOnFocusBehavior />
+                                <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
+                            </Entry.Behaviors>
+                        </Entry>
+                    </Grid>
+                    <Slider Minimum="{Binding MinimumWidthHeight}" Maximum="{Binding MaximumWidthHeight}" Value="{Binding HeightSliderValue}" DragCompletedCommand="{Binding UpdateAllValuesCommand}" HeightRequest="44" />
 
-                    <Label Grid.Column="1"
-                           VerticalTextAlignment="Center"
-                           Text="{Binding Height}" />
+                </VerticalStackLayout>
+            </ScrollView>
 
-                </Grid>
-            </Grid>
-
-            <Grid ColumnDefinitions="auto,*">
-                <Label Grid.Column="0" Text="Aspect Ratio:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
-                <Entry Grid.Column="1" x:Name="AspectRatioEntry" Text="{Binding AspectRatioEntryValue}" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
-                    <Entry.Behaviors>
-                        <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
-                    </Entry.Behaviors>
-                </Entry>
-            </Grid>
-
-            <Grid ColumnDefinitions="*,auto">
-                <Label Grid.Column="0" Text="Preserve Aspect Ratio:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
-                <Switch Grid.Column="1" VerticalOptions="Center" IsToggled="{Binding PreserveAspectRatio}" />
-            </Grid>
-
-            <Grid ColumnDefinitions="auto,*">
-                <Label Grid.Column="0" Text="Width (mult. of 8):" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
-                <Entry Grid.Column="1" x:Name="WidthEntry" Text="{Binding WidthEntryValue}" Keyboard="Numeric" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
-                    <Entry.Behaviors>
-                        <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
-                    </Entry.Behaviors>
-                </Entry>
-            </Grid>
-            <Slider Minimum="{Binding MinimumWidthHeight}" Maximum="{Binding MaximumWidthHeight}" Value="{Binding WidthSliderValue}" DragCompletedCommand="{Binding UpdateAllValuesCommand}" />
-
-            <Grid ColumnDefinitions="auto,*">
-                <Label Grid.Column="0" Text="Height (mult. of 8):" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
-                <Entry Grid.Column="1" x:Name="HeightEntry" Text="{Binding HeightEntryValue}" Keyboard="Numeric" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
-                    <Entry.Behaviors>
-                        <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
-                    </Entry.Behaviors>
-                </Entry>
-            </Grid>
-            <Slider Minimum="{Binding MinimumWidthHeight}" Maximum="{Binding MaximumWidthHeight}" Value="{Binding HeightSliderValue}" DragCompletedCommand="{Binding UpdateAllValuesCommand}" />
-
-            <HorizontalStackLayout HorizontalOptions="End"
+            <HorizontalStackLayout Grid.Row="1"
+                                   HorizontalOptions="End"
                                    Spacing="10">
-                <Button Text="Cancel" 
+                <Button Text="Cancel"
                         HorizontalOptions="Center"
                         Command="{Binding CancelCommand}"
                         BackgroundColor="Transparent"
                         TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}"/>
-                <Button Text="Confirm" 
+                <Button Text="Confirm"
                         HorizontalOptions="Center"
                         Command="{Binding ConfirmCommand}" />
             </HorizontalStackLayout>
-        </VerticalStackLayout>
+        </Grid>
     </Border>
 </popups:BasePopup>

@@ -2,6 +2,9 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Mogri.Interfaces.ViewModels.Popups;
 
+/// <summary>
+/// ViewModel contract for selecting target dimensions and arbitrary aspect ratios.
+/// </summary>
 public interface IResolutionSelectPopupViewModel : IPopupBaseViewModel
 {
     double AspectRatioDouble { get; set; }
@@ -9,6 +12,10 @@ public interface IResolutionSelectPopupViewModel : IPopupBaseViewModel
     string? AspectRatioString { get; set; }
 
     string? AspectRatioEntryValue { get; set; }
+
+    string? SelectedPresetRatio { get; set; }
+
+    bool HasSourceImageAspectRatio { get; set; }
 
     double Width { get; set; }
 
@@ -43,4 +50,10 @@ public interface IResolutionSelectPopupViewModel : IPopupBaseViewModel
     IAsyncRelayCommand ConfirmCommand { get; }
 
     IRelayCommand<string[]> UpdateAllValuesCommand { get; }
+
+    IRelayCommand<string> SelectAspectRatioPresetCommand { get; }
+
+    IRelayCommand SwapOrientationCommand { get; }
+
+    IRelayCommand MatchSourceImageAspectRatioCommand { get; }
 }

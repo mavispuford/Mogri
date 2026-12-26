@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Mogri.Helpers;
 
 public static class MathHelper
@@ -35,6 +37,214 @@ public static class MathHelper
     public static double ConstrainDimensionValue(double value)
     {
         return double.Clamp(Math.Round(value / Constants.ResolutionValueDivisor) * Constants.ResolutionValueDivisor, Constants.MinimumWidthHeight, Constants.MaximumWidthHeight);
+    }
+
+    /// <summary>
+    /// Parses a colon-separated aspect ratio string (e.g. "16:9" or "2.39:1") using invariant number formatting.
+    /// </summary>
+    public static bool TryParseAspectRatio(string? input, out double aspectWidth, out double aspectHeight)
+    {
+        aspectWidth = 0;
+        aspectHeight = 0;
+
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return false;
+        }
+
+        var parts = input.Split(':');
+        if (parts.Length != 2)
+        {
+            return false;
+        }
+
+        if (!double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedWidth) ||
+            !double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedHeight) ||
+            !double.IsFinite(parsedWidth) ||
+            !double.IsFinite(parsedHeight) ||
+            parsedWidth <= 0 ||
+            parsedHeight <= 0)
+        {
+            return false;
+        }
+
+        aspectWidth = parsedWidth;
+        aspectHeight = parsedHeight;
+        return true;
+    }
+
+    /// <summary>
+    /// Formats an aspect ratio pair, reducing whole-integer ratios by their GCD and formatting decimals invariantly.
+    /// </summary>
+    public static string FormatAspectRatio(double aspectWidth, double aspectHeight)
+    {
+        if (!double.IsFinite(aspectWidth) || !double.IsFinite(aspectHeight) ||
+            aspectWidth <= 0 || aspectHeight <= 0)
+        {
+            return string.Empty;
+        }
+
+        var isWholeWidth = aspectWidth >= 1 && aspectWidth <= int.MaxValue && Math.Abs(aspectWidth - Math.Round(aspectWidth)) < 1e-9;
+        var isWholeHeight = aspectHeight >= 1 && aspectHeight <= int.MaxValue && Math.Abs(aspectHeight - Math.Round(aspectHeight)) < 1e-9;
+
+        if (isWholeWidth && isWholeHeight)
+        {
+            var intWidth = (int)Math.Round(aspectWidth);
+            var intHeight = (int)Math.Round(aspectHeight);
+            var gcd = GreatestCommonDivisor(intWidth, intHeight);
+            if (gcd > 0)
+            {
+                return $"{intWidth / gcd}:{intHeight / gcd}";
+            }
+        }
+
+        return $"{aspectWidth.ToString("0.####", CultureInfo.InvariantCulture)}:{aspectHeight.ToString("0.####", CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>
+    /// Computes multiple-of-8 dimensions matching the target aspect ratio and pixel budget, bounded by app min/max limits.
+    /// </summary>
+    public static (double Width, double Height) GetDimensionsForAspectRatio(double aspectRatio, double targetPixelBudget)
+    {
+        if (!double.IsFinite(aspectRatio) || !double.IsFinite(targetPixelBudget) ||
+            aspectRatio <= 0 || targetPixelBudget <= 0)
+        {
+            return (0, 0);
+        }
+
+        var min = Constants.MinimumWidthHeight;
+        var max = Constants.MaximumWidthHeight;
+        var step = Constants.ResolutionValueDivisor;
+        var budget = Math.Clamp(targetPixelBudget, min * min, max * max);
+
+        var idealWidth = Math.Sqrt(budget * aspectRatio);
+        var idealHeight = Math.Sqrt(budget / aspectRatio);
+
+        if (idealWidth > max)
+        {
+            idealWidth = max;
+            idealHeight = idealWidth / aspectRatio;
+        }
+
+        if (idealHeight > max)
+        {
+            idealHeight = max;
+            idealWidth = idealHeight * aspectRatio;
+        }
+
+        if (idealWidth < min)
+        {
+            idealWidth = min;
+            idealHeight = idealWidth / aspectRatio;
+        }
+
+        if (idealHeight < min)
+        {
+            idealHeight = min;
+            idealWidth = idealHeight * aspectRatio;
+        }
+
+        idealWidth = Math.Clamp(idealWidth, min, max);
+        idealHeight = Math.Clamp(idealHeight, min, max);
+
+        var widthCandidates = new[]
+        {
+            Math.Clamp(Math.Floor(idealWidth / step) * step, min, max),
+            Math.Clamp(Math.Ceiling(idealWidth / step) * step, min, max)
+        };
+        var heightCandidates = new[]
+        {
+            Math.Clamp(Math.Floor(idealHeight / step) * step, min, max),
+            Math.Clamp(Math.Ceiling(idealHeight / step) * step, min, max)
+        };
+
+        var bestWidth = ConstrainDimensionValue(idealWidth);
+        var bestHeight = ConstrainDimensionValue(idealHeight);
+        var bestRatioError = double.PositiveInfinity;
+        var bestAreaError = double.PositiveInfinity;
+        var bestDistance = double.PositiveInfinity;
+
+        foreach (var candidateWidth in widthCandidates)
+        {
+            foreach (var candidateHeight in heightCandidates)
+            {
+                var ratioError = Math.Abs(Math.Log((candidateWidth / candidateHeight) / aspectRatio));
+                var areaError = Math.Abs(Math.Log((candidateWidth * candidateHeight) / budget));
+                var distance = Math.Abs(candidateWidth - idealWidth) + Math.Abs(candidateHeight - idealHeight);
+
+                const double tolerance = 1e-9;
+                var isBetter = ratioError < bestRatioError - tolerance ||
+                    (Math.Abs(ratioError - bestRatioError) <= tolerance && areaError < bestAreaError - tolerance) ||
+                    (Math.Abs(ratioError - bestRatioError) <= tolerance && Math.Abs(areaError - bestAreaError) <= tolerance && distance < bestDistance);
+
+                if (isBetter)
+                {
+                    bestWidth = candidateWidth;
+                    bestHeight = candidateHeight;
+                    bestRatioError = ratioError;
+                    bestAreaError = areaError;
+                    bestDistance = distance;
+                }
+            }
+        }
+
+        return (bestWidth, bestHeight);
+    }
+
+    /// <summary>
+    /// Snaps a requested width to the nearest valid multiple-of-8 pair while preserving the locked aspect ratio within bounds.
+    /// </summary>
+    public static (double Width, double Height) CalculateLockedDimensionsFromWidth(double requestedWidth, double aspectRatio)
+    {
+        if (!double.IsFinite(requestedWidth) || !double.IsFinite(aspectRatio) || aspectRatio <= 0)
+        {
+            return (0, 0);
+        }
+
+        var min = Constants.MinimumWidthHeight;
+        var max = Constants.MaximumWidthHeight;
+
+        var rawMinWidth = Math.Max(min, min * aspectRatio);
+        var rawMaxWidth = Math.Min(max, max * aspectRatio);
+
+        if (rawMinWidth > rawMaxWidth)
+        {
+            return aspectRatio >= 1 ? (max, min) : (min, max);
+        }
+
+        var clampedWidth = Math.Clamp(requestedWidth, rawMinWidth, rawMaxWidth);
+        var snappedWidth = ConstrainDimensionValue(clampedWidth);
+        var snappedHeight = ConstrainDimensionValue(snappedWidth / aspectRatio);
+
+        return (snappedWidth, snappedHeight);
+    }
+
+    /// <summary>
+    /// Snaps a requested height to the nearest valid multiple-of-8 pair while preserving the locked aspect ratio within bounds.
+    /// </summary>
+    public static (double Width, double Height) CalculateLockedDimensionsFromHeight(double requestedHeight, double aspectRatio)
+    {
+        if (!double.IsFinite(requestedHeight) || !double.IsFinite(aspectRatio) || aspectRatio <= 0)
+        {
+            return (0, 0);
+        }
+
+        var min = Constants.MinimumWidthHeight;
+        var max = Constants.MaximumWidthHeight;
+
+        var rawMinHeight = Math.Max(min, min / aspectRatio);
+        var rawMaxHeight = Math.Min(max, max / aspectRatio);
+
+        if (rawMinHeight > rawMaxHeight)
+        {
+            return aspectRatio >= 1 ? (max, min) : (min, max);
+        }
+
+        var clampedHeight = Math.Clamp(requestedHeight, rawMinHeight, rawMaxHeight);
+        var snappedHeight = ConstrainDimensionValue(clampedHeight);
+        var snappedWidth = ConstrainDimensionValue(snappedHeight * aspectRatio);
+
+        return (snappedWidth, snappedHeight);
     }
 
     public enum DimensionConstraint

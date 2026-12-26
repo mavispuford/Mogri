@@ -2,8 +2,8 @@
 <views:BasePage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
                 xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
+                xmlns:behaviors="clr-namespace:Mogri.Behaviors"
                 xmlns:pages="clr-namespace:Mogri.Interfaces.ViewModels.Pages"
-                xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels"
                 xmlns:views="clr-namespace:Mogri.Views"
                 xmlns:s="clr-namespace:System;assembly=mscorlib"
                 x:Class="Mogri.Views.ImageToImageSettingsPage"
@@ -18,10 +18,24 @@
             <toolkit:IsNotNullConverter x:Key="IsNotNullConverter" />
 
             <Style TargetType="Label" x:Key="SettingLabel" BasedOn="{StaticResource LabelHeader}">
-                <Setter Property="VerticalTextAlignment" Value="Center"/>
+                <Setter Property="VerticalTextAlignment" Value="Center" />
+            </Style>
+
+            <Style TargetType="Label" x:Key="SettingSubtitle" BasedOn="{StaticResource DefaultLabelStyle}">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+            </Style>
+
+            <Style TargetType="Border" x:Key="SectionCard">
+                <Setter Property="StrokeShape" Value="RoundRectangle 12" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}" />
+                <Setter Property="Padding" Value="16" />
             </Style>
         </ResourceDictionary>
     </views:BasePage.Resources>
+
     <Shell.TitleView>
         <Label Text="Image to Image Settings" Style="{StaticResource LabelTitleView}" />
     </Shell.TitleView>
@@ -30,7 +44,7 @@
         <ToolbarItem Command="{Binding ResetValuesCommand}"
                      Text="Reset">
             <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
+                <FontImageSource Glyph="&#xf053;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
     </views:BasePage.ToolbarItems>
@@ -40,153 +54,342 @@
           Margin="0">
 
         <ScrollView Grid.Row="0" Orientation="Vertical">
+            <VerticalStackLayout Padding="16" Spacing="14">
 
-            <Grid Padding="16"
-                  RowDefinitions="auto, auto, auto, auto, auto, auto, auto, auto"
-                  RowSpacing="10"
-                  ColumnSpacing="16"
-                  ColumnDefinitions="32,*,auto"
-                  HorizontalOptions="Fill">
+                <!-- Change Strength -->
+                <Border Style="{StaticResource SectionCard}">
+                    <VerticalStackLayout Spacing="4">
+                        <Grid ColumnDefinitions="28, *, 76" ColumnSpacing="12">
+                            <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe3e9;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                <Label Text="Change Strength" Style="{StaticResource SettingLabel}" />
+                                <Label Text="Original image (no diffusion)"
+                                       Style="{StaticResource SettingSubtitle}"
+                                       IsVisible="{Binding IsOriginalStrength}" />
+                            </VerticalStackLayout>
+                            <Entry Grid.Column="2"
+                                   Text="{Binding StrengthText}"
+                                   Keyboard="Numeric"
+                                   FontSize="16"
+                                   MaxLength="5"
+                                   HorizontalTextAlignment="End"
+                                   VerticalOptions="Center">
+                                <Entry.Behaviors>
+                                    <behaviors:CursorToEndOnFocusBehavior />
+                                    <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding CommitStrengthTextCommand}" />
+                                </Entry.Behaviors>
+                            </Entry>
+                        </Grid>
 
-                <Image Grid.Row="0" Grid.Column="0" WidthRequest="32">
-                    <Image.Source>
-                        <FontImageSource Glyph="&#xe3e9;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </Image.Source>
-                </Image>
-                <Label Grid.Row="0" Grid.Column="1" Text="Strength:" Style="{StaticResource SettingLabel}"/>
-                <Entry Grid.Row="0" Grid.Column="2" Placeholder="{Binding StrengthPlaceholder}" Text="{Binding Strength}" Keyboard="Numeric" FontSize="16" MaxLength="6" HorizontalTextAlignment="End" />
+                        <Grid ColumnDefinitions="40, *, 40" ColumnSpacing="4">
+                            <ImageButton Grid.Column="0"
+                                         WidthRequest="40"
+                                         HeightRequest="44"
+                                         Padding="8"
+                                         BackgroundColor="Transparent"
+                                         IsEnabled="{Binding CanDecrementStrength}"
+                                         Command="{Binding DecrementStrengthCommand}"
+                                         SemanticProperties.Description="Decrease strength by 0.01">
+                                <ImageButton.Source>
+                                    <FontImageSource Glyph="&#xe15b;"
+                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                     Size="22"
+                                                     Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </ImageButton.Source>
+                                <ImageButton.Triggers>
+                                    <DataTrigger TargetType="ImageButton" Binding="{Binding CanDecrementStrength}" Value="False">
+                                        <Setter Property="Opacity" Value="0.35" />
+                                    </DataTrigger>
+                                </ImageButton.Triggers>
+                            </ImageButton>
 
-                <Image Grid.Row="1" Grid.Column="0" WidthRequest="32">
-                    <Image.Source>
-                        <FontImageSource Glyph="&#xe3f4;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </Image.Source>
-                </Image>
-                <Label Grid.Row="1" Grid.Column="1" Text="Source Image:" Style="{StaticResource SettingLabel}"/>
+                            <Slider Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="1"
+                                    Value="{Binding Strength}"
+                                    ValueChanged="StrengthSlider_ValueChanged"
+                                    HeightRequest="44"
+                                    VerticalOptions="Center" />
 
-                <Border Grid.Row="2" Grid.ColumnSpan="3"
-                        BackgroundColor="{StaticResource Gray300}"
-                        StrokeShape="RoundRectangle 10"
-                        Stroke="Transparent"
-                        StrokeThickness="0"
-                        HorizontalOptions="Center">
+                            <ImageButton Grid.Column="2"
+                                         WidthRequest="40"
+                                         HeightRequest="44"
+                                         Padding="8"
+                                         BackgroundColor="Transparent"
+                                         IsEnabled="{Binding CanIncrementStrength}"
+                                         Command="{Binding IncrementStrengthCommand}"
+                                         SemanticProperties.Description="Increase strength by 0.01">
+                                <ImageButton.Source>
+                                    <FontImageSource Glyph="&#xe145;"
+                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                     Size="22"
+                                                     Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </ImageButton.Source>
+                                <ImageButton.Triggers>
+                                    <DataTrigger TargetType="ImageButton" Binding="{Binding CanIncrementStrength}" Value="False">
+                                        <Setter Property="Opacity" Value="0.35" />
+                                    </DataTrigger>
+                                </ImageButton.Triggers>
+                            </ImageButton>
+                        </Grid>
 
-                    <Grid Grid.Row="2" Grid.ColumnSpan="3"
-                      HeightRequest="140" WidthRequest="140"
-                      BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource White}}">
-                        <Grid.GestureRecognizers>
-                            <TapGestureRecognizer Command="{Binding ShowMediaPickerCommand}">
-                                <TapGestureRecognizer.CommandParameter>
-                                    <s:Boolean>True</s:Boolean>
-                                </TapGestureRecognizer.CommandParameter>
-                            </TapGestureRecognizer>
-                        </Grid.GestureRecognizers>
-
-                        <Label Text="Tap to set source image" HorizontalOptions="Fill" VerticalOptions="Fill" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" Padding="20" TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource LivingCoral}}"
-                           FontAttributes="Bold" IsVisible="{Binding InitImageSource, Converter={StaticResource IsNullConverter}}" />
-
-                        <Image x:Name="InitImage"
-                           Source="{Binding InitImageSource}" Aspect="AspectFit" HorizontalOptions="Fill" VerticalOptions="Fill"
-                           IsVisible="{Binding InitImageSource, Converter={StaticResource IsNotNullConverter}}"/>
-
-                        <ActivityIndicator HorizontalOptions="Center" VerticalOptions="Center" Scale="{OnPlatform Android=1, iOS=1.5}">
-                            <ActivityIndicator.IsRunning>
-                                <MultiBinding Converter="{StaticResource AnyTrueConverter}" >
-                                    <Binding Source="{x:Reference InitImage}" Path="IsLoading" x:DataType="Image" />
-                                    <Binding Path="IsLoadingInitImage" />
-                                </MultiBinding>
-                            </ActivityIndicator.IsRunning>
-                            <ActivityIndicator.IsVisible>
-                                <MultiBinding Converter="{StaticResource AnyTrueConverter}" >
-                                    <Binding Source="{x:Reference InitImage}" Path="IsLoading" x:DataType="Image" />
-                                    <Binding Path="IsLoadingInitImage" />
-                                </MultiBinding>
-                            </ActivityIndicator.IsVisible>
-                        </ActivityIndicator>
-
-                    </Grid>
-
+                        <Grid ColumnDefinitions="*, *, *" Margin="44,0">
+                            <Label Grid.Column="0" Text="Subtle" Style="{StaticResource SettingSubtitle}" HorizontalTextAlignment="Start" />
+                            <Label Grid.Column="1" Text="Balanced" Style="{StaticResource SettingSubtitle}" HorizontalTextAlignment="Center" />
+                            <Label Grid.Column="2" Text="Creative" Style="{StaticResource SettingSubtitle}" HorizontalTextAlignment="End" />
+                        </Grid>
+                    </VerticalStackLayout>
                 </Border>
 
-                <Image Grid.Row="3" Grid.Column="0" WidthRequest="32">
-                    <Image.Source>
-                        <FontImageSource Glyph="&#xe72e;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </Image.Source>
-                </Image>
-                <Label Grid.Row="3" Grid.Column="1" Text="Mask Image:" Style="{StaticResource SettingLabel}"/>
+                <!-- Source Image -->
+                <Border Style="{StaticResource SectionCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="28, *, 44" ColumnSpacing="12" MinimumHeightRequest="44">
+                            <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe3f4;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Grid.Column="1" Text="Source Image" Style="{StaticResource SettingLabel}" />
+                            <ImageButton Grid.Column="2"
+                                         WidthRequest="44"
+                                         HeightRequest="44"
+                                         Padding="10"
+                                         BackgroundColor="Transparent"
+                                         IsVisible="{Binding HasInitImage}"
+                                         Command="{Binding ClearInitImageCommand}"
+                                         SemanticProperties.Description="Clear source image">
+                                <ImageButton.Source>
+                                    <FontImageSource Glyph="&#xe5cd;"
+                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                     Size="22"
+                                                     Color="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}" />
+                                </ImageButton.Source>
+                            </ImageButton>
+                        </Grid>
 
-                <Border Grid.Row="4" Grid.ColumnSpan="3"
-                        BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource White}}"
-                        StrokeShape="RoundRectangle 10"
-                        Stroke="Transparent"
-                        StrokeThickness="0"
-                        HorizontalOptions="Center">
+                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource White}}"
+                                StrokeShape="RoundRectangle 10"
+                                Stroke="Transparent"
+                                StrokeThickness="0"
+                                HorizontalOptions="Center">
+                            <Grid HeightRequest="140" WidthRequest="140">
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding ShowMediaPickerCommand}">
+                                        <TapGestureRecognizer.CommandParameter>
+                                            <s:Boolean>True</s:Boolean>
+                                        </TapGestureRecognizer.CommandParameter>
+                                    </TapGestureRecognizer>
+                                </Grid.GestureRecognizers>
 
-                    <Grid HeightRequest="140" WidthRequest="140">
-                        <Grid.GestureRecognizers>
-                            <TapGestureRecognizer Command="{Binding ShowMediaPickerCommand}">
-                                <TapGestureRecognizer.CommandParameter>
-                                    <s:Boolean>False</s:Boolean>
-                                </TapGestureRecognizer.CommandParameter>
-                            </TapGestureRecognizer>
-                        </Grid.GestureRecognizers>
+                                <Label Text="Tap to set source image"
+                                       HorizontalOptions="Fill"
+                                       VerticalOptions="Fill"
+                                       HorizontalTextAlignment="Center"
+                                       VerticalTextAlignment="Center"
+                                       Padding="20"
+                                       TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource LivingCoral}}"
+                                       FontAttributes="Bold"
+                                       IsVisible="{Binding InitImageSource, Converter={StaticResource IsNullConverter}}" />
 
-                        <Label Text="Tap to set the mask" HorizontalOptions="Fill" VerticalOptions="Fill" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" Padding="20" TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource LivingCoral}}"
-                           FontAttributes="Bold" IsVisible="{Binding MaskImageSource, Converter={StaticResource IsNullConverter}}" />
+                                <Image x:Name="InitImage"
+                                       Source="{Binding InitImageSource}"
+                                       Aspect="AspectFit"
+                                       HorizontalOptions="Fill"
+                                       VerticalOptions="Fill"
+                                       IsVisible="{Binding InitImageSource, Converter={StaticResource IsNotNullConverter}}" />
 
-                        <Image x:Name="MaskImage"
-                           Source="{Binding MaskImageSource}" Aspect="AspectFit" HorizontalOptions="Fill" VerticalOptions="Fill"
-                           IsVisible="{Binding MaskImageSource, Converter={StaticResource IsNotNullConverter}}"/>
+                                <ActivityIndicator HorizontalOptions="Center" VerticalOptions="Center" Scale="{OnPlatform Android=1, iOS=1.5}">
+                                    <ActivityIndicator.IsRunning>
+                                        <MultiBinding Converter="{StaticResource AnyTrueConverter}">
+                                            <Binding Source="{x:Reference InitImage}" Path="IsLoading" x:DataType="Image" />
+                                            <Binding Path="IsLoadingInitImage" />
+                                        </MultiBinding>
+                                    </ActivityIndicator.IsRunning>
+                                    <ActivityIndicator.IsVisible>
+                                        <MultiBinding Converter="{StaticResource AnyTrueConverter}">
+                                            <Binding Source="{x:Reference InitImage}" Path="IsLoading" x:DataType="Image" />
+                                            <Binding Path="IsLoadingInitImage" />
+                                        </MultiBinding>
+                                    </ActivityIndicator.IsVisible>
+                                </ActivityIndicator>
+                            </Grid>
+                        </Border>
 
-                        <ActivityIndicator HorizontalOptions="Center" VerticalOptions="Center" Scale="{OnPlatform Android=1, iOS=1.5}">
-                            <ActivityIndicator.IsRunning>
-                                <MultiBinding Converter="{StaticResource AnyTrueConverter}" >
-                                    <Binding Source="{x:Reference MaskImage}" Path="IsLoading" x:DataType="Image" />
-                                    <Binding Path="IsLoadingMaskImage" />
-                                </MultiBinding>
-                            </ActivityIndicator.IsRunning>
-                            <ActivityIndicator.IsVisible>
-                                <MultiBinding Converter="{StaticResource AnyTrueConverter}" >
-                                    <Binding Source="{x:Reference MaskImage}" Path="IsLoading" x:DataType="Image" />
-                                    <Binding Path="IsLoadingMaskImage" />
-                                </MultiBinding>
-                            </ActivityIndicator.IsVisible>
-                        </ActivityIndicator>
-
-                    </Grid>
-
+                        <Button Text="Edit on Canvas"
+                                IsVisible="{Binding HasInitImage}"
+                                Command="{Binding EditOnCanvasCommand}"
+                                HorizontalOptions="Center"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource Cadet}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}"
+                                Padding="18,8" />
+                    </VerticalStackLayout>
                 </Border>
 
-                <Image Grid.Row="5" Grid.Column="0" WidthRequest="32">
-                    <Image.Source>
-                        <FontImageSource Glyph="&#xe434;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </Image.Source>
-                </Image>
-                <Label Grid.Row="5" Grid.Column="1" Text="Fit Image (on server):" Style="{StaticResource SettingLabel}"/>
-                <Switch Grid.Row="5" Grid.Column="2" HorizontalOptions="End" IsToggled="{Binding FitImageServerSide}" />
+                <!-- Mask Image & Mask Blur -->
+                <Border Style="{StaticResource SectionCard}" IsVisible="{Binding IsMaskSectionVisible}">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="28, *, 44" ColumnSpacing="12" MinimumHeightRequest="44">
+                            <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe72e;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                            </Image>
+                            <Label Grid.Column="1" Text="Mask Image" Style="{StaticResource SettingLabel}" />
+                            <ImageButton Grid.Column="2"
+                                         WidthRequest="44"
+                                         HeightRequest="44"
+                                         Padding="10"
+                                         BackgroundColor="Transparent"
+                                         IsVisible="{Binding HasMaskImage}"
+                                         Command="{Binding ClearMaskImageCommand}"
+                                         SemanticProperties.Description="Clear mask image">
+                                <ImageButton.Source>
+                                    <FontImageSource Glyph="&#xe5cd;"
+                                                     FontFamily="{StaticResource IconFontRegular}"
+                                                     Size="22"
+                                                     Color="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}" />
+                                </ImageButton.Source>
+                            </ImageButton>
+                        </Grid>
 
-                <Image Grid.Row="6" Grid.Column="0" WidthRequest="32">
-                    <Image.Source>
-                        <FontImageSource Glyph="&#xe434;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </Image.Source>
-                </Image>
-                <Label Grid.Row="6" Grid.Column="1" Text="Fit Image (before sending):" Style="{StaticResource SettingLabel}"/>
-                <Switch Grid.Row="6" Grid.Column="2" HorizontalOptions="End" IsToggled="{Binding FitImageClientSide}" />
+                        <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource White}}"
+                                StrokeShape="RoundRectangle 10"
+                                Stroke="Transparent"
+                                StrokeThickness="0"
+                                HorizontalOptions="Center">
+                            <Grid HeightRequest="140" WidthRequest="140">
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding ShowMediaPickerCommand}">
+                                        <TapGestureRecognizer.CommandParameter>
+                                            <s:Boolean>False</s:Boolean>
+                                        </TapGestureRecognizer.CommandParameter>
+                                    </TapGestureRecognizer>
+                                </Grid.GestureRecognizers>
 
-                <Image Grid.Row="7" Grid.Column="0" WidthRequest="32">
-                    <Image.Source>
-                        <FontImageSource Glyph="&#xe3e9;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </Image.Source>
-                </Image>
-                <Label Grid.Row="7" Grid.Column="1" Text="Mask Blur:" Style="{StaticResource SettingLabel}"/>
-                <Entry Grid.Row="7" Grid.Column="2" Placeholder="{Binding MaskBlurPlaceholder}" Text="{Binding MaskBlur}" Keyboard="Numeric" FontSize="16" MaxLength="3" HorizontalTextAlignment="End" />
+                                <Label Text="Tap to set a mask"
+                                       HorizontalOptions="Fill"
+                                       VerticalOptions="Fill"
+                                       HorizontalTextAlignment="Center"
+                                       VerticalTextAlignment="Center"
+                                       Padding="20"
+                                       TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource LivingCoral}}"
+                                       FontAttributes="Bold"
+                                       IsVisible="{Binding MaskImageSource, Converter={StaticResource IsNullConverter}}" />
 
-            </Grid>
+                                <Image x:Name="MaskImage"
+                                       Source="{Binding MaskImageSource}"
+                                       Aspect="AspectFit"
+                                       HorizontalOptions="Fill"
+                                       VerticalOptions="Fill"
+                                       IsVisible="{Binding MaskImageSource, Converter={StaticResource IsNotNullConverter}}" />
 
+                                <ActivityIndicator HorizontalOptions="Center" VerticalOptions="Center" Scale="{OnPlatform Android=1, iOS=1.5}">
+                                    <ActivityIndicator.IsRunning>
+                                        <MultiBinding Converter="{StaticResource AnyTrueConverter}">
+                                            <Binding Source="{x:Reference MaskImage}" Path="IsLoading" x:DataType="Image" />
+                                            <Binding Path="IsLoadingMaskImage" />
+                                        </MultiBinding>
+                                    </ActivityIndicator.IsRunning>
+                                    <ActivityIndicator.IsVisible>
+                                        <MultiBinding Converter="{StaticResource AnyTrueConverter}">
+                                            <Binding Source="{x:Reference MaskImage}" Path="IsLoading" x:DataType="Image" />
+                                            <Binding Path="IsLoadingMaskImage" />
+                                        </MultiBinding>
+                                    </ActivityIndicator.IsVisible>
+                                </ActivityIndicator>
+                            </Grid>
+                        </Border>
+
+                        <VerticalStackLayout Spacing="12" IsVisible="{Binding HasMaskImage}">
+                            <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                            <Grid ColumnDefinitions="28, auto, *" ColumnSpacing="12">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe3e9;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <Label Grid.Column="1" Text="Mask Blur:" Style="{StaticResource SettingLabel}" />
+                                <Entry Grid.Column="2"
+                                       Placeholder="{Binding MaskBlurPlaceholder}"
+                                       Text="{Binding MaskBlur}"
+                                       Keyboard="Numeric"
+                                       FontSize="16"
+                                       MaxLength="3"
+                                       HorizontalTextAlignment="End">
+                                    <Entry.Behaviors>
+                                        <behaviors:CursorToEndOnFocusBehavior />
+                                    </Entry.Behaviors>
+                                </Entry>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Collapsible Advanced -->
+                <Border Style="{StaticResource SectionCard}" Padding="0">
+                    <VerticalStackLayout Spacing="0">
+                        <Grid Padding="16,14"
+                              ColumnDefinitions="*, 28"
+                              ColumnSpacing="12"
+                              MinimumHeightRequest="52">
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding ToggleAdvancedCommand}" />
+                            </Grid.GestureRecognizers>
+                            <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Advanced" Style="{StaticResource LabelHeaderBold}" />
+                                <Label Text="{Binding AdvancedSummaryText}"
+                                       Style="{StaticResource SettingSubtitle}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="2" />
+                            </VerticalStackLayout>
+                            <Image Grid.Column="1"
+                                   WidthRequest="24"
+                                   HeightRequest="24"
+                                   VerticalOptions="Center"
+                                   HorizontalOptions="End">
+                                <Image.Source>
+                                    <FontImageSource Glyph="&#xe5cf;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                </Image.Source>
+                                <Image.Triggers>
+                                    <DataTrigger TargetType="Image" Binding="{Binding IsAdvancedExpanded}" Value="True">
+                                        <Setter Property="Rotation" Value="180" />
+                                    </DataTrigger>
+                                </Image.Triggers>
+                            </Image>
+                        </Grid>
+
+                        <VerticalStackLayout IsVisible="{Binding IsAdvancedExpanded}" Padding="16,0,16,16" Spacing="12">
+                            <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                            <Grid ColumnDefinitions="28, *, auto" ColumnSpacing="12">
+                                <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe434;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
+                                    </Image.Source>
+                                </Image>
+                                <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Auto-resize before upload" Style="{StaticResource SettingLabel}" />
+                                    <Label Text="Fits source image to target size before uploading" Style="{StaticResource SettingSubtitle}" />
+                                </VerticalStackLayout>
+                                <Switch Grid.Column="2"
+                                        HorizontalOptions="End"
+                                        VerticalOptions="Center"
+                                        IsToggled="{Binding FitImageClientSide}" />
+                            </Grid>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+            </VerticalStackLayout>
         </ScrollView>
 
         <HorizontalStackLayout Grid.Row="1" Spacing="10" HorizontalOptions="End" Padding="10">
             <Button Text="Cancel" Command="{Binding CancelCommand}" BackgroundColor="Transparent" TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
-            <Button Text="Confirm" Command="{Binding ConfirmSettingsCommand}" />
+            <Button Text="Apply" Command="{Binding ConfirmSettingsCommand}" WidthRequest="100" />
         </HorizontalStackLayout>
 
     </Grid>
