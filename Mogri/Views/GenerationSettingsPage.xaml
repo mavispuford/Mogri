@@ -27,6 +27,15 @@
                 <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}" />
                 <Setter Property="Padding" Value="16" />
             </Style>
+
+            <Style TargetType="Border" x:Key="SelectorField">
+                <Setter Property="StrokeShape" Value="RoundRectangle 10" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray950}}" />
+                <Setter Property="Padding" Value="12,10" />
+                <Setter Property="MinimumHeightRequest" Value="48" />
+            </Style>
         </ResourceDictionary>
     </views:BasePage.Resources>
 
@@ -84,7 +93,7 @@
                     <VerticalStackLayout Spacing="14">
 
                         <!-- Model -->
-                        <VerticalStackLayout Spacing="2">
+                        <VerticalStackLayout Spacing="6">
                             <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
                                 <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
                                     <Image.Source>
@@ -93,13 +102,36 @@
                                 </Image>
                                 <Label Grid.Column="1" Text="Model:" Style="{StaticResource SettingLabel}" />
                             </Grid>
-                            <Picker Title="Model"
-                                    ItemsSource="{Binding AvailableModelValues}"
-                                    ItemDisplayBinding="{Binding DisplayName}"
-                                    SelectedItem="{Binding Model}"
-                                    FontSize="16"
-                                    HorizontalTextAlignment="Start"
-                                    HorizontalOptions="Fill" />
+                            <Border Style="{StaticResource SelectorField}"
+                                    SemanticProperties.Description="Select model">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding SelectModelCommand}" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*, 20" ColumnSpacing="8">
+                                    <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                        <Label Text="{Binding SelectedModelDisplayText}"
+                                               FontSize="15"
+                                               MaxLines="2"
+                                               LineBreakMode="TailTruncation">
+                                            <Label.Triggers>
+                                                <DataTrigger TargetType="Label" Binding="{Binding HasSelectedModel}" Value="False">
+                                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                                                </DataTrigger>
+                                            </Label.Triggers>
+                                        </Label>
+                                        <Label Text="{Binding SelectedModelFolderText}"
+                                               IsVisible="{Binding HasSelectedModelFolder}"
+                                               Style="{StaticResource SettingSubtitle}"
+                                               MaxLines="1"
+                                               LineBreakMode="TailTruncation" />
+                                    </VerticalStackLayout>
+                                    <Image Grid.Column="1" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xe5cc;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                                        </Image.Source>
+                                    </Image>
+                                </Grid>
+                            </Border>
                         </VerticalStackLayout>
 
                         <!-- Size / Aspect Ratio -->
@@ -426,7 +458,7 @@
                             </Grid>
 
                             <!-- VAE -->
-                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVaeVisible}">
+                            <VerticalStackLayout Spacing="6" IsVisible="{Binding IsVaeVisible}">
                                 <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
                                     <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
                                         <Image.Source>
@@ -435,16 +467,34 @@
                                     </Image>
                                     <Label Grid.Column="1" Text="VAE:" Style="{StaticResource SettingLabel}" />
                                 </Grid>
-                                <Picker Title="VAE"
-                                        ItemsSource="{Binding AvailableVaes}"
-                                        SelectedItem="{Binding Vae}"
-                                        FontSize="16"
-                                        HorizontalTextAlignment="Start"
-                                        HorizontalOptions="Fill" />
+                                <Border Style="{StaticResource SelectorField}"
+                                        SemanticProperties.Description="Select VAE">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding SelectVaeCommand}" />
+                                    </Border.GestureRecognizers>
+                                    <Grid ColumnDefinitions="*, 20" ColumnSpacing="8">
+                                        <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                            <Label Text="{Binding SelectedVaeDisplayText}"
+                                                   FontSize="15"
+                                                   MaxLines="2"
+                                                   LineBreakMode="TailTruncation" />
+                                            <Label Text="{Binding SelectedVaeFolderText}"
+                                                   IsVisible="{Binding HasSelectedVaeFolder}"
+                                                   Style="{StaticResource SettingSubtitle}"
+                                                   MaxLines="1"
+                                                   LineBreakMode="TailTruncation" />
+                                        </VerticalStackLayout>
+                                        <Image Grid.Column="1" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                                            <Image.Source>
+                                                <FontImageSource Glyph="&#xe5cc;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                                            </Image.Source>
+                                        </Image>
+                                    </Grid>
+                                </Border>
                             </VerticalStackLayout>
 
                             <!-- Text Encoder -->
-                            <VerticalStackLayout Spacing="2" IsVisible="{Binding IsTextEncoderVisible}">
+                            <VerticalStackLayout Spacing="6" IsVisible="{Binding IsTextEncoderVisible}">
                                 <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
                                     <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
                                         <Image.Source>
@@ -453,12 +503,30 @@
                                     </Image>
                                     <Label Grid.Column="1" Text="Text Encoder:" Style="{StaticResource SettingLabel}" />
                                 </Grid>
-                                <Picker Title="Text Encoder"
-                                        ItemsSource="{Binding AvailableTextEncoders}"
-                                        SelectedItem="{Binding TextEncoder}"
-                                        FontSize="16"
-                                        HorizontalTextAlignment="Start"
-                                        HorizontalOptions="Fill" />
+                                <Border Style="{StaticResource SelectorField}"
+                                        SemanticProperties.Description="Select text encoder">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding SelectTextEncoderCommand}" />
+                                    </Border.GestureRecognizers>
+                                    <Grid ColumnDefinitions="*, 20" ColumnSpacing="8">
+                                        <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                            <Label Text="{Binding SelectedTextEncoderDisplayText}"
+                                                   FontSize="15"
+                                                   MaxLines="2"
+                                                   LineBreakMode="TailTruncation" />
+                                            <Label Text="{Binding SelectedTextEncoderFolderText}"
+                                                   IsVisible="{Binding HasSelectedTextEncoderFolder}"
+                                                   Style="{StaticResource SettingSubtitle}"
+                                                   MaxLines="1"
+                                                   LineBreakMode="TailTruncation" />
+                                        </VerticalStackLayout>
+                                        <Image Grid.Column="1" WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                                            <Image.Source>
+                                                <FontImageSource Glyph="&#xe5cc;" FontFamily="{StaticResource IconFontRegular}" Size="20" Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                                            </Image.Source>
+                                        </Image>
+                                    </Grid>
+                                </Border>
                             </VerticalStackLayout>
 
                             <!-- Batch Count -->

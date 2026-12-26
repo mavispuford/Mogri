@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<popups:BasePopup xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+                  xmlns:models="clr-namespace:Mogri.Models;assembly=Mogri.Core"
+                  xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels.Popups"
+                  xmlns:popups="clr-namespace:Mogri.Views.Popups"
+                  x:Class="Mogri.Views.Popups.SearchableOptionPopup"
+                  x:DataType="viewModels:ISearchableOptionPopupViewModel">
+    <Border Background="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Cadet}}"
+            Stroke="Transparent"
+            StrokeShape="RoundRectangle 12"
+            HorizontalOptions="Fill"
+            VerticalOptions="Fill"
+            MaximumWidthRequest="460"
+            MaximumHeightRequest="620"
+            Margin="16,28"
+            Padding="16">
+        <Grid RowDefinitions="Auto, Auto, Auto, *, Auto" RowSpacing="10">
+
+            <!-- Header -->
+            <Grid Grid.Row="0" ColumnDefinitions="*, 44" ColumnSpacing="8">
+                <Label Grid.Column="0"
+                       Text="{Binding Title}"
+                       FontFamily="ComfortaaBold"
+                       FontSize="17"
+                       VerticalTextAlignment="Center"
+                       LineBreakMode="TailTruncation" />
+
+                <ImageButton Grid.Column="1"
+                             WidthRequest="44"
+                             HeightRequest="44"
+                             Padding="10"
+                             BackgroundColor="Transparent"
+                             Command="{Binding CancelCommand}"
+                             SemanticProperties.Description="Close">
+                    <ImageButton.Source>
+                        <FontImageSource Glyph="&#xe5cd;"
+                                         FontFamily="{StaticResource IconFontRegular}"
+                                         Size="22"
+                                         Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                    </ImageButton.Source>
+                </ImageButton>
+            </Grid>
+
+            <!-- Search bar -->
+            <Border Grid.Row="1"
+                    StrokeShape="RoundRectangle 10"
+                    StrokeThickness="1"
+                    Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}"
+                    Padding="10,0"
+                    MinimumHeightRequest="46">
+                <Grid ColumnDefinitions="24, *, Auto" ColumnSpacing="8" VerticalOptions="Center">
+                    <Image Grid.Column="0" WidthRequest="22" HeightRequest="22" VerticalOptions="Center">
+                        <Image.Source>
+                            <FontImageSource Glyph="&#xe8b6;"
+                                             FontFamily="{StaticResource IconFontRegular}"
+                                             Size="22"
+                                             Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Secondary}}" />
+                        </Image.Source>
+                    </Image>
+
+                    <Entry Grid.Column="1"
+                           Text="{Binding SearchText}"
+                           Placeholder="{Binding SearchPlaceholder}"
+                           ReturnType="Search"
+                           ClearButtonVisibility="Never"
+                           FontSize="15"
+                           VerticalOptions="Center" />
+
+                    <ImageButton Grid.Column="2"
+                                 WidthRequest="36"
+                                 HeightRequest="36"
+                                 Padding="8"
+                                 BackgroundColor="Transparent"
+                                 IsVisible="{Binding HasSearchText}"
+                                 Command="{Binding ClearSearchCommand}"
+                                 SemanticProperties.Description="Clear search">
+                        <ImageButton.Source>
+                            <FontImageSource Glyph="&#xe5cd;"
+                                             FontFamily="{StaticResource IconFontRegular}"
+                                             Size="18"
+                                             Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                        </ImageButton.Source>
+                    </ImageButton>
+                </Grid>
+            </Border>
+
+            <!-- Result summary -->
+            <Label Grid.Row="2"
+                   Text="{Binding ResultSummary}"
+                   FontSize="12"
+                   TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+
+            <!-- Filterable list -->
+            <CollectionView x:Name="OptionsCollectionView"
+                            Grid.Row="3"
+                            ItemsSource="{Binding FilteredOptions}"
+                            SelectionMode="None"
+                            VerticalOptions="Fill">
+                <CollectionView.EmptyView>
+                    <VerticalStackLayout Spacing="12"
+                                         Padding="24"
+                                         VerticalOptions="Center"
+                                         HorizontalOptions="Center">
+                        <Label Text="{Binding EmptyMessage}"
+                               FontSize="15"
+                               HorizontalTextAlignment="Center"
+                               TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                        <Button Text="Clear search"
+                                IsVisible="{Binding HasSearchText}"
+                                Command="{Binding ClearSearchCommand}"
+                                HorizontalOptions="Center" />
+                    </VerticalStackLayout>
+                </CollectionView.EmptyView>
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="models:SearchableOptionItem">
+                        <Border Margin="0,3"
+                                Padding="12,10"
+                                StrokeShape="RoundRectangle 10"
+                                StrokeThickness="1"
+                                Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}">
+                            <Border.Triggers>
+                                <DataTrigger TargetType="Border" Binding="{Binding IsSelected}" Value="True">
+                                    <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource Primary050}}" />
+                                </DataTrigger>
+                            </Border.Triggers>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding SelectOptionCommand, Source={x:RelativeSource AncestorType={x:Type viewModels:ISearchableOptionPopupViewModel}}}"
+                                                      CommandParameter="{Binding .}" />
+                            </Border.GestureRecognizers>
+
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="{Binding Title}"
+                                           FontSize="15"
+                                           MaxLines="2"
+                                           LineBreakMode="TailTruncation">
+                                        <Label.Triggers>
+                                            <DataTrigger TargetType="Label" Binding="{Binding IsSelected}" Value="True">
+                                                <Setter Property="FontFamily" Value="ComfortaaBold" />
+                                            </DataTrigger>
+                                        </Label.Triggers>
+                                    </Label>
+
+                                    <Label Text="{Binding Subtitle}"
+                                           IsVisible="{Binding HasSubtitle}"
+                                           FontSize="12"
+                                           MaxLines="1"
+                                           LineBreakMode="TailTruncation"
+                                           TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                                </VerticalStackLayout>
+
+                                <Image Grid.Column="1"
+                                       WidthRequest="22"
+                                       HeightRequest="22"
+                                       VerticalOptions="Center"
+                                       IsVisible="{Binding IsSelected}">
+                                    <Image.Source>
+                                        <FontImageSource Glyph="&#xe5ca;"
+                                                         FontFamily="{StaticResource IconFontRegular}"
+                                                         Size="22"
+                                                         Color="{StaticResource LivingCoral}" />
+                                    </Image.Source>
+                                </Image>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <!-- Footer -->
+            <HorizontalStackLayout Grid.Row="4" HorizontalOptions="End">
+                <Button Text="Cancel"
+                        Command="{Binding CancelCommand}"
+                        BackgroundColor="Transparent"
+                        TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
+            </HorizontalStackLayout>
+
+        </Grid>
+    </Border>
+</popups:BasePopup>

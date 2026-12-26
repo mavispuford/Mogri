@@ -18,6 +18,7 @@ public static class PopupRegistrations
         registerPopup<IPromptStyleEditPopupViewModel, PromptStyleEditPopup>(builder.Services, () => new PromptStyleEditPopup());
         registerPopup<IHistoryItemPopupViewModel, HistoryItemPopup>(builder.Services, () => new HistoryItemPopup());
         registerPopup<IResolutionSelectPopupViewModel, ResolutionSelectPopup>(builder.Services, () => new ResolutionSelectPopup());
+        registerPopup<ISearchableOptionPopupViewModel, SearchableOptionPopup>(builder.Services, () => new SearchableOptionPopup());
         registerSingletonPopup<LoadingPopup>(builder.Services, () => new LoadingPopup());
 
         return builder;

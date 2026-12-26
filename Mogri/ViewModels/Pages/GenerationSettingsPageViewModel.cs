@@ -100,7 +100,23 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedModelDisplayText))]
+    [NotifyPropertyChangedFor(nameof(SelectedModelFolderText))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedModelFolder))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedModel))]
     public partial IModelViewModel? Model { get; set; }
+
+    public string SelectedModelDisplayText => Model == null
+        ? "Select a model"
+        : SearchableOptionHelper.SplitDisplayPath(Model.DisplayName).Title;
+
+    public string? SelectedModelFolderText => Model == null
+        ? null
+        : SearchableOptionHelper.SplitDisplayPath(Model.DisplayName).Subtitle;
+
+    public bool HasSelectedModelFolder => !string.IsNullOrWhiteSpace(SelectedModelFolderText);
+
+    public bool HasSelectedModel => Model != null;
 
     [ObservableProperty]
     public partial string? Sampler { get; set; }
@@ -183,13 +199,39 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     public partial List<string> AvailableVaes { get; set; } = new();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedVaeDisplayText))]
+    [NotifyPropertyChangedFor(nameof(SelectedVaeFolderText))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedVaeFolder))]
     public partial string? Vae { get; set; }
+
+    public string SelectedVaeDisplayText => string.IsNullOrWhiteSpace(Vae)
+        ? "Automatic"
+        : SearchableOptionHelper.SplitDisplayPath(Vae).Title;
+
+    public string? SelectedVaeFolderText => string.IsNullOrWhiteSpace(Vae)
+        ? null
+        : SearchableOptionHelper.SplitDisplayPath(Vae).Subtitle;
+
+    public bool HasSelectedVaeFolder => !string.IsNullOrWhiteSpace(SelectedVaeFolderText);
 
     [ObservableProperty]
     public partial List<string> AvailableTextEncoders { get; set; } = new();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTextEncoderDisplayText))]
+    [NotifyPropertyChangedFor(nameof(SelectedTextEncoderFolderText))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTextEncoderFolder))]
     public partial string? TextEncoder { get; set; }
+
+    public string SelectedTextEncoderDisplayText => string.IsNullOrWhiteSpace(TextEncoder)
+        ? "None"
+        : SearchableOptionHelper.SplitDisplayPath(TextEncoder).Title;
+
+    public string? SelectedTextEncoderFolderText => string.IsNullOrWhiteSpace(TextEncoder)
+        ? null
+        : SearchableOptionHelper.SplitDisplayPath(TextEncoder).Subtitle;
+
+    public bool HasSelectedTextEncoderFolder => !string.IsNullOrWhiteSpace(SelectedTextEncoderFolderText);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPresets))]
@@ -717,6 +759,130 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             var parameters = new Dictionary<string, object> { { NavigationParams.PromptSettings, _settings } };
 
             await NavigationService.GoBackAsync(parameters);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelectModel()
+    {
+        var items = AvailableModelValues
+            .Select(model =>
+            {
+                var (title, subtitle) = SearchableOptionHelper.SplitDisplayPath(model.DisplayName);
+                var isSelected = Model != null && ModelIdentityHelper.AreEquivalent(
+                    model.DisplayName,
+                    model.Key,
+                    Model.DisplayName,
+                    Model.Key);
+
+                return new SearchableOptionItem(
+                    Key: model.Key,
+                    Title: string.IsNullOrWhiteSpace(title) ? model.Key : title,
+                    Subtitle: subtitle,
+                    SearchText: $"{model.DisplayName} {model.Key}",
+                    IsSelected: isSelected);
+            })
+            .ToList();
+
+        var parameters = new Dictionary<string, object>
+        {
+            { NavigationParams.OptionTitle, "Select Model" },
+            { NavigationParams.OptionPlaceholder, "Search models..." },
+            { NavigationParams.OptionEmptyMessage, "No models available." },
+            { NavigationParams.OptionItems, items }
+        };
+
+        if (Model != null)
+        {
+            parameters[NavigationParams.SelectedOptionKey] = Model.Key;
+        }
+
+        var result = await _popupService.ShowPopupForResultAsync("SearchableOptionPopup", parameters);
+        if (result is not string selectedKey || string.IsNullOrWhiteSpace(selectedKey))
+        {
+            return;
+        }
+
+        var matched = AvailableModelValues.FirstOrDefault(model =>
+                string.Equals(model.Key, selectedKey, StringComparison.Ordinal))
+            ?? AvailableModelValues.FirstOrDefault(model =>
+                ModelIdentityHelper.AreEquivalent(model.DisplayName, model.Key, selectedKey, selectedKey));
+
+        if (matched != null)
+        {
+            Model = matched;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelectVae()
+    {
+        var items = AvailableVaes
+            .Select(vae =>
+            {
+                var (title, subtitle) = SearchableOptionHelper.SplitDisplayPath(vae);
+                return new SearchableOptionItem(
+                    Key: vae,
+                    Title: string.IsNullOrWhiteSpace(title) ? vae : title,
+                    Subtitle: subtitle,
+                    SearchText: vae,
+                    IsSelected: string.Equals(vae, Vae, StringComparison.Ordinal));
+            })
+            .ToList();
+
+        var parameters = new Dictionary<string, object>
+        {
+            { NavigationParams.OptionTitle, "Select VAE" },
+            { NavigationParams.OptionPlaceholder, "Search VAEs..." },
+            { NavigationParams.OptionEmptyMessage, "No VAEs available." },
+            { NavigationParams.OptionItems, items }
+        };
+
+        if (!string.IsNullOrWhiteSpace(Vae))
+        {
+            parameters[NavigationParams.SelectedOptionKey] = Vae;
+        }
+
+        var result = await _popupService.ShowPopupForResultAsync("SearchableOptionPopup", parameters);
+        if (result is string selectedKey && !string.IsNullOrWhiteSpace(selectedKey))
+        {
+            Vae = selectedKey;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelectTextEncoder()
+    {
+        var items = AvailableTextEncoders
+            .Select(textEncoder =>
+            {
+                var (title, subtitle) = SearchableOptionHelper.SplitDisplayPath(textEncoder);
+                return new SearchableOptionItem(
+                    Key: textEncoder,
+                    Title: string.IsNullOrWhiteSpace(title) ? textEncoder : title,
+                    Subtitle: subtitle,
+                    SearchText: textEncoder,
+                    IsSelected: string.Equals(textEncoder, TextEncoder, StringComparison.Ordinal));
+            })
+            .ToList();
+
+        var parameters = new Dictionary<string, object>
+        {
+            { NavigationParams.OptionTitle, "Select Text Encoder" },
+            { NavigationParams.OptionPlaceholder, "Search text encoders..." },
+            { NavigationParams.OptionEmptyMessage, "No text encoders available." },
+            { NavigationParams.OptionItems, items }
+        };
+
+        if (!string.IsNullOrWhiteSpace(TextEncoder))
+        {
+            parameters[NavigationParams.SelectedOptionKey] = TextEncoder;
+        }
+
+        var result = await _popupService.ShowPopupForResultAsync("SearchableOptionPopup", parameters);
+        if (result is string selectedKey && !string.IsNullOrWhiteSpace(selectedKey))
+        {
+            TextEncoder = selectedKey;
         }
     }
 

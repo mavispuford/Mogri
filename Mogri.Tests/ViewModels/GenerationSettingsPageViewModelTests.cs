@@ -824,6 +824,112 @@ public class GenerationSettingsPageViewModelTests
     }
 
     [Fact]
+    public async Task SelectModelCommand_WhenOptionSelected_UpdatesModelAndInfersType()
+    {
+        // Arrange
+        IDictionary<string, object>? capturedParameters = null;
+        var initialModel = CreateModel("v1-5-pruned.safetensors");
+        var fluxModel = CreateModel("flux\\flux1-dev.safetensors");
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.ShowPopupForResultAsync("SearchableOptionPopup", It.IsAny<IDictionary<string, object>>()))
+            .Callback<string, IDictionary<string, object>>((_, parameters) => capturedParameters = parameters)
+            .ReturnsAsync(fluxModel.Key);
+
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = initialModel, ModelType = ModelType.SD15 },
+            new BackendCapabilities { UsesModelSamplingShift = true },
+            [initialModel, fluxModel],
+            popupService: popupService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.SelectModelCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(capturedParameters);
+        Assert.Equal("Select Model", capturedParameters[NavigationParams.OptionTitle]);
+        Assert.Equal(initialModel.Key, capturedParameters[NavigationParams.SelectedOptionKey]);
+        var options = Assert.IsType<List<SearchableOptionItem>>(capturedParameters[NavigationParams.OptionItems]);
+        Assert.Equal(2, options.Count);
+        Assert.True(options[0].IsSelected);
+        Assert.Equal("flux1-dev.safetensors", options[1].Title);
+        Assert.Equal("flux", options[1].Subtitle);
+
+        Assert.Equal(fluxModel.Key, viewModel.Model?.Key);
+        Assert.Equal(ModelType.Flux, viewModel.SelectedModelType);
+        Assert.Equal("flux1-dev.safetensors", viewModel.SelectedModelDisplayText);
+        Assert.Equal("flux", viewModel.SelectedModelFolderText);
+        Assert.True(viewModel.HasSelectedModelFolder);
+        Assert.True(viewModel.HasSelectedModel);
+    }
+
+    [Fact]
+    public async Task SelectModelCommand_WhenCancelled_LeavesModelUnchanged()
+    {
+        // Arrange
+        var initialModel = CreateModel("v1-5-pruned.safetensors");
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.ShowPopupForResultAsync("SearchableOptionPopup", It.IsAny<IDictionary<string, object>>()))
+            .ReturnsAsync((object?)null);
+
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = initialModel, ModelType = ModelType.SD15 },
+            BackendCapabilities.Full,
+            [initialModel],
+            popupService: popupService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.SelectModelCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(initialModel.Key, viewModel.Model?.Key);
+        Assert.Equal(ModelType.SD15, viewModel.SelectedModelType);
+    }
+
+    [Fact]
+    public async Task SelectVaeAndTextEncoderCommands_UpdateSelectionsWhenPopupReturnsKeys()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .SetupSequence(service => service.ShowPopupForResultAsync("SearchableOptionPopup", It.IsAny<IDictionary<string, object>>()))
+            .ReturnsAsync("ae.safetensors")
+            .ReturnsAsync("qwen_3_4b.safetensors");
+
+        var viewModel = CreateViewModel(
+            new PromptSettings { ModelType = ModelType.ZImageTurbo },
+            new BackendCapabilities { SupportsVaes = true, SupportsTextEncoders = true },
+            popupService: popupService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.SelectVaeCommand.ExecuteAsync(null);
+        await viewModel.SelectTextEncoderCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal("ae.safetensors", viewModel.Vae);
+        Assert.Equal("ae.safetensors", viewModel.SelectedVaeDisplayText);
+        Assert.Equal("qwen_3_4b.safetensors", viewModel.TextEncoder);
+        Assert.Equal("qwen_3_4b.safetensors", viewModel.SelectedTextEncoderDisplayText);
+    }
+
+    [Fact]
+    public void SelectedModelDisplayText_WhenModelIsNull_ReturnsPlaceholderWithoutFolder()
+    {
+        // Arrange
+        var viewModel = CreateViewModel(new PromptSettings { Model = null }, BackendCapabilities.Full);
+
+        // Act & Assert
+        Assert.False(viewModel.HasSelectedModel);
+        Assert.Equal("Select a model", viewModel.SelectedModelDisplayText);
+        Assert.Null(viewModel.SelectedModelFolderText);
+        Assert.False(viewModel.HasSelectedModelFolder);
+    }
+
+    [Fact]
     public async Task OnBackButtonPressed_CancelsWithoutSavingSettings()
     {
         // Arrange

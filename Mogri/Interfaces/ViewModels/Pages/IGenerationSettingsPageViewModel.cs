@@ -73,6 +73,16 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 
     IModelViewModel? Model { get; set; }
 
+    string SelectedModelDisplayText { get; }
+
+    string? SelectedModelFolderText { get; }
+
+    bool HasSelectedModelFolder { get; }
+
+    bool HasSelectedModel { get; }
+
+    IAsyncRelayCommand SelectModelCommand { get; }
+
     string? Sampler { get; set; }
 
     string? Width { get; set; }
@@ -135,7 +145,23 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 
     string? Vae { get; set; }
 
+    string SelectedVaeDisplayText { get; }
+
+    string? SelectedVaeFolderText { get; }
+
+    bool HasSelectedVaeFolder { get; }
+
+    IAsyncRelayCommand SelectVaeCommand { get; }
+
     List<string> AvailableTextEncoders { get; set; }
 
     string? TextEncoder { get; set; }
+
+    string SelectedTextEncoderDisplayText { get; }
+
+    string? SelectedTextEncoderFolderText { get; }
+
+    bool HasSelectedTextEncoderFolder { get; }
+
+    IAsyncRelayCommand SelectTextEncoderCommand { get; }
 }

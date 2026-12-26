@@ -47,6 +47,11 @@ public record BackendCapabilities
     public bool SupportsLoras { get; init; }
 
     /// <summary>
+    /// Gets whether the backend can supply LoRA base-model metadata for compatibility filtering.
+    /// </summary>
+    public bool SupportsLoraMetadata { get; init; }
+
+    /// <summary>
     /// Gets whether the backend supports explicit scheduler selection (separate from samplers).
     /// </summary>
     public bool SupportsSchedulers { get; init; }
@@ -98,6 +103,7 @@ public record BackendCapabilities
         SupportsSamplerList = true,
         SupportsCancellation = true,
         SupportsLoras = true,
+        SupportsLoraMetadata = true,
         SupportsSchedulers = true,
         SupportsVaes = true,
         SupportsTextEncoders = true,

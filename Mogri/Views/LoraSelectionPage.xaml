@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <views:BasePage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+                xmlns:behaviors="clr-namespace:Mogri.Behaviors"
                 xmlns:pages="clr-namespace:Mogri.Interfaces.ViewModels.Pages"
                 xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
                 xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels"
@@ -10,115 +11,384 @@
                 Shell.NavBarIsVisible="True"
                 Shell.TabBarIsVisible="False"
                 x:DataType="pages:ILoraSelectionPageViewModel">
+    <views:BasePage.Resources>
+        <ResourceDictionary>
+            <toolkit:InvertedBoolConverter x:Key="InvertedBoolConverter" />
+
+            <Style TargetType="Label" x:Key="SettingLabel" BasedOn="{StaticResource LabelHeader}">
+                <Setter Property="VerticalTextAlignment" Value="Center" />
+            </Style>
+
+            <Style TargetType="Label" x:Key="SettingSubtitle" BasedOn="{StaticResource DefaultLabelStyle}">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+            </Style>
+
+            <Style TargetType="Border" x:Key="SectionCard">
+                <Setter Property="StrokeShape" Value="RoundRectangle 12" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}" />
+                <Setter Property="Padding" Value="14" />
+            </Style>
+
+            <Style TargetType="Button" x:Key="SegmentButton">
+                <Setter Property="FontFamily" Value="ComfortaaBold" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="8,6" />
+                <Setter Property="MinimumHeightRequest" Value="40" />
+                <Setter Property="BackgroundColor" Value="Transparent" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Gray200}}" />
+            </Style>
+        </ResourceDictionary>
+    </views:BasePage.Resources>
+
     <Shell.TitleView>
         <Label Text="LoRA Settings" Style="{StaticResource LabelTitleView}" />
     </Shell.TitleView>
 
     <views:BasePage.ToolbarItems>
         <ToolbarItem Command="{Binding ResetCommand}"
-                     Text="Reset">
+                     Text="Clear All">
             <ToolbarItem.IconImageSource>
                 <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
     </views:BasePage.ToolbarItems>
 
-    <Grid RowDefinitions="*, auto, auto">
+    <Grid RowDefinitions="Auto, *, Auto">
 
-        <Grid RowDefinitions="auto, auto, *" 
-              ColumnDefinitions="auto,*"
-              RowSpacing="12"
-              ColumnSpacing="6"
-              Padding="16">
+        <!-- Segmented Tab Bar -->
+        <Border Grid.Row="0"
+                Margin="16,12,16,8"
+                Padding="4"
+                StrokeShape="RoundRectangle 12"
+                StrokeThickness="1"
+                Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}">
+            <Grid ColumnDefinitions="*, *" ColumnSpacing="4">
+                <Button Grid.Column="0"
+                        Text="{Binding SelectedTabLabel}"
+                        Style="{StaticResource SegmentButton}"
+                        Command="{Binding ShowSelectedTabCommand}">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsSelectedTabSelected}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                            <Setter Property="TextColor" Value="{StaticResource White}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
 
-            <Label Grid.Row="0"
-                   Grid.Column="0"
-                   Text="Lora: "
-                   Style="{StaticResource LabelHeader}"
-                   VerticalTextAlignment="Center"/>
+                <Button Grid.Column="1"
+                        Text="{Binding BrowseTabLabel}"
+                        Style="{StaticResource SegmentButton}"
+                        Command="{Binding ShowBrowseTabCommand}">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsBrowseTabSelected}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{StaticResource LivingCoral}" />
+                            <Setter Property="TextColor" Value="{StaticResource White}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+            </Grid>
+        </Border>
 
-            <Picker x:Name="LoraPicker"
-                    Grid.Row="0" 
-                    Title="Tap to select"
-                    Grid.Column="1"
-                    x:DataType="viewModels:ILoraViewModel"
-                    ItemsSource="{Binding AvailableLoras, Source={x:RelativeSource AncestorType={x:Type pages:ILoraSelectionPageViewModel}}}" 
-                    ItemDisplayBinding="{Binding PickerDisplayName}"
-                    FontFamily="ComfortaaRegular"
-                    FontSize="14"
-                    HorizontalOptions="Fill"
-                    HorizontalTextAlignment="End"
-                    VerticalTextAlignment="Center"
-                    SelectedItem="{Binding LoraToAdd, Source={x:RelativeSource AncestorType={x:Type pages:ILoraSelectionPageViewModel}}}">
-                <Picker.Behaviors>
-                    <toolkit:EventToCommandBehavior EventName="Unfocused"
-                                                    Command="{Binding BindingContext.CommitLoraCommand, Source={x:Reference LoraPicker}}"
-                                                    CommandParameter="{Binding BindingContext.LoraToAdd, Source={x:Reference LoraPicker}}" />
-                </Picker.Behaviors>
-            </Picker>
+        <!-- Selected Tab Content -->
+        <Grid Grid.Row="1"
+              IsVisible="{Binding IsSelectedTabSelected}"
+              Padding="16,4,16,8">
 
-            <Label Grid.Row="1"
-                   Grid.Column="0"
-                   Text="Show all LoRAs:"
-                   Style="{StaticResource LabelHeader}"
-                   VerticalTextAlignment="Center" />
+            <VerticalStackLayout IsVisible="{Binding HasSelectedLoras, Converter={StaticResource InvertedBoolConverter}}"
+                                 Spacing="12"
+                                 VerticalOptions="Center"
+                                 HorizontalOptions="Center"
+                                 Padding="24">
+                <Label Text="No LoRAs selected yet."
+                       FontSize="15"
+                       HorizontalTextAlignment="Center"
+                       TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                <Button Text="Browse LoRAs"
+                        Command="{Binding ShowBrowseTabCommand}"
+                        HorizontalOptions="Center" />
+            </VerticalStackLayout>
 
-            <Switch Grid.Row="1"
-                    Grid.Column="1"
-                    IsToggled="{Binding ShowAllLoras}"
-                    HorizontalOptions="End"
-                    VerticalOptions="Center" />
-
-            <ScrollView Grid.Row="2" 
-                        Grid.Column="0"
-                        Grid.ColumnSpan="2"
-                        VerticalOptions="Start">
+            <ScrollView IsVisible="{Binding HasSelectedLoras}" VerticalOptions="Fill">
                 <VerticalStackLayout BindableLayout.ItemsSource="{Binding SelectedLoras}"
-                                     Spacing="10">
+                                     Spacing="12"
+                                     Padding="0,4,0,8">
                     <BindableLayout.ItemTemplate>
-                        <DataTemplate x:DataType="viewModels:ILoraViewModel">
-                            <VerticalStackLayout Spacing="10">
-                                <Rectangle HeightRequest="1" HorizontalOptions="Fill" Fill="{StaticResource Gray200TwentySixPercent}" />
-                                <Grid ColumnDefinitions="*, auto">
-                                    <Label Grid.Column="0"
-                                           Style="{StaticResource LabelHeaderBold}"
-                                           VerticalTextAlignment="Center"
-                                           Text="{Binding Name}" />
+                        <DataTemplate x:DataType="viewModels:ISelectedLoraItemViewModel">
+                            <Border Style="{StaticResource SectionCard}">
+                                <VerticalStackLayout Spacing="8">
+                                    <Grid ColumnDefinitions="*, 44" ColumnSpacing="8">
+                                        <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                            <Label Text="{Binding Title}"
+                                                   Style="{StaticResource LabelHeaderBold}"
+                                                   MaxLines="2"
+                                                   LineBreakMode="TailTruncation" />
+                                            <Label Text="{Binding FolderSubtitle}"
+                                                   IsVisible="{Binding HasFolderSubtitle}"
+                                                   Style="{StaticResource SettingSubtitle}"
+                                                   MaxLines="1"
+                                                   LineBreakMode="TailTruncation" />
+                                        </VerticalStackLayout>
 
-                                    <ImageButton Grid.Column="1"
-                                                 HorizontalOptions="End" 
-                                                 Command="{Binding RemoveCommand, Source={x:RelativeSource AncestorType={x:Type pages:ILoraSelectionPageViewModel}}}"
-                                                 CommandParameter="{Binding .}">
-                                        <ImageButton.Source>
-                                            <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                                        </ImageButton.Source>
-                                    </ImageButton>
-                                </Grid>
+                                        <ImageButton Grid.Column="1"
+                                                     WidthRequest="44"
+                                                     HeightRequest="44"
+                                                     Padding="10"
+                                                     BackgroundColor="Transparent"
+                                                     HorizontalOptions="End"
+                                                     Command="{Binding RemoveCommand, Source={x:RelativeSource AncestorType={x:Type pages:ILoraSelectionPageViewModel}}}"
+                                                     CommandParameter="{Binding .}"
+                                                     SemanticProperties.Description="Remove LoRA">
+                                            <ImageButton.Source>
+                                                <FontImageSource Glyph="&#xe872;"
+                                                                 FontFamily="{StaticResource IconFontRegular}"
+                                                                 Size="24"
+                                                                 Color="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}" />
+                                            </ImageButton.Source>
+                                        </ImageButton>
+                                    </Grid>
 
-                                <Grid ColumnDefinitions="*, auto">
-                                    <Label Text="Strength: " Style="{StaticResource LabelHeader}"/>
-                                    <Entry Text="{Binding Strength, StringFormat='{0:N1}', Mode=TwoWay}" HorizontalTextAlignment="End" />                                    
-                                </Grid>
-                                
-                                <Slider Minimum="-2.0" Maximum="10.0" Value="{Binding Strength, Mode=TwoWay}" />
-                            </VerticalStackLayout>
+                                    <Grid ColumnDefinitions="Auto, *, 76" ColumnSpacing="8">
+                                        <Label Grid.Column="0"
+                                               Text="Strength:"
+                                               Style="{StaticResource SettingLabel}" />
+
+                                        <Border Grid.Column="1"
+                                                IsVisible="{Binding IsOutOfSliderRange}"
+                                                StrokeShape="RoundRectangle 8"
+                                                StrokeThickness="1"
+                                                Stroke="{StaticResource LivingCoral}"
+                                                BackgroundColor="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource Gray900}}"
+                                                Padding="8,2"
+                                                HorizontalOptions="Start"
+                                                VerticalOptions="Center">
+                                            <Label Text="Custom"
+                                                   FontSize="11"
+                                                   FontFamily="ComfortaaBold"
+                                                   TextColor="{StaticResource LivingCoral}" />
+                                        </Border>
+
+                                        <Entry Grid.Column="2"
+                                               Text="{Binding StrengthText, Mode=TwoWay}"
+                                               Keyboard="Numeric"
+                                               FontSize="16"
+                                               HorizontalTextAlignment="End"
+                                               VerticalOptions="Center">
+                                            <Entry.Behaviors>
+                                                <behaviors:CursorToEndOnFocusBehavior />
+                                                <toolkit:EventToCommandBehavior EventName="Unfocused"
+                                                                                Command="{Binding CommitStrengthTextCommand}" />
+                                            </Entry.Behaviors>
+                                        </Entry>
+                                    </Grid>
+
+                                    <Slider Minimum="{Binding SliderMinimum}"
+                                            Maximum="{Binding SliderMaximum}"
+                                            Value="{Binding SliderStrength, Mode=TwoWay}"
+                                            HeightRequest="44" />
+
+                                    <Grid ColumnDefinitions="*, *, *" Margin="4,-6,4,0">
+                                        <Label Grid.Column="0" Text="0.0" Style="{StaticResource SettingSubtitle}" HorizontalTextAlignment="Start" />
+                                        <Label Grid.Column="1" Text="1.0" Style="{StaticResource SettingSubtitle}" HorizontalTextAlignment="Center" />
+                                        <Label Grid.Column="2" Text="2.0" Style="{StaticResource SettingSubtitle}" HorizontalTextAlignment="End" />
+                                    </Grid>
+                                </VerticalStackLayout>
+                            </Border>
                         </DataTemplate>
                     </BindableLayout.ItemTemplate>
                 </VerticalStackLayout>
             </ScrollView>
-            
         </Grid>
 
+        <!-- Browse Tab Content -->
+        <Grid Grid.Row="1"
+              RowDefinitions="Auto, Auto, *"
+              RowSpacing="10"
+              Padding="16,4,16,0"
+              IsVisible="{Binding IsBrowseTabSelected}">
+
+            <!-- Filter Subtitle & Toggle -->
+            <Grid Grid.Row="0" ColumnDefinitions="*, Auto" ColumnSpacing="12">
+                <VerticalStackLayout Grid.Column="0" Spacing="1" VerticalOptions="Center">
+                    <Label Text="{Binding FilterSubtitle}"
+                           Style="{StaticResource LabelHeaderBold}"
+                           MaxLines="1"
+                           LineBreakMode="TailTruncation" />
+                    <Label Text="{Binding BrowseCountSummary}"
+                           Style="{StaticResource SettingSubtitle}" />
+                </VerticalStackLayout>
+
+                <HorizontalStackLayout Grid.Column="1"
+                                       Spacing="6"
+                                       VerticalOptions="Center"
+                                       IsVisible="{Binding IsShowAllLorasVisible}">
+                    <Label Text="Show all"
+                           Style="{StaticResource SettingSubtitle}"
+                           VerticalTextAlignment="Center" />
+                    <Switch IsToggled="{Binding ShowAllLoras}"
+                            VerticalOptions="Center" />
+                </HorizontalStackLayout>
+            </Grid>
+
+            <!-- Search Bar -->
+            <Border Grid.Row="1"
+                    StrokeShape="RoundRectangle 10"
+                    StrokeThickness="1"
+                    Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}"
+                    Padding="10,0"
+                    MinimumHeightRequest="46">
+                <Grid ColumnDefinitions="24, *, Auto" ColumnSpacing="8" VerticalOptions="Center">
+                    <Image Grid.Column="0" WidthRequest="22" HeightRequest="22" VerticalOptions="Center">
+                        <Image.Source>
+                            <FontImageSource Glyph="&#xe8b6;"
+                                             FontFamily="{StaticResource IconFontRegular}"
+                                             Size="22"
+                                             Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Secondary}}" />
+                        </Image.Source>
+                    </Image>
+
+                    <Entry Grid.Column="1"
+                           Text="{Binding SearchText}"
+                           Placeholder="Search LoRAs..."
+                           ReturnType="Search"
+                           ClearButtonVisibility="Never"
+                           FontSize="15"
+                           VerticalOptions="Center" />
+
+                    <ImageButton Grid.Column="2"
+                                 WidthRequest="36"
+                                 HeightRequest="36"
+                                 Padding="8"
+                                 BackgroundColor="Transparent"
+                                 IsVisible="{Binding HasSearchText}"
+                                 Command="{Binding ClearSearchCommand}"
+                                 SemanticProperties.Description="Clear search">
+                        <ImageButton.Source>
+                            <FontImageSource Glyph="&#xe5cd;"
+                                             FontFamily="{StaticResource IconFontRegular}"
+                                             Size="18"
+                                             Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                        </ImageButton.Source>
+                    </ImageButton>
+                </Grid>
+            </Border>
+
+            <!-- Filterable LoRA List -->
+            <CollectionView x:Name="LoraCatalogCollectionView"
+                            Grid.Row="2"
+                            ItemsSource="{Binding AvailableLoras}"
+                            SelectionMode="None"
+                            VerticalOptions="Fill">
+                <CollectionView.EmptyView>
+                    <VerticalStackLayout Spacing="12"
+                                         Padding="24"
+                                         VerticalOptions="Center"
+                                         HorizontalOptions="Center">
+                        <Label Text="{Binding EmptyBrowseMessage}"
+                               FontSize="15"
+                               HorizontalTextAlignment="Center"
+                               TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray300}}" />
+                        <Button Text="Clear search"
+                                IsVisible="{Binding HasSearchText}"
+                                Command="{Binding ClearSearchCommand}"
+                                HorizontalOptions="Center" />
+                        <Button Text="Show all LoRAs"
+                                IsVisible="{Binding CanOfferShowAllInEmptyState}"
+                                Command="{Binding EnableShowAllLorasCommand}"
+                                HorizontalOptions="Center" />
+                    </VerticalStackLayout>
+                </CollectionView.EmptyView>
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="viewModels:ILoraCatalogItemViewModel">
+                        <Border Margin="0,3"
+                                Padding="12,10"
+                                StrokeShape="RoundRectangle 10"
+                                StrokeThickness="1"
+                                Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}">
+                            <Border.Triggers>
+                                <DataTrigger TargetType="Border" Binding="{Binding IsSelected}" Value="True">
+                                    <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
+                                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource Primary050}}" />
+                                </DataTrigger>
+                            </Border.Triggers>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding ToggleLoraCommand, Source={x:RelativeSource AncestorType={x:Type pages:ILoraSelectionPageViewModel}}}"
+                                                      CommandParameter="{Binding .}" />
+                            </Border.GestureRecognizers>
+
+                            <Grid ColumnDefinitions="*, 28" ColumnSpacing="10">
+                                <VerticalStackLayout Grid.Column="0" Spacing="3" VerticalOptions="Center">
+                                    <Label Text="{Binding Title}"
+                                           FontSize="15"
+                                           MaxLines="2"
+                                           LineBreakMode="TailTruncation">
+                                        <Label.Triggers>
+                                            <DataTrigger TargetType="Label" Binding="{Binding IsSelected}" Value="True">
+                                                <Setter Property="FontFamily" Value="ComfortaaBold" />
+                                            </DataTrigger>
+                                        </Label.Triggers>
+                                    </Label>
+
+                                    <Label Text="{Binding FolderSubtitle}"
+                                           IsVisible="{Binding HasFolderSubtitle}"
+                                           Style="{StaticResource SettingSubtitle}"
+                                           MaxLines="1"
+                                           LineBreakMode="TailTruncation" />
+
+                                    <Border IsVisible="{Binding HasMetadataBadge}"
+                                            StrokeShape="RoundRectangle 6"
+                                            StrokeThickness="1"
+                                            Stroke="{AppThemeBinding Light={StaticResource Gray300}, Dark={StaticResource Gray500}}"
+                                            BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource Gray900}}"
+                                            Padding="7,2"
+                                            HorizontalOptions="Start">
+                                        <Label Text="{Binding MetadataBadgeText}"
+                                               FontSize="11"
+                                               TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Gray200}}" />
+                                    </Border>
+                                </VerticalStackLayout>
+
+                                <Grid Grid.Column="1" VerticalOptions="Center" HorizontalOptions="End">
+                                    <Image WidthRequest="24" HeightRequest="24" IsVisible="{Binding IsSelected}">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xe5ca;"
+                                                             FontFamily="{StaticResource IconFontRegular}"
+                                                             Size="24"
+                                                             Color="{StaticResource LivingCoral}" />
+                                        </Image.Source>
+                                    </Image>
+                                    <Image WidthRequest="24" HeightRequest="24" IsVisible="{Binding IsSelected, Converter={StaticResource InvertedBoolConverter}}">
+                                        <Image.Source>
+                                            <FontImageSource Glyph="&#xe145;"
+                                                             FontFamily="{StaticResource IconFontRegular}"
+                                                             Size="22"
+                                                             Color="{AppThemeBinding Light={StaticResource Gray400}, Dark={StaticResource Gray300}}" />
+                                        </Image.Source>
+                                    </Image>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </Grid>
+
+        <!-- Footer -->
         <HorizontalStackLayout Grid.Row="2"
-                               Grid.Column="0"
-                               Grid.ColumnSpan="2"
                                Spacing="10"
-                               HorizontalOptions="End" 
+                               HorizontalOptions="End"
                                Padding="10">
             <Button Text="Cancel" Command="{Binding CancelCommand}" BackgroundColor="Transparent" TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
             <Button Text="Apply" Command="{Binding ConfirmCommand}" WidthRequest="100" />
         </HorizontalStackLayout>
 
     </Grid>
-    
+
 </views:BasePage>

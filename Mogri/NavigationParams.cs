@@ -26,4 +26,9 @@ public static class NavigationParams
     public const string Width = nameof(Width);
     public const string Height = nameof(Height);
     public const string LoadingMessage = nameof(LoadingMessage);
+    public const string OptionTitle = nameof(OptionTitle);
+    public const string OptionPlaceholder = nameof(OptionPlaceholder);
+    public const string OptionItems = nameof(OptionItems);
+    public const string SelectedOptionKey = nameof(SelectedOptionKey);
+    public const string OptionEmptyMessage = nameof(OptionEmptyMessage);
 }

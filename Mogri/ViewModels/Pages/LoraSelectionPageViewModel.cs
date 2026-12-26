@@ -13,30 +13,71 @@ using System.Collections.ObjectModel;
 
 namespace Mogri.ViewModels;
 
+/// <summary>
+/// Coordinates searchable LoRA browsing, compatibility filtering, selection state, and per-LoRA strength editing.
+/// </summary>
 public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionPageViewModel, IRecipient<LoraMetadataUpdatedMessage>
 {
     private readonly IImageGenerationCoordinator _stableDiffusionService;
     private readonly IPopupService _popupService;
     private readonly IMainThreadService _mainThreadService;
 
-    private List<ILoraViewModel> _allLoras = new();
+    private List<ILoraViewModel> _allLoras = [];
     private PromptSettings? _settings;
 
     [ObservableProperty]
-    public partial List<ILoraViewModel> AvailableLoras { get; set; } = new();
+    public partial List<ILoraCatalogItemViewModel> AvailableLoras { get; set; } = [];
 
     [ObservableProperty]
-    public partial ObservableCollection<ILoraViewModel> SelectedLoras { get; set; } = new();
+    public partial ObservableCollection<ISelectedLoraItemViewModel> SelectedLoras { get; set; } = [];
 
     [ObservableProperty]
-    public partial ILoraViewModel? LoraToAdd { get; set; }
+    public partial string SearchText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSearchText { get; set; }
 
     [ObservableProperty]
     public partial bool ShowAllLoras { get; set; }
 
+    [ObservableProperty]
+    public partial bool IsShowAllLorasVisible { get; set; }
+
+    [ObservableProperty]
+    public partial string FilterSubtitle { get; set; } = "All LoRAs";
+
+    [ObservableProperty]
+    public partial string BrowseCountSummary { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSelectedTabSelected))]
+    public partial bool IsBrowseTabSelected { get; set; } = true;
+
+    public bool IsSelectedTabSelected => !IsBrowseTabSelected;
+
+    [ObservableProperty]
+    public partial bool HasSelectedLoras { get; set; }
+
+    [ObservableProperty]
+    public partial string SelectedTabLabel { get; set; } = "Selected (0)";
+
+    [ObservableProperty]
+    public partial string BrowseTabLabel { get; set; } = "Browse (0)";
+
+    [ObservableProperty]
+    public partial string EmptyBrowseMessage { get; set; } = "No LoRAs available.";
+
+    [ObservableProperty]
+    public partial bool CanOfferShowAllInEmptyState { get; set; }
+
     partial void OnShowAllLorasChanged(bool value)
     {
-        LoraToAdd = null;
+        updateAvailableLoras();
+    }
+
+    partial void OnSearchTextChanged(string value)
+    {
+        HasSearchText = !string.IsNullOrWhiteSpace(value);
         updateAvailableLoras();
     }
 
@@ -78,21 +119,31 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
 
         try
         {
-            _allLoras = await _stableDiffusionService.GetLorasAsync();
-            updateAvailableLoras();
+            var capabilities = _stableDiffusionService.Capabilities ?? BackendCapabilities.None;
+            IsShowAllLorasVisible = capabilities.SupportsLoraMetadata;
 
+            _allLoras = await _stableDiffusionService.GetLorasAsync();
+
+            var selectedItems = new List<ISelectedLoraItemViewModel>();
             if (_settings?.Loras?.Any() == true)
             {
-                var matchingLoras = _allLoras.Where(a => _settings.Loras.Any(p => p.Name.Equals(a.Name, StringComparison.Ordinal))).ToList();
+                var matchingLoras = _allLoras
+                    .Where(available => _settings.Loras.Any(saved => saved.Name.Equals(available.Name, StringComparison.Ordinal)))
+                    .ToList();
 
                 foreach (var lora in matchingLoras)
                 {
                     var savedLora = _settings.Loras.First(p => p.Name.Equals(lora.Name, StringComparison.Ordinal));
                     lora.Strength = savedLora.Strength;
+                    selectedItems.Add(new SelectedLoraItemViewModel(lora));
                 }
-
-                SelectedLoras = new ObservableCollection<ILoraViewModel>(matchingLoras);
             }
+
+            SelectedLoras = new ObservableCollection<ISelectedLoraItemViewModel>(selectedItems);
+            IsBrowseTabSelected = SelectedLoras.Count == 0;
+
+            updateSelectedState();
+            updateAvailableLoras();
         }
         catch (Exception ex)
         {
@@ -120,32 +171,78 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
             {
                 _allLoras = latestLoras;
                 updateAvailableLoras();
-
-                if (LoraToAdd != null)
-                {
-                    LoraToAdd = AvailableLoras.FirstOrDefault(l =>
-                        l.Name.Equals(LoraToAdd.Name, StringComparison.Ordinal));
-                }
             });
         }
         catch
         {
-            // Keep the current picker list if a background refresh fails.
+            // Keep the current catalog list if a background refresh fails.
         }
     }
 
     private void updateAvailableLoras()
     {
-        if (ShowAllLoras || _settings == null)
+        var supportsMetadata = IsShowAllLorasVisible;
+        var hasSearch = !string.IsNullOrWhiteSpace(SearchText);
+        HasSearchText = hasSearch;
+
+        IEnumerable<ILoraViewModel> baseFiltered;
+        if (!supportsMetadata || ShowAllLoras || _settings == null)
         {
-            AvailableLoras = _allLoras.ToList();
-            return;
+            FilterSubtitle = "All LoRAs";
+            baseFiltered = _allLoras;
+        }
+        else
+        {
+            FilterSubtitle = $"Compatible with {ModelTypeHelper.GetDisplayName(_settings.ModelType)}";
+            baseFiltered = _allLoras
+                .Where(l => LoraBaseModelHelper.IsCompatible(l.BaseModel, _settings.ModelType))
+                .OrderBy(l => l.BaseModel == LoraBaseModel.Unknown ? 1 : 0);
         }
 
-        AvailableLoras = _allLoras
-            .Where(l => LoraBaseModelHelper.IsCompatible(l.BaseModel, _settings.ModelType))
-            .OrderBy(l => l.BaseModel == LoraBaseModel.Unknown ? 1 : 0)
+        var baseList = baseFiltered.ToList();
+        var filteredList = hasSearch
+            ? baseList
+                .Where(l => SearchableOptionHelper.MatchesQuery(SearchText, l.Alias, l.Name))
+                .ToList()
+            : baseList;
+
+        var selectedNames = SelectedLoras
+            .Select(item => item.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        AvailableLoras = filteredList
+            .Select(lora => (ILoraCatalogItemViewModel)new LoraCatalogItemViewModel(
+                lora,
+                supportsLoraMetadata: supportsMetadata,
+                showAllLoras: ShowAllLoras,
+                isSelected: selectedNames.Contains(lora.Name)))
             .ToList();
+
+        BrowseTabLabel = $"Browse ({baseList.Count})";
+
+        if (hasSearch)
+        {
+            BrowseCountSummary = $"{filteredList.Count} of {baseList.Count}";
+            EmptyBrowseMessage = "No matching LoRAs found.";
+        }
+        else
+        {
+            BrowseCountSummary = baseList.Count == 1 ? "1 LoRA" : $"{baseList.Count} LoRAs";
+            EmptyBrowseMessage = supportsMetadata && !ShowAllLoras && _allLoras.Count > 0
+                ? "No compatible LoRAs found for this model type."
+                : "No LoRAs available.";
+        }
+
+        CanOfferShowAllInEmptyState = supportsMetadata &&
+            !ShowAllLoras &&
+            filteredList.Count == 0 &&
+            _allLoras.Count > baseList.Count;
+    }
+
+    private void updateSelectedState()
+    {
+        HasSelectedLoras = SelectedLoras.Count > 0;
+        SelectedTabLabel = $"Selected ({SelectedLoras.Count})";
     }
 
     [RelayCommand]
@@ -153,9 +250,9 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     {
         // Not modifying the settings, so just send the same ones back
         var parameters = new Dictionary<string, object?>
-            {
-                { NavigationParams.PromptSettings, _settings }
-            };
+        {
+            { NavigationParams.PromptSettings, _settings }
+        };
 
         await NavigationService.GoBackAsync(parameters!);
     }
@@ -167,7 +264,8 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         {
             var newSettings = _settings.Clone();
             newSettings.Loras = SelectedLoras
-                .Distinct()
+                .Select(item => item.Lora)
+                .DistinctBy(l => l.Name, StringComparer.Ordinal)
                 .ToList();
 
             var parameters = new Dictionary<string, object>
@@ -184,35 +282,82 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     }
 
     [RelayCommand]
-    private void Remove(ILoraViewModel loraViewModel)
+    private void ToggleLora(ILoraCatalogItemViewModel? item)
     {
-        if (loraViewModel == null)
+        if (item == null)
         {
             return;
         }
 
-        SelectedLoras.Remove(loraViewModel);
+        var existing = SelectedLoras.FirstOrDefault(s => s.Name.Equals(item.Name, StringComparison.Ordinal));
+        if (existing != null)
+        {
+            SelectedLoras.Remove(existing);
+            item.IsSelected = false;
+        }
+        else
+        {
+            SelectedLoras.Add(new SelectedLoraItemViewModel(item.Lora));
+            item.IsSelected = true;
+        }
+
+        updateSelectedState();
     }
 
+    [RelayCommand]
+    private void Remove(ISelectedLoraItemViewModel? item)
+    {
+        if (item == null)
+        {
+            return;
+        }
+
+        SelectedLoras.Remove(item);
+
+        var matchingCatalogItem = AvailableLoras.FirstOrDefault(a => a.Name.Equals(item.Name, StringComparison.Ordinal));
+        if (matchingCatalogItem != null)
+        {
+            matchingCatalogItem.IsSelected = false;
+        }
+
+        updateSelectedState();
+    }
 
     [RelayCommand]
     private void Reset()
     {
         SelectedLoras.Clear();
+
+        foreach (var catalogItem in AvailableLoras)
+        {
+            catalogItem.IsSelected = false;
+        }
+
+        updateSelectedState();
     }
 
     [RelayCommand]
-    private void CommitLora(ILoraViewModel? loraViewModel)
+    private void ClearSearch()
     {
-        if (loraViewModel == null ||
-            SelectedLoras.Any(l => l.Name.Equals(loraViewModel.Name, StringComparison.Ordinal)))
-        {
-            return;
-        }
+        SearchText = string.Empty;
+    }
 
-        SelectedLoras.Add(loraViewModel);
+    [RelayCommand]
+    private void ShowSelectedTab()
+    {
+        IsBrowseTabSelected = false;
+    }
 
-        LoraToAdd = null;
+    [RelayCommand]
+    private void ShowBrowseTab()
+    {
+        IsBrowseTabSelected = true;
+    }
+
+    [RelayCommand]
+    private void EnableShowAllLoras()
+    {
+        ShowAllLoras = true;
     }
 
     public override bool OnBackButtonPressed()
@@ -221,5 +366,4 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
 
         return true;
     }
-
 }

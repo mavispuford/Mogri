@@ -84,7 +84,9 @@
     <Compile Include="..\Mogri\Messages\MaskSliderDragMessage.cs" Link="Shared\Messages\MaskSliderDragMessage.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\ICanvasHistoryItemViewModel.cs" Link="Shared\Interfaces\ICanvasHistoryItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\IHistoryItemViewModel.cs" Link="Shared\Interfaces\IHistoryItemViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\ILoraCatalogItemViewModel.cs" Link="Shared\Interfaces\ILoraCatalogItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\IResultItemViewModel.cs" Link="Shared\Interfaces\IResultItemViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\ISelectedLoraItemViewModel.cs" Link="Shared\Interfaces\ISelectedLoraItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\ITextElementViewModel.cs" Link="Shared\Interfaces\ITextElementViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IAboutPageViewModel.cs" Link="Shared\Interfaces\Pages\IAboutPageViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Pages\IAppSettingsPageViewModel.cs" Link="Shared\Interfaces\Pages\IAppSettingsPageViewModel.cs" />
@@ -103,6 +105,7 @@
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IPromptStyleEditPopupViewModel.cs" Link="Shared\Interfaces\Popups\IPromptStyleEditPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResolutionSelectPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResolutionSelectPopupViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\IResultItemPopupViewModel.cs" Link="Shared\Interfaces\Popups\IResultItemPopupViewModel.cs" />
+    <Compile Include="..\Mogri\Interfaces\ViewModels\Popups\ISearchableOptionPopupViewModel.cs" Link="Shared\Interfaces\Popups\ISearchableOptionPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AboutPageViewModel.cs" Link="Shared\ViewModels\Pages\AboutPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\AppSettingsPageViewModel.cs" Link="Shared\ViewModels\Pages\AppSettingsPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\MainPageViewModel.cs" Link="Shared\ViewModels\Pages\MainPageViewModel.cs" />
@@ -113,7 +116,9 @@
     <Compile Include="..\Mogri\ViewModels\Pages\LoraSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\LoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PromptPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PromptStyleSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptStyleSelectionPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\LoraCatalogItemViewModel.cs" Link="Shared\ViewModels\LoraCatalogItemViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\PromptStyleViewModel.cs" Link="Shared\ViewModels\PromptStyleViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\SelectedLoraItemViewModel.cs" Link="Shared\ViewModels\SelectedLoraItemViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\TextElementViewModel.cs" Link="Shared\ViewModels\TextElementViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\CanvasActions\CanvasActionViewModel.cs" Link="Shared\ViewModels\CanvasActions\CanvasActionViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\CanvasActions\PaintViewModel.cs" Link="Shared\ViewModels\CanvasActions\PaintViewModel.cs" />
@@ -128,5 +133,6 @@
     <Compile Include="..\Mogri\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" Link="Shared\ViewModels\Popups\PromptStyleEditPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\ResolutionSelectPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResolutionSelectPopupViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Popups\ResultItemPopupViewModel.cs" Link="Shared\ViewModels\Popups\ResultItemPopupViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\Popups\SearchableOptionPopupViewModel.cs" Link="Shared\ViewModels\Popups\SearchableOptionPopupViewModel.cs" />
   </ItemGroup>
 </Project>

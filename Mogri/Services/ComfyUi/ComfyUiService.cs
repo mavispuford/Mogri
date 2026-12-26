@@ -93,6 +93,7 @@ public class ComfyUiService : IImageGenerationBackend
         SupportsSamplerList = true,
         SupportsCancellation = true,
         SupportsLoras = true,
+        SupportsLoraMetadata = SupportsLoraMetadataEndpoint,
         SupportsSchedulers = true,
         SupportsVaes = true,
         SupportsTextEncoders = true,

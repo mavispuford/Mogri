@@ -29,6 +29,7 @@ public static class ViewModelRegistrations
         builder.Services.AddTransient<IHistoryItemViewModel, HistoryItemViewModel>();
         builder.Services.AddTransient<IHistoryItemPopupViewModel, HistoryItemPopupViewModel>();
         builder.Services.AddTransient<IResolutionSelectPopupViewModel, ResolutionSelectPopupViewModel>();
+        builder.Services.AddTransient<ISearchableOptionPopupViewModel, SearchableOptionPopupViewModel>();
         builder.Services.AddTransient<ILoraSelectionPageViewModel, LoraSelectionPageViewModel>();
         builder.Services.AddTransient<ILoraViewModel, LoraViewModel>();
         builder.Services.AddTransient<IModelViewModel, ModelViewModel>();
