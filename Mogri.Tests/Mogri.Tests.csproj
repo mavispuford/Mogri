@@ -71,6 +71,7 @@
     <Compile Include="..\Mogri\Models\PromptStyleEntity.cs" Link="Shared\Models\PromptStyleEntity.cs" />
     <Compile Include="..\Mogri\Services\AnimationService.cs" Link="Shared\Services\AnimationService.cs" />
     <Compile Include="..\Mogri\Services\BackendConnectionSettingsService.cs" Link="Shared\Services\BackendConnectionSettingsService.cs" />
+    <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWebSocketClient.cs" Link="Shared\Services\ComfyUi\ComfyUiWebSocketClient.cs" />
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" Link="Shared\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" />
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
     <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />

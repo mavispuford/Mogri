@@ -211,4 +211,19 @@ public class ComfyUiWebSocketHelperTests
         Assert.False(ok);
         Assert.Null(base64);
     }
+
+    [Fact]
+    public void TryExtractBinaryPreviewImage_WithReadOnlySpanPreviewEvent_ExtractsBase64FromOffsetEight()
+    {
+        // Arrange
+        ReadOnlySpan<byte> payload = [0, 0, 0, 1, 0, 0, 0, 2, 0x89, 0x50, 0x4E, 0x47];
+        var expected = Convert.ToBase64String(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+
+        // Act
+        var ok = ComfyUiWebSocketHelper.TryExtractBinaryPreviewImage(payload, out var base64);
+
+        // Assert
+        Assert.True(ok);
+        Assert.Equal(expected, base64);
+    }
 }

@@ -10,10 +10,7 @@ using Mogri.Helpers;
 using Microsoft.Kiota.Http.HttpClientLibrary;
 using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Abstractions.Serialization;
-using Newtonsoft.Json.Linq;
-using Newtonsoft.Json;
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace Mogri.Services
 {
@@ -21,7 +18,7 @@ namespace Mogri.Services
     /// Implementation of IImageGenerationBackend for the "SD Forge Neo" (Automatic1111 fork) API.
     /// Handles communication with the /sdapi/v1 endpoints.
     /// </summary>
-    public class SdForgeNeoService : IImageGenerationBackend
+    public class SdForgeNeoService : IImageGenerationBackend, IDisposable
     {
         public string Name => Constants.BackendNames.SdForgeNeo;
         public BackendCapabilities Capabilities => BackendCapabilities.Full;
@@ -29,14 +26,20 @@ namespace Mogri.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IServiceProvider _serviceProvider;
         private readonly IBackendConnectionSettingsService _connectionSettingsService;
+        private readonly SemaphoreSlim _initializeLock = new(1, 1);
         private SdForgeNeoClient? _client;
         private SdForgeNeoClient? _progressClient;
+        private HttpClient? _httpClient;
+        private HttpClientRequestAdapter? _requestAdapter;
+        private HttpClient? _progressHttpClient;
+        private HttpClientRequestAdapter? _progressRequestAdapter;
         private string? _baseUrl;
         private Uri? _baseUri;
         private string? _authHeaderName;
         private string? _authHeaderValue;
         private CancellationTokenSource? _mainRequestCancellationSource;
         private Task? _initializeTask;
+        private int _disposed;
 
         private List<SamplerItem>? _samplers;
         private List<SchedulerItem>? _schedulers;
@@ -61,6 +64,29 @@ namespace Mogri.Services
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            Task initTask;
+            await _initializeLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (_initializeTask == null || _initializeTask.IsCompleted)
+                {
+                    _initializeTask = initializeCoreAsync();
+                }
+
+                initTask = _initializeTask;
+            }
+            finally
+            {
+                _initializeLock.Release();
+            }
+
+            await initTask.WaitAsync(cancellationToken);
+        }
+
+        private async Task initializeCoreAsync()
+        {
             Initialized = false;
             _client = null;
             _progressClient = null;
@@ -68,8 +94,9 @@ namespace Mogri.Services
             _baseUri = null;
             _authHeaderName = null;
             _authHeaderValue = null;
+            disposeClients();
 
-            var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name, cancellationToken);
+            var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name);
             var rawServerUrl = (connectionSettings.ServerUrl ?? string.Empty).Trim();
 
             if (string.IsNullOrEmpty(rawServerUrl))
@@ -94,36 +121,25 @@ namespace Mogri.Services
 
             // Initialize client
             var httpClient = createConfiguredHttpClient(_baseUri, Timeout.InfiniteTimeSpan);
+            _httpClient = httpClient;
 
             // Kiota setup
             var authProvider = new AnonymousAuthenticationProvider();
             var adapter = new HttpClientRequestAdapter(authProvider, httpClient: httpClient);
             adapter.BaseUrl = _baseUrl;
+            _requestAdapter = adapter;
             _client = new SdForgeNeoClient(adapter);
 
             // Initialize progress client
             var progressHttpClient = createConfiguredHttpClient(_baseUri, Timeout.InfiniteTimeSpan);
+            _progressHttpClient = progressHttpClient;
 
             var progressAdapter = new HttpClientRequestAdapter(authProvider, httpClient: progressHttpClient);
             progressAdapter.BaseUrl = _baseUrl;
+            _progressRequestAdapter = progressAdapter;
             _progressClient = new SdForgeNeoClient(progressAdapter);
 
-            if (_initializeTask == null || _initializeTask.Status != TaskStatus.Running)
-            {
-                _initializeTask = Task.Run(async () =>
-                {
-                    await RefreshResourcesAsync(cancellationToken);
-                }, cancellationToken);
-            }
-
-            try 
-            {
-                await _initializeTask;
-            }
-            finally
-            {
-                _initializeTask = null;
-            }
+            await RefreshResourcesAsync();
 
             Initialized = true;
         }
@@ -209,57 +225,80 @@ namespace Mogri.Services
         {
             var request = txt2ImageRequestFromSettings(settings);
 
-            if (_mainRequestCancellationSource?.IsCancellationRequested == false)
-            {
-                _mainRequestCancellationSource.Cancel();
-            }
+            var mainRequestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var mainToken = mainRequestCts.Token;
+            var progressToken = progressCts.Token;
 
-            _mainRequestCancellationSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressToken = progressCancellationTokenSource.Token;
+            var previousCts = Interlocked.Exchange(ref _mainRequestCancellationSource, mainRequestCts);
+            cancelCtsSafely(previousCts);
 
             TextToImageResponse? txt2ImgResponse = null;
+            var client = _client;
 
             var textToImageTask = Task.Run(async () =>
             {
-                if (_client == null) return;
+                if (client == null) return;
                 try
                 {
-                    txt2ImgResponse = await _client.Sdapi.V1.Txt2img.PostAsync(request, cancellationToken: _mainRequestCancellationSource.Token);
+                    txt2ImgResponse = await client.Sdapi.V1.Txt2img.PostAsync(request, cancellationToken: mainToken);
                 }
                 finally
                 {
-                    _mainRequestCancellationSource = null;
-                    progressCancellationTokenSource.Cancel();
+                    Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                    cancelCtsSafely(progressCts);
                 }
-            }, cancellationToken);
+            }, mainToken);
 
-            ApiResponse? apiResponse = null;
-            var skipCurrentImage = true;
-            var finished = false;
-
-            while (!finished)
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    yield break;
-                }
+                ApiResponse? apiResponse = null;
+                var skipCurrentImage = true;
+                var finished = false;
 
-                try
+                while (!finished)
                 {
-                    apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
-
-                    if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        try
-                        {
-                            await textToImageTask;
-                        }
-                        catch
-                        {
-                            // Ignore
-                        }
+                        yield break;
+                    }
 
+                    try
+                    {
+                        apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
+
+                        if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                        {
+                            try
+                            {
+                                await textToImageTask;
+                            }
+                            catch
+                            {
+                                // Ignore
+                            }
+
+                            var generationResponse = new GenerationResponse
+                            {
+                                Images = txt2ImgResponse?.Images ?? [],
+                                Info = txt2ImgResponse?.Info ?? string.Empty
+                            };
+                            PopulateSeeds(generationResponse);
+
+                            apiResponse = new ApiResponse
+                            {
+                                ResponseObject = generationResponse,
+                                Progress = 1f
+                            };
+
+                            finished = true;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await textToImageTask;
+
+                        // Set the final response
                         var generationResponse = new GenerationResponse
                         {
                             Images = txt2ImgResponse?.Images ?? [],
@@ -275,36 +314,34 @@ namespace Mogri.Services
 
                         finished = true;
                     }
+
+                    if (apiResponse != null)
+                    {
+                        yield return apiResponse;
+                    }
+
+                    // Skip current image every other time
+                    // skipCurrentImage = !skipCurrentImage;
+                    skipCurrentImage = true;
                 }
-                catch (OperationCanceledException)
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                cancelCtsSafely(mainRequestCts);
+                cancelCtsSafely(progressCts);
+
+                try
                 {
                     await textToImageTask;
-
-                    // Set the final response
-                    var generationResponse = new GenerationResponse
-                    {
-                        Images = txt2ImgResponse?.Images ?? [],
-                        Info = txt2ImgResponse?.Info ?? string.Empty
-                    };
-                    PopulateSeeds(generationResponse);
-
-                    apiResponse = new ApiResponse
-                    {
-                        ResponseObject = generationResponse,
-                        Progress = 1f
-                    };
-
-                    finished = true;
                 }
-
-                if (apiResponse != null)
+                catch
                 {
-                    yield return apiResponse;
+                    // Ensure background request unwinds before disposing linked CTS instances.
                 }
 
-                // Skip current image every other time
-                // skipCurrentImage = !skipCurrentImage;
-                skipCurrentImage = true;
+                mainRequestCts.Dispose();
+                progressCts.Dispose();
             }
         }
 
@@ -312,57 +349,78 @@ namespace Mogri.Services
         {
             var request = image2ImageRequestFromSettings(settings);
 
-            if (_mainRequestCancellationSource?.IsCancellationRequested == false)
-            {
-                _mainRequestCancellationSource.Cancel();
-            }
+            var mainRequestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var mainToken = mainRequestCts.Token;
+            var progressToken = progressCts.Token;
 
-            _mainRequestCancellationSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressToken = progressCancellationTokenSource.Token;
+            var previousCts = Interlocked.Exchange(ref _mainRequestCancellationSource, mainRequestCts);
+            cancelCtsSafely(previousCts);
 
             ImageToImageResponse? img2ImgResponse = null;
+            var client = _client;
 
             var imgToImageTask = Task.Run(async () =>
             {
-                if (_client == null) return;
+                if (client == null) return;
                 try
                 {
-                    img2ImgResponse = await _client.Sdapi.V1.Img2img.PostAsync(request, cancellationToken: _mainRequestCancellationSource.Token);
+                    img2ImgResponse = await client.Sdapi.V1.Img2img.PostAsync(request, cancellationToken: mainToken);
                 }
                 finally
                 {
-                    _mainRequestCancellationSource = null;
-                    progressCancellationTokenSource.Cancel();
+                    Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                    cancelCtsSafely(progressCts);
                 }
-            }, cancellationToken);
+            }, mainToken);
 
-            ApiResponse? apiResponse = null;
-            var skipCurrentImage = true;
-            var finished = false;
-
-            while (!finished)
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    yield break;
-                }
+                ApiResponse? apiResponse = null;
+                var skipCurrentImage = true;
+                var finished = false;
 
-                try
+                while (!finished)
                 {
-                    apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
-
-                    if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        try
-                        {
-                            await imgToImageTask;
-                        }
-                        catch
-                        {
-                            // Ignore
-                        }
+                        yield break;
+                    }
 
+                    try
+                    {
+                        apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
+
+                        if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                        {
+                            try
+                            {
+                                await imgToImageTask;
+                            }
+                            catch
+                            {
+                                // Ignore
+                            }
+
+                            var generationResponse = await createImageToImageGenerationResponse(
+                                settings,
+                                img2ImgResponse,
+                                cancellationToken);
+
+                            apiResponse = new ApiResponse
+                            {
+                                ResponseObject = generationResponse,
+                                Progress = 1f
+                            };
+
+                            finished = true;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await imgToImageTask;
+
+                        // Set the final response
                         var generationResponse = await createImageToImageGenerationResponse(
                             settings,
                             img2ImgResponse,
@@ -376,33 +434,33 @@ namespace Mogri.Services
 
                         finished = true;
                     }
+
+                    if (apiResponse != null)
+                    {
+                        yield return apiResponse;
+                    }
+
+                    // Skip current image every other time
+                    // skipCurrentImage = !skipCurrentImage;
                 }
-                catch (OperationCanceledException)
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                cancelCtsSafely(mainRequestCts);
+                cancelCtsSafely(progressCts);
+
+                try
                 {
                     await imgToImageTask;
-
-                    // Set the final response
-                    var generationResponse = await createImageToImageGenerationResponse(
-                        settings,
-                        img2ImgResponse,
-                        cancellationToken);
-
-                    apiResponse = new ApiResponse
-                    {
-                        ResponseObject = generationResponse,
-                        Progress = 1f
-                    };
-
-                    finished = true;
                 }
-
-                if (apiResponse != null)
+                catch
                 {
-                    yield return apiResponse;
+                    // Ensure background request unwinds before disposing linked CTS instances.
                 }
 
-                // Skip current image every other time
-                // skipCurrentImage = !skipCurrentImage;
+                mainRequestCts.Dispose();
+                progressCts.Dispose();
             }
         }
 
@@ -473,58 +531,49 @@ namespace Mogri.Services
                 throw new InvalidOperationException("API Client not initialized");
             }
 
-            return await Task.Run(async () =>
+            await Task.Delay(500, token);
+
+            token.ThrowIfCancellationRequested();
+
+            var progressGetResponse = await _progressClient.Sdapi.V1.Progress.GetAsync((config) =>
             {
-                await Task.Delay(500, token);
+                config.QueryParameters.SkipCurrentImage = skipCurrentImage;
+            }, token);
 
-                token.ThrowIfCancellationRequested();
+            if (progressGetResponse == null)
+            {
+                return new ApiResponse { Progress = 0, ResponseObject = new ProgressResponse() };
+            }
 
-                // Note: Kiota client doesn't support query parameters easily in the generated method signature if not exposed.
-                // The generated method is: GetAsync(Action<RequestConfiguration<DefaultQueryParameters>>? requestConfiguration = default, CancellationToken cancellationToken = default)
-                // We need to set skip_current_image query param.
+            var progress = progressGetResponse.EtaRelative > 0 ? progressGetResponse.Progress : 1d;
 
-                var progressGetResponse = await _progressClient.Sdapi.V1.Progress.GetAsync((config) =>
+            var isInterrupted = false;
+            if (progressGetResponse.State?.AdditionalData != null &&
+                progressGetResponse.State.AdditionalData.TryGetValue("interrupted", out var interruptedObj))
+            {
+                if (interruptedObj is UntypedBoolean interruptedBool)
                 {
-                    config.QueryParameters.SkipCurrentImage = skipCurrentImage;
-                }, token);
-
-                if (progressGetResponse == null)
-                {
-                    return new ApiResponse { Progress = 0, ResponseObject = new ProgressResponse() };
+                    isInterrupted = interruptedBool.GetValue();
                 }
-
-                var progress = progressGetResponse.EtaRelative > 0 ? progressGetResponse.Progress : 1d;
-
-                var isInterrupted = false;
-                if (progressGetResponse.State?.AdditionalData != null &&
-                    progressGetResponse.State.AdditionalData.TryGetValue("interrupted", out var interruptedObj))
+                else if (interruptedObj is bool b)
                 {
-                    if (interruptedObj is UntypedBoolean interruptedBool)
-                    {
-                        isInterrupted = interruptedBool.GetValue();
-                    }
-                    else if (interruptedObj is bool b)
-                    {
-                        isInterrupted = b;
-                    }
+                    isInterrupted = b;
                 }
+            }
 
-                var progressResponse = new ProgressResponse
-                {
-                    Progress = progressGetResponse.Progress ?? 0,
-                    EtaRelative = progressGetResponse.EtaRelative ?? 0,
-                    CurrentImage = progressGetResponse.CurrentImage,
-                    IsInterrupted = isInterrupted
-                };
+            var progressResponse = new ProgressResponse
+            {
+                Progress = progressGetResponse.Progress ?? 0,
+                EtaRelative = progressGetResponse.EtaRelative ?? 0,
+                CurrentImage = progressGetResponse.CurrentImage,
+                IsInterrupted = isInterrupted
+            };
 
-                var progressApiResponse = new ApiResponse
-                {
-                    ResponseObject = progressResponse,
-                    Progress = progress ?? 0
-                };
-
-                return progressApiResponse;
-            });
+            return new ApiResponse
+            {
+                ResponseObject = progressResponse,
+                Progress = progress ?? 0
+            };
         }
 
         private StableDiffusionProcessingTxt2Img txt2ImageRequestFromSettings(PromptSettings settings)
@@ -658,26 +707,23 @@ namespace Mogri.Services
             return request;
         }
 
-        public Task<byte[]> GetImageBytesAsync(string url, CancellationToken cancellationToken = default)
+        public async Task<byte[]> GetImageBytesAsync(string url, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(url)) return Task.FromResult(Array.Empty<byte>());
+            if (string.IsNullOrEmpty(url)) return Array.Empty<byte>();
 
-            return Task.Run(async () =>
+            try
             {
-                try
-                {
-                    var isRelative = !Uri.TryCreate(url, UriKind.Absolute, out var targetUri);
-                    var shouldAttachAuth = _baseUri != null && (isRelative || BackendConnectionHelper.IsSameOrigin(_baseUri, targetUri));
-                    using var client = shouldAttachAuth
-                        ? createConfiguredHttpClient(_baseUri!)
-                        : _httpClientFactory.CreateClient();
-                    return await client.GetByteArrayAsync(url, cancellationToken);
-                }
-                catch
-                {
-                    return Array.Empty<byte>();
-                }
-            }, cancellationToken);
+                var isRelative = !Uri.TryCreate(url, UriKind.Absolute, out var targetUri);
+                var shouldAttachAuth = _baseUri != null && (isRelative || BackendConnectionHelper.IsSameOrigin(_baseUri, targetUri));
+                using var client = shouldAttachAuth
+                    ? createConfiguredHttpClient(_baseUri!)
+                    : _httpClientFactory.CreateClient();
+                return await client.GetByteArrayAsync(url, cancellationToken);
+            }
+            catch
+            {
+                return Array.Empty<byte>();
+            }
         }
 
         private HttpClient createConfiguredHttpClient(Uri baseUri, TimeSpan? timeout = null)
@@ -783,24 +829,11 @@ namespace Mogri.Services
         {
             if (_client == null || _baseUri == null) return;
 
-            // 1. Connectivity Probe
-            // We use a dedicated, short-lived HttpClient to perform a strict connectivity check.
-            // This bypasses any potential middleware/retries in the main client pipeline and enforces a hard timeout.
-            using (var probeClient = createConfiguredHttpClient(_baseUri, TimeSpan.FromSeconds(4)))
+            // 1. Connectivity probe + reuse the returned options payload so we only fetch it once.
+            using (var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                try
-                {
-                    using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    probeCts.CancelAfter(TimeSpan.FromSeconds(4));
-                    // Just fetch headers to be fast
-                    using var response = await probeClient.GetAsync("sdapi/v1/options", HttpCompletionOption.ResponseHeadersRead, probeCts.Token);
-                    response.EnsureSuccessStatusCode();
-                }
-                catch
-                {
-                    // If the probe fails (timeout, connection refused, 404, etc.), abort immediately.
-                    throw;
-                }
+                probeCts.CancelAfter(TimeSpan.FromSeconds(4));
+                _options = await _client.Sdapi.V1.OptionsPath.GetAsync(cancellationToken: probeCts.Token);
             }
 
             // 2. If connected, proceed with parallel resource fetching.
@@ -809,86 +842,19 @@ namespace Mogri.Services
 
             var tasks = new List<Task>
             {
-                // Options is strictly required and fetched first/parallel
-                Task.Run(async () => _options = await _client.Sdapi.V1.OptionsPath.GetAsync(cancellationToken: cts.Token), cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        _samplers = await _client.Sdapi.V1.Samplers.GetAsync(cancellationToken: cts.Token);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        _schedulers = await _client.Sdapi.V1.Schedulers.GetAsync(cancellationToken: cts.Token);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () => _models = await _client.Sdapi.V1.SdModels.GetAsync(cancellationToken: cts.Token), cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        using var modulesClient = createConfiguredHttpClient(_baseUri);
-                        using var response = await modulesClient.GetAsync("sdapi/v1/sd-modules", cts.Token);
-                        if (response.IsSuccessStatusCode)
-                        {
-                            var json = await response.Content.ReadAsStringAsync(cts.Token);
-                            var modules = JArray.Parse(json);
-                            
-                            _moduleVaes = new List<string>();
-                            _textEncoders = new List<string>();
-
-                            foreach (var module in modules)
-                            {
-                                var modelName = module["model_name"]?.ToString();
-                                var filename = module["filename"]?.ToString();
-
-                                if (!string.IsNullOrEmpty(modelName) && !string.IsNullOrEmpty(filename))
-                                {
-                                    if (filename.Contains("\\VAE\\", StringComparison.OrdinalIgnoreCase) || 
-                                        filename.Contains("/VAE/", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        _moduleVaes.Add(modelName);
-                                    }
-                                    else
-                                    {
-                                        _textEncoders.Add(modelName);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        var lorasNode = await _client.Sdapi.V1.Loras.GetAsync(cancellationToken: cts.Token);
-                        _loras = ParseLoras(lorasNode);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        _upscalers = await _client.Sdapi.V1.Upscalers.GetAsync(cancellationToken: cts.Token);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken)
+                fetchSamplersAsync(cts.Token),
+                fetchSchedulersAsync(cts.Token),
+                fetchModelsAsync(cts.Token),
+                fetchModulesAsync(_baseUri, cts.Token),
+                fetchLorasAsync(cts.Token),
+                fetchUpscalersAsync(cts.Token)
             };
 
             try
             {
-                var remainingTasks = tasks.ToList();
-                while (remainingTasks.Count > 0)
+                while (tasks.Count > 0)
                 {
-                    var finishedTask = await Task.WhenAny(remainingTasks);
+                    var finishedTask = await Task.WhenAny(tasks);
 
                     if (finishedTask.IsFaulted || finishedTask.IsCanceled)
                     {
@@ -896,7 +862,7 @@ namespace Mogri.Services
                         await finishedTask;
                     }
 
-                    remainingTasks.Remove(finishedTask);
+                    tasks.Remove(finishedTask);
                 }
             }
             catch
@@ -904,6 +870,70 @@ namespace Mogri.Services
                 cts.Cancel();
                 throw;
             }
+        }
+
+        private async Task fetchSamplersAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                _samplers = await _client!.Sdapi.V1.Samplers.GetAsync(cancellationToken: cancellationToken);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchSchedulersAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                _schedulers = await _client!.Sdapi.V1.Schedulers.GetAsync(cancellationToken: cancellationToken);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchModelsAsync(CancellationToken cancellationToken)
+        {
+            _models = await _client!.Sdapi.V1.SdModels.GetAsync(cancellationToken: cancellationToken);
+        }
+
+        private async Task fetchModulesAsync(Uri baseUri, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var modulesClient = createConfiguredHttpClient(baseUri);
+                using var response = await modulesClient.GetAsync(
+                    "sdapi/v1/sd-modules",
+                    HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return;
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                var (vaes, textEncoders) = await SdForgeResponseHelper.ParseModulesAsync(stream, cancellationToken);
+                _moduleVaes = vaes;
+                _textEncoders = textEncoders;
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchLorasAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var lorasNode = await _client!.Sdapi.V1.Loras.GetAsync(cancellationToken: cancellationToken);
+                _loras = ParseLoras(lorasNode);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchUpscalersAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                _upscalers = await _client!.Sdapi.V1.Upscalers.GetAsync(cancellationToken: cancellationToken);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
         }
 
         private List<LoraItem> ParseLoras(UntypedNode? node)
@@ -1280,7 +1310,7 @@ namespace Mogri.Services
 
             await _client.Sdapi.V1.OptionsPath.PostAsync(requestBody, cancellationToken: cancellationToken);
 
-            await RefreshResourcesAsync(cancellationToken);
+            _options = await _client.Sdapi.V1.OptionsPath.GetAsync(cancellationToken: cancellationToken);
         }
 
         public async Task<bool> CancelAsync(CancellationToken cancellationToken = default)
@@ -1299,43 +1329,53 @@ namespace Mogri.Services
 
         private void PopulateSeeds(GenerationResponse response)
         {
-            if (string.IsNullOrEmpty(response.Info))
+            var seeds = SdForgeResponseHelper.ParseSeedsFromInfo(response.Info);
+            if (seeds != null)
+            {
+                response.Seeds = seeds;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            var activeCts = Interlocked.Exchange(ref _mainRequestCancellationSource, null);
+            cancelCtsSafely(activeCts);
+            disposeClients();
+            _initializeLock.Dispose();
+        }
+
+        private void disposeClients()
+        {
+            var requestAdapter = Interlocked.Exchange(ref _requestAdapter, null);
+            var httpClient = Interlocked.Exchange(ref _httpClient, null);
+            var progressRequestAdapter = Interlocked.Exchange(ref _progressRequestAdapter, null);
+            var progressHttpClient = Interlocked.Exchange(ref _progressHttpClient, null);
+
+            requestAdapter?.Dispose();
+            httpClient?.Dispose();
+            progressRequestAdapter?.Dispose();
+            progressHttpClient?.Dispose();
+        }
+
+        private static void cancelCtsSafely(CancellationTokenSource? cts)
+        {
+            if (cts == null)
             {
                 return;
             }
 
             try
             {
-                var infoObject = JsonConvert.DeserializeObject<JObject>(response.Info);
-
-                if (infoObject != null)
-                {
-                    if (infoObject.ContainsKey("all_seeds"))
-                    {
-                        response.Seeds = infoObject["all_seeds"]?.ToObject<List<long>>();
-                        return;
-                    }
-
-                    if (infoObject.ContainsKey("seed"))
-                    {
-                        var seedToken = infoObject["seed"];
-                        if (seedToken != null)
-                        {
-                            var seed = seedToken.ToObject<long>();
-                            response.Seeds = new List<long> { seed };
-                            return;
-                        }
-                    }
-                }
+                cts.Cancel();
             }
-            catch
+            catch (ObjectDisposedException)
             {
-                // Ignore json errors
-            }
-
-            if (long.TryParse(response.Info, out var parsedSeed))
-            {
-                response.Seeds = new List<long> { parsedSeed };
+                // CTS was already disposed by its owning request scope.
             }
         }
 

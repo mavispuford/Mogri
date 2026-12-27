@@ -19,39 +19,22 @@ public static class ServiceRegistrations
         {
             client.Timeout = TimeSpan.FromSeconds(60);
         })
-        .ConfigurePrimaryHttpMessageHandler(() =>
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
-#if ANDROID
-            return new SocketsHttpHandler
-            {
-                PooledConnectionLifetime = TimeSpan.FromMinutes(20),
-                PooledConnectionIdleTimeout = TimeSpan.FromMinutes(20),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(20),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(20),
 
-                // Keep around for local HTTP capture when debugging
+            // Keep around for local HTTP capture when debugging
 // #if DEBUG
 //                 Proxy = new WebProxy() { Address = new Uri("http://192.168.68.52:9000") }
 // #endif
-            };
-#else
-            return new HttpClientHandler();
-#endif
         });
 
         builder.Services.AddHttpClient(Helpers.BackendConnectionHelper.ConnectionTestHttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(() =>
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
-#if ANDROID
-                return new SocketsHttpHandler
-                {
-                    AllowAutoRedirect = false,
-                    PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-                };
-#else
-                return new HttpClientHandler
-                {
-                    AllowAutoRedirect = false
-                };
-#endif
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
             });
 
         builder.Services.AddSingleton<IBackendConnectionSettingsService, BackendConnectionSettingsService>();

@@ -185,7 +185,14 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         await base.OnNavigatedFromAsync();
     }
 
-    private async Task<bool> initializeStableDiffusionService()
+    private enum InitializeResult
+    {
+        Failed,
+        AlreadyInitialized,
+        FreshlyInitialized
+    }
+
+    private async Task<InitializeResult> initializeStableDiffusionService()
     {
         _lastInitShowedErrorAlert = false;
 
@@ -209,7 +216,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 }
 
                 refreshStatusSummary();
-                return false;
+                return InitializeResult.Failed;
             }
 
             if (_stableDiffusionService.Initialized && !_forceReinitialize && !backendChanged)
@@ -218,7 +225,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 CurrentCapabilities = _stableDiffusionService.Capabilities;
                 _hasAttemptedConnection = true;
                 refreshStatusSummary();
-                return true;
+                return InitializeResult.AlreadyInitialized;
             }
 
             _forceReinitialize = false;
@@ -235,7 +242,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             {
                 ServerConnected = false;
                 CurrentCapabilities = BackendCapabilities.None;
-                return false;
+                return InitializeResult.Failed;
             }
 
             var currentModelType = await _stableDiffusionService.GetCurrentModelTypeAsync();
@@ -360,7 +367,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             }
             ServerConnected = true;
             CurrentCapabilities = _stableDiffusionService.Capabilities;
-            return true;
+            return InitializeResult.FreshlyInitialized;
         }
         catch (Exception ex)
         {
@@ -372,7 +379,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
             ServerConnected = false;
             CurrentCapabilities = BackendCapabilities.None;
-            return false;
+            return InitializeResult.Failed;
         }
         finally
         {
@@ -467,7 +474,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
         _isConnectionConfigured = true;
 
-        if (!await initializeStableDiffusionService())
+        var initResult = await initializeStableDiffusionService();
+        if (initResult == InitializeResult.Failed)
         {
             if (!_lastInitShowedErrorAlert)
             {
@@ -477,7 +485,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return;
         }
 
-        if (!await _stableDiffusionService.CheckServerAsync())
+        if (initResult == InitializeResult.AlreadyInitialized && !await _stableDiffusionService.CheckServerAsync())
         {
             ServerConnected = false;
             refreshStatusSummary();
@@ -788,7 +796,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     {
         if (!_stableDiffusionService.Initialized)
         {
-            if (!await initializeStableDiffusionService())
+            if (await initializeStableDiffusionService() == InitializeResult.Failed)
             {
                 if (!_lastInitShowedErrorAlert)
                 {

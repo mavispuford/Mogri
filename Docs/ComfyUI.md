@@ -47,7 +47,7 @@ Model files are not included with Mogri. The selected model must be visible to t
 
 ## Resource Discovery
 
-When Mogri refreshes ComfyUI resources, it reads `/api/object_info` and populates the corresponding settings pickers from the node definitions exposed by the server.
+When Mogri refreshes ComfyUI resources, it requests targeted per-node definitions (`/api/object_info/{node}`) in parallel to reduce payload size and memory use, automatically falling back to a single-pass streaming read of `/api/object_info` if a server (such as Comfy Cloud or an older build) returns `404`, `405`, or `501`. It populates the corresponding settings pickers from the node definitions exposed by the server:
 
 | ComfyUI node | Resources discovered |
 | --- | --- |
@@ -108,11 +108,11 @@ Very large native-scale outputs can require substantial server memory. Mogri doe
 
 For a local ComfyUI request, Mogri:
 
-1. Reads resource definitions from `/api/object_info`.
-2. Uploads source images and masks through `/api/upload/image` when needed.
+1. Reads resource definitions from targeted `/api/object_info/{node}` endpoints (falling back to `/api/object_info` when unsupported).
+2. Uploads source images and masks in parallel through `/api/upload/image` when needed.
 3. Submits the generated workflow to `/api/prompt`.
-4. Listens for progress and completion through ComfyUI's WebSocket endpoint.
-5. Downloads `SaveImage` output through `/api/view` (URL-encoding `filename`, `subfolder`, and `type`) and returns it to the app.
+4. Listens for progress and completion through ComfyUI's WebSocket endpoint (skipping unused binary preview frames and disposing the socket cleanly afterward).
+5. Downloads `SaveImage` output in parallel through `/api/view` (URL-encoding `filename`, `subfolder`, and `type`) as raw bytes and saves it to the app.
 
 Cancellation is sent through ComfyUI's interrupt endpoint. The workflow still ends in `SaveImage`, including when native upscaling is enabled, so upscaled results use the same output-download path as other generations.
 

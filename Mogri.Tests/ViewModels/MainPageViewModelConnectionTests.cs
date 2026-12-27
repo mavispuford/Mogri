@@ -112,6 +112,47 @@ public class MainPageViewModelConnectionTests
     }
 
     [Fact]
+    public async Task CreateCommand_AfterFreshInitialize_SkipsCheckServerAsync()
+    {
+        // Arrange
+        var (viewModel, _, imageGenerationCoordinator, _) = CreateMainPageViewModel(
+            Constants.BackendNames.ComfyUi,
+            hasConfiguredConnection: true,
+            initialized: false);
+        imageGenerationCoordinator
+            .Setup(c => c.InitializeAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true))
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await viewModel.CreateCommand.ExecuteAsync(null);
+
+        // Assert
+        imageGenerationCoordinator.Verify(c => c.InitializeAsync(It.IsAny<CancellationToken>()), Times.Once);
+        imageGenerationCoordinator.Verify(c => c.CheckServerAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateCommand_WhenAlreadyInitialized_CallsCheckServerAsync()
+    {
+        // Arrange
+        var (viewModel, _, imageGenerationCoordinator, _) = CreateMainPageViewModel(
+            Constants.BackendNames.ComfyUi,
+            hasConfiguredConnection: true,
+            initialized: true);
+        imageGenerationCoordinator
+            .Setup(c => c.CheckServerAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        // Act
+        await viewModel.CreateCommand.ExecuteAsync(null);
+
+        // Assert
+        imageGenerationCoordinator.Verify(c => c.InitializeAsync(It.IsAny<CancellationToken>()), Times.Never);
+        imageGenerationCoordinator.Verify(c => c.CheckServerAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task RetryConnectionCommand_ForcesReinitializeAndUpdatesBanner()
     {
         // Arrange

@@ -257,6 +257,37 @@ public class GenerationTaskCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_WithBinaryImageBytes_SavesImagesWithResolvedSeedsAndMetadata()
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var pngBytes = CreateTinyPngBytes();
+        var response = new ApiResponse
+        {
+            Progress = 1.0,
+            ResponseObject = new GenerationResponse
+            {
+                ImageBytes = [pngBytes, pngBytes],
+                Seeds = [77, 88]
+            }
+        };
+        var coordinator = CreateCoordinator(useIosCoordinator: false, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: 1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([77L, 88L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(2, savedFiles.Count);
+        Assert.Equal(77L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(88L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+    }
+
+    [Fact]
     public void ResolveImageSeed_WhenIncrementWouldOverflowLongMaxValue_ReturnsBaseSeedWithoutOverflow()
     {
         // Arrange
@@ -330,12 +361,17 @@ public class GenerationTaskCoordinatorTests
         };
     }
 
-    private static string CreateTinyPngBase64()
+    private static byte[] CreateTinyPngBytes()
     {
         using var bitmap = new SKBitmap(1, 1);
         using var image = SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-        return Convert.ToBase64String(data.ToArray());
+        return data.ToArray();
+    }
+
+    private static string CreateTinyPngBase64()
+    {
+        return Convert.ToBase64String(CreateTinyPngBytes());
     }
 
     private static async Task<PromptSettings?> ReadSettingsAsync(byte[] pngBytes)

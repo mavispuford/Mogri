@@ -76,7 +76,7 @@ Refreshing SD Forge Neo resources queries the following endpoints:
 
 Some resource endpoints are optional for compatibility with Forge installations that do not expose them. If a picker is empty, refresh resources and confirm that the server version or extension set provides the corresponding endpoint.
 
-When saving settings, Mogri can update Forge's active checkpoint, VAE selection, additional modules, and the UNet storage setting used by some newer model families. The server remains the source of truth for the final resource names.
+When saving settings, Mogri can update Forge's active checkpoint, VAE selection, additional modules, and the UNet storage setting used by some newer model families, then refreshes only Forge's options state rather than reloading all resource lists. The server remains the source of truth for the final resource names.
 
 ## Hires Fix and Upscaling
 

@@ -112,8 +112,22 @@ public static class ComfyUiWebSocketHelper
     /// </summary>
     public static bool TryExtractBinaryPreviewImage(byte[]? payload, out string? base64Image)
     {
+        if (payload == null)
+        {
+            base64Image = null;
+            return false;
+        }
+
+        return TryExtractBinaryPreviewImage(payload.AsSpan(), out base64Image);
+    }
+
+    /// <summary>
+    /// Extracts a base64-encoded preview image from a ComfyUI binary WebSocket frame span when the event type is <c>PREVIEW_IMAGE</c>.
+    /// </summary>
+    public static bool TryExtractBinaryPreviewImage(ReadOnlySpan<byte> payload, out string? base64Image)
+    {
         base64Image = null;
-        if (payload == null || payload.Length <= BinaryPreviewHeaderLength)
+        if (payload.Length <= BinaryPreviewHeaderLength)
         {
             return false;
         }
@@ -124,7 +138,7 @@ public static class ComfyUiWebSocketHelper
             return false;
         }
 
-        base64Image = Convert.ToBase64String(payload, BinaryPreviewHeaderLength, payload.Length - BinaryPreviewHeaderLength);
+        base64Image = Convert.ToBase64String(payload[BinaryPreviewHeaderLength..]);
         return true;
     }
 }
