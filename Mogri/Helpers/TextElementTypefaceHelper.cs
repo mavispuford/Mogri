@@ -7,19 +7,40 @@ namespace Mogri.Helpers;
 /// </summary>
 public static class TextElementTypefaceHelper
 {
+    private const int MaxCachedFallbackEntries = 256;
+
     private static readonly string[] EmojiLanguageTags = ["und-Zsye"];
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<FallbackCacheKey, SKTypeface?> FallbackCache = new();
+    private static List<SKTypeface>? _cachedEmojiFamilyTypefaces;
+
+    private readonly record struct FallbackCacheKey(
+        string PrimaryFamilyName,
+        int FontWeight,
+        int FontWidth,
+        SKFontStyleSlant FontSlant,
+        int CodePoint,
+        bool IsEmojiFallback);
 
     public static (SKTypeface Typeface, bool OwnsTypeface) GetTypefaceForTextElement(SKTypeface primaryTypeface, string textElement)
     {
         using var primaryFont = new SKFont(primaryTypeface, 12f);
+        return GetTypefaceForTextElement(primaryTypeface, primaryFont, textElement);
+    }
+
+    public static (SKTypeface Typeface, bool OwnsTypeface) GetTypefaceForTextElement(
+        SKTypeface primaryTypeface,
+        SKFont primaryFont,
+        string textElement)
+    {
         var primaryContainsGlyphs = primaryFont.ContainsGlyphs(textElement);
 
         if (EmojiPresentationHelper.TryGetPreferredEmojiTypefaceFallbackCodePoint(textElement, out var emojiFallbackCodePoint))
         {
-            var emojiTypeface = tryGetExplicitEmojiTypeface(primaryTypeface, emojiFallbackCodePoint);
+            var (emojiTypeface, ownsEmojiTypeface) = getOrResolveEmojiTypeface(primaryTypeface, emojiFallbackCodePoint);
             if (emojiTypeface != null)
             {
-                return (emojiTypeface, !ReferenceEquals(emojiTypeface, primaryTypeface));
+                return (emojiTypeface, ownsEmojiTypeface);
             }
         }
 
@@ -29,48 +50,148 @@ public static class TextElementTypefaceHelper
         }
 
         var fallbackCodePoint = EmojiPresentationHelper.GetPreferredTypefaceFallbackCodePoint(textElement);
-        var fallbackTypeface = fallbackCodePoint == 0 ? null : SKFontManager.Default.MatchCharacter(fallbackCodePoint);
+        if (fallbackCodePoint == 0)
+        {
+            return (primaryTypeface, false);
+        }
 
+        var (fallbackTypeface, ownsFallbackTypeface) = getOrResolveFallbackTypeface(primaryTypeface, fallbackCodePoint);
         if (fallbackTypeface == null)
         {
             return (primaryTypeface, false);
         }
 
-        return (fallbackTypeface, !ReferenceEquals(fallbackTypeface, primaryTypeface));
+        return (fallbackTypeface, ownsFallbackTypeface);
     }
 
-    private static SKTypeface? tryGetExplicitEmojiTypeface(SKTypeface primaryTypeface, int emojiFallbackCodePoint)
+    private static (SKTypeface? Typeface, bool OwnsTypeface) getOrResolveEmojiTypeface(SKTypeface primaryTypeface, int emojiFallbackCodePoint)
     {
-        foreach (var familyName in getPreferredEmojiFamilies())
+        var key = createCacheKey(primaryTypeface, emojiFallbackCodePoint, isEmojiFallback: true);
+
+        lock (CacheLock)
         {
-            var familyTypeface = SKTypeface.FromFamilyName(familyName);
-            if (familyTypeface == null)
+            if (FallbackCache.TryGetValue(key, out var cached))
             {
-                continue;
+                return (cached, false);
+            }
+        }
+
+        var resolved = tryGetExplicitEmojiTypeface(primaryTypeface, emojiFallbackCodePoint);
+        if (!resolved.HasValue)
+        {
+            lock (CacheLock)
+            {
+                if (FallbackCache.Count < MaxCachedFallbackEntries)
+                {
+                    FallbackCache[key] = null;
+                }
             }
 
-            var anchorCoverage = hasGlyphCoverage(familyTypeface, emojiFallbackCodePoint);
-            var preferredEmojiFamily = isPreferredEmojiFamilyTypeface(familyTypeface, familyName);
+            return (null, false);
+        }
 
-            if (preferredEmojiFamily && anchorCoverage)
+        var (resolvedTypeface, isShared) = resolved.Value;
+        if (isShared)
+        {
+            lock (CacheLock)
             {
-                return familyTypeface;
+                if (FallbackCache.Count < MaxCachedFallbackEntries)
+                {
+                    FallbackCache[key] = resolvedTypeface;
+                }
             }
 
-            if (!ReferenceEquals(familyTypeface, primaryTypeface))
+            return (resolvedTypeface, false);
+        }
+
+        return cacheOrReturnOwned(key, primaryTypeface, resolvedTypeface);
+    }
+
+    private static (SKTypeface? Typeface, bool OwnsTypeface) getOrResolveFallbackTypeface(SKTypeface primaryTypeface, int fallbackCodePoint)
+    {
+        var key = createCacheKey(primaryTypeface, fallbackCodePoint, isEmojiFallback: false);
+
+        lock (CacheLock)
+        {
+            if (FallbackCache.TryGetValue(key, out var cached))
             {
-                familyTypeface.Dispose();
+                return (cached, false);
+            }
+        }
+
+        var fallbackTypeface = SKFontManager.Default.MatchCharacter(fallbackCodePoint);
+        if (fallbackTypeface == null)
+        {
+            lock (CacheLock)
+            {
+                if (FallbackCache.Count < MaxCachedFallbackEntries)
+                {
+                    FallbackCache[key] = null;
+                }
+            }
+
+            return (null, false);
+        }
+
+        return cacheOrReturnOwned(key, primaryTypeface, fallbackTypeface);
+    }
+
+    private static (SKTypeface Typeface, bool OwnsTypeface) cacheOrReturnOwned(
+        FallbackCacheKey key,
+        SKTypeface primaryTypeface,
+        SKTypeface resolvedTypeface)
+    {
+        if (ReferenceEquals(resolvedTypeface, primaryTypeface))
+        {
+            return (resolvedTypeface, false);
+        }
+
+        lock (CacheLock)
+        {
+            if (FallbackCache.TryGetValue(key, out var existing) && existing != null)
+            {
+                resolvedTypeface.Dispose();
+                return (existing, false);
+            }
+
+            if (FallbackCache.Count < MaxCachedFallbackEntries)
+            {
+                FallbackCache[key] = resolvedTypeface;
+                return (resolvedTypeface, false);
+            }
+        }
+
+        return (resolvedTypeface, true);
+    }
+
+    private static FallbackCacheKey createCacheKey(SKTypeface primaryTypeface, int codePoint, bool isEmojiFallback)
+    {
+        var style = primaryTypeface.FontStyle;
+        return new FallbackCacheKey(
+            primaryTypeface.FamilyName ?? string.Empty,
+            style.Weight,
+            style.Width,
+            style.Slant,
+            codePoint,
+            isEmojiFallback);
+    }
+
+    private static (SKTypeface Typeface, bool IsShared)? tryGetExplicitEmojiTypeface(SKTypeface primaryTypeface, int emojiFallbackCodePoint)
+    {
+        foreach (var familyTypeface in getCachedEmojiFamilyTypefaces())
+        {
+            if (hasGlyphCoverage(familyTypeface, emojiFallbackCodePoint))
+            {
+                return (familyTypeface, true);
             }
         }
 
         var emojiTypeface = SKFontManager.Default.MatchCharacter(string.Empty, primaryTypeface.FontStyle, EmojiLanguageTags, emojiFallbackCodePoint);
         if (emojiTypeface != null)
         {
-            var anchorCoverage = hasGlyphCoverage(emojiTypeface, emojiFallbackCodePoint);
-
-            if (anchorCoverage)
+            if (hasGlyphCoverage(emojiTypeface, emojiFallbackCodePoint))
             {
-                return emojiTypeface;
+                return (emojiTypeface, false);
             }
 
             if (!ReferenceEquals(emojiTypeface, primaryTypeface))
@@ -82,21 +203,51 @@ public static class TextElementTypefaceHelper
         emojiTypeface = SKFontManager.Default.MatchCharacter(emojiFallbackCodePoint);
         if (emojiTypeface != null)
         {
-            var anchorCoverage = hasGlyphCoverage(emojiTypeface, emojiFallbackCodePoint);
-            var emojiTypefaceMatch = isEmojiTypeface(emojiTypeface);
-
-            if (emojiTypefaceMatch && anchorCoverage)
+            if (isEmojiTypeface(emojiTypeface) && hasGlyphCoverage(emojiTypeface, emojiFallbackCodePoint))
             {
-                return emojiTypeface;
+                return (emojiTypeface, false);
+            }
+
+            if (!ReferenceEquals(emojiTypeface, primaryTypeface))
+            {
+                emojiTypeface.Dispose();
             }
         }
 
-        if (emojiTypeface != null && !ReferenceEquals(emojiTypeface, primaryTypeface))
-        {
-            emojiTypeface.Dispose();
-        }
-
         return null;
+    }
+
+    private static List<SKTypeface> getCachedEmojiFamilyTypefaces()
+    {
+        lock (CacheLock)
+        {
+            if (_cachedEmojiFamilyTypefaces != null)
+            {
+                return _cachedEmojiFamilyTypefaces;
+            }
+
+            var typefaces = new List<SKTypeface>();
+            foreach (var familyName in getPreferredEmojiFamilies())
+            {
+                var familyTypeface = SKTypeface.FromFamilyName(familyName);
+                if (familyTypeface == null)
+                {
+                    continue;
+                }
+
+                if (isPreferredEmojiFamilyTypeface(familyTypeface, familyName))
+                {
+                    typefaces.Add(familyTypeface);
+                }
+                else
+                {
+                    familyTypeface.Dispose();
+                }
+            }
+
+            _cachedEmojiFamilyTypefaces = typefaces;
+            return _cachedEmojiFamilyTypefaces;
+        }
     }
 
     private static bool hasGlyphCoverage(SKTypeface typeface, int codePoint)

@@ -55,6 +55,8 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     private readonly IMainThreadService _mainThreadService;
 
     private List<Color> _colorPalette = new();
+    private long _sourceBitmapVersion;
+    private long _colorPaletteVersion = -1;
     private Color _paletteIconDarkColor = Colors.Black;
     private string? _sourceFileName;
     private double _maskToolAlpha = DefaultMaskToolAlpha;
@@ -433,9 +435,16 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     [RelayCommand]
     private async Task ShowColorPicker()
     {
+        if (GettingColorPalette)
+        {
+            return;
+        }
+
         try
         {
             _hapticsService.Perform(HapticType.Click);
+
+            await ensureColorPaletteAsync();
 
             var parameters = new Dictionary<string, object> {
                 { NavigationParams.Color, CurrentColor },

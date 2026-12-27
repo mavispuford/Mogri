@@ -325,6 +325,15 @@ public class GenerationTaskCoordinatorTests
                 savedFiles?.Add((fileName, bytes));
                 return $"/cache/{fileName}";
             });
+        fileService
+            .Setup(f => f.WriteFileToInternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>()))
+            .ReturnsAsync((string fileName, Stream stream) =>
+            {
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                savedFiles?.Add((fileName, copy.ToArray()));
+                return $"/cache/{fileName}";
+            });
 
         var imageService = new Mock<IImageService>();
 

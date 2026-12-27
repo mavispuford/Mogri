@@ -67,10 +67,16 @@ public class CanvasHistoryService : ICanvasHistoryService, IDisposable
             {
                 actionsFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.actions.json");
 
+                // Clone segmentation masks synchronously so background PNG encoding cannot race with UI disposal.
+                var clonedSegmentationMasks = canvasActions?
+                    .OfType<SegmentationMaskViewModel>()
+                    .Select(mask => (SegmentationMaskViewModel)mask.Clone())
+                    .ToList() ?? new();
+
                 var wrapper = new MaskViewModel
                 {
                     Lines = canvasActions?.OfType<MaskLineViewModel>().ToList() ?? new(),
-                    SegmentationMasks = canvasActions?.OfType<SegmentationMaskViewModel>().ToList() ?? new(),
+                    SegmentationMasks = clonedSegmentationMasks,
                     Snapshots = canvasActions?.OfType<SnapshotCanvasActionViewModel>().ToList() ?? new(),
                     TextSnapshots = canvasActions?.OfType<TextSnapshotCanvasActionViewModel>().ToList() ?? new(),
                     TextElements = textElements?.ToList() ?? new()
@@ -78,8 +84,21 @@ public class CanvasHistoryService : ICanvasHistoryService, IDisposable
 
                 try
                 {
-                    string json = JsonSerializer.Serialize(wrapper, MogriJsonSerializer.Options);
-                    await File.WriteAllTextAsync(actionsFilePath, json);
+                    await Task.Run(() =>
+                    {
+                        try
+                        {
+                            var json = JsonSerializer.Serialize(wrapper, MogriJsonSerializer.Options);
+                            File.WriteAllText(actionsFilePath, json);
+                        }
+                        finally
+                        {
+                            foreach (var mask in clonedSegmentationMasks)
+                            {
+                                mask.Dispose();
+                            }
+                        }
+                    });
                 }
                 catch
                 {
@@ -158,36 +177,42 @@ public class CanvasHistoryService : ICanvasHistoryService, IDisposable
 
             if (snapshot.ActionsFilePath != null && File.Exists(snapshot.ActionsFilePath))
             {
-                string json = await File.ReadAllTextAsync(snapshot.ActionsFilePath);
-                var wrapper = JsonSerializer.Deserialize<MaskViewModel>(json, MogriJsonSerializer.Options);
-
-                if (wrapper != null)
+                var actionsFilePath = snapshot.ActionsFilePath;
+                (actions, textElements) = await Task.Run(() =>
                 {
-                    actions = new List<CanvasActionViewModel>();
+                    var json = File.ReadAllText(actionsFilePath);
+                    var wrapper = JsonSerializer.Deserialize<MaskViewModel>(json, MogriJsonSerializer.Options);
+                    if (wrapper == null)
+                    {
+                        return ((List<CanvasActionViewModel>?)null, (List<TextElementViewModel>?)null);
+                    }
+
+                    var restoredActions = new List<CanvasActionViewModel>();
 
                     if (wrapper.Lines != null)
                     {
-                        actions.AddRange(wrapper.Lines);
+                        restoredActions.AddRange(wrapper.Lines);
                     }
 
                     if (wrapper.SegmentationMasks != null)
                     {
-                        actions.AddRange(wrapper.SegmentationMasks);
+                        restoredActions.AddRange(wrapper.SegmentationMasks);
                     }
 
                     if (wrapper.Snapshots != null)
                     {
-                        actions.AddRange(wrapper.Snapshots);
+                        restoredActions.AddRange(wrapper.Snapshots);
                     }
 
                     if (wrapper.TextSnapshots != null)
                     {
-                        actions.AddRange(wrapper.TextSnapshots);
+                        restoredActions.AddRange(wrapper.TextSnapshots);
                     }
 
-                    actions.Sort((a, b) => a.Order.CompareTo(b.Order));
-                    textElements = wrapper.TextElements?.OrderBy(textElement => textElement.Order).ToList();
-                }
+                    restoredActions.Sort((a, b) => a.Order.CompareTo(b.Order));
+                    var restoredTextElements = wrapper.TextElements?.OrderBy(textElement => textElement.Order).ToList();
+                    return ((List<CanvasActionViewModel>?)restoredActions, restoredTextElements);
+                });
             }
 
             deleteSnapshotLocked(snapshotId);

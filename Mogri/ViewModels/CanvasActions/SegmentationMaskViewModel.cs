@@ -12,6 +12,8 @@ namespace Mogri.ViewModels;
 /// </summary>
 public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBitmapMaskAction
 {
+    private SKImage? _cachedImage;
+
     [ObservableProperty]
     [property: JsonIgnore]
     public partial SKBitmap? Bitmap { get; set; }
@@ -20,6 +22,8 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
     {
         if (!ReferenceEquals(oldValue, newValue))
         {
+            _cachedImage?.Dispose();
+            _cachedImage = null;
             oldValue?.Dispose();
         }
     }
@@ -40,41 +44,57 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
 
     public override void Execute(SKCanvas canvas, SKImageInfo imageInfo, bool isSaving)
     {
-        if (Bitmap != null)
+        if (Bitmap == null)
         {
-            using var paint = new SKPaint();
-
-            canvas.SaveLayer(paint);
-
-            // Draw to fill the full target area (which should be the Image Bounds provided by the caller)
-            // Use Linear sampling to smooth the mask edges if scaling is involved
-            using var image = SKImage.FromBitmap(Bitmap);
-            canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, new SKSamplingOptions(SKFilterMode.Linear), paint);
-
-            paint.BlendMode = SKBlendMode.SrcIn;
-
-            // Use hatch pattern for low alpha visibility (Visual only, NOT when saving)
-            if (!isSaving && Alpha <= 0.1f && _bitmapShader != null)
-            {
-                paint.Shader = _bitmapShader;
-                paint.Color = SKColors.White;
-            }
-            else if (Noise > 0 && _noiseShader != null)
-            {
-                paint.Shader = _noiseShader;
-                paint.Color = SKColors.White.WithAlpha((byte)(Alpha * 255));
-            }
-            // Fallback: Use the noise shader if configured (even when saving/exporting)
-            else
-            {
-                paint.Shader = null;
-                paint.Color = Color.ToSKColor().WithAlpha((byte)(Alpha * 255));
-            }
-
-            canvas.DrawPaint(paint);
-
-            canvas.Restore();
+            return;
         }
+
+        var image = _cachedImage ??= SKImage.FromBitmap(Bitmap);
+        if (image == null)
+        {
+            return;
+        }
+
+        var useHatchShader = !isSaving && Alpha <= 0.1f && _bitmapShader != null;
+        var useNoiseShader = !useHatchShader && Noise > 0 && _noiseShader != null;
+        var sampling = new SKSamplingOptions(SKFilterMode.Linear);
+
+        if (!useHatchShader && !useNoiseShader)
+        {
+            // Avoid SaveLayer when applying a solid tint.
+            using var colorFilter = SKColorFilter.CreateBlendMode(Color.ToSKColor().WithAlpha((byte)(Alpha * 255)), SKBlendMode.SrcIn);
+            using var tintPaint = new SKPaint
+            {
+                ColorFilter = colorFilter
+            };
+            canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, sampling, tintPaint);
+            return;
+        }
+
+        using var paint = new SKPaint();
+        canvas.SaveLayer(paint);
+
+        // Draw to fill the full target area (which should be the Image Bounds provided by the caller)
+        // Use Linear sampling to smooth the mask edges if scaling is involved
+        canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, sampling, paint);
+
+        paint.BlendMode = SKBlendMode.SrcIn;
+
+        // Use hatch pattern for low alpha visibility (Visual only, NOT when saving)
+        if (useHatchShader)
+        {
+            paint.Shader = _bitmapShader;
+            paint.Color = SKColors.White;
+        }
+        else
+        {
+            paint.Shader = _noiseShader;
+            paint.Color = SKColors.White.WithAlpha((byte)(Alpha * 255));
+        }
+
+        canvas.DrawPaint(paint);
+
+        canvas.Restore();
     }
 
     public override CanvasActionViewModel Clone()
@@ -94,6 +114,8 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
     {
         if (disposing)
         {
+            _cachedImage?.Dispose();
+            _cachedImage = null;
             Bitmap = null;
         }
 

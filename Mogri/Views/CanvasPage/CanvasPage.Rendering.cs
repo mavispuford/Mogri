@@ -2,8 +2,10 @@ using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
 using Mogri.Helpers;
 using Mogri.Models;
+using Mogri.ViewModels;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
+using System.Collections;
 
 namespace Mogri.Views;
 
@@ -14,6 +16,23 @@ public partial class CanvasPage
 {
     // Page-level view state.
     private bool _isSaving;
+
+    // Offscreen committed mask layer cache (sized to MaskCanvasView surface pixels).
+    private SKBitmap? _committedMaskCacheBitmap;
+    private SKImageInfo _committedMaskCacheInfo;
+    private SKSizeI _committedMaskSourceSize;
+    private bool _isCommittedMaskCacheDirty = true;
+    private int _cachedMaskMaxOrder = int.MinValue;
+    private readonly List<CanvasActionViewModel> _pendingAppendedMaskActions = new();
+
+    // Cached bounding-box overlay paints.
+    private SKPaint? _bboxOuterHaloPaint;
+    private SKPaint? _bboxStrokePaint;
+    private SKPathEffect? _bboxDashEffect;
+    private SKPaint? _bboxGuideHaloPaint;
+    private SKPaint? _bboxGuidePaint;
+    private SKPaint? _bboxCrosshairHaloPaint;
+    private SKPaint? _bboxCrosshairPaint;
 
     private void OnPaintSourceImageSurface(object? sender, SKPaintSurfaceEventArgs e)
     {
@@ -41,19 +60,16 @@ public partial class CanvasPage
         // Scale = View / Image.
         var scale = (float)e.Info.Width / Bitmap.Width;
 
-        if (CanvasActions != null)
+        if (_isSaving)
         {
-            foreach (var canvasAction in CanvasActions
-                .Where(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask)
-                .OrderBy(canvasAction => canvasAction.Order))
+            drawCommittedMaskActions(canvas, e.Info, scale, isSaving: true);
+        }
+        else
+        {
+            ensureCommittedMaskCache(e.Info);
+            if (_committedMaskCacheBitmap != null)
             {
-                canvas.Save();
-                canvas.Scale(scale);
-
-                var virtualInfo = new SKImageInfo(Bitmap.Width, Bitmap.Height, e.Info.ColorType, e.Info.AlphaType);
-                canvasAction.Execute(canvas, virtualInfo, _isSaving);
-
-                canvas.Restore();
+                canvas.DrawBitmap(_committedMaskCacheBitmap, 0, 0, SKSamplingOptions.Default, null);
             }
         }
 
@@ -64,6 +80,223 @@ public partial class CanvasPage
             _currentLine.Execute(canvas, e.Info, _isSaving);
             canvas.Restore();
         }
+    }
+
+    private void drawCommittedMaskActions(SKCanvas canvas, SKImageInfo surfaceInfo, float scale, bool isSaving)
+    {
+        if (CanvasActions == null)
+        {
+            return;
+        }
+
+        var virtualInfo = new SKImageInfo(Bitmap.Width, Bitmap.Height, surfaceInfo.ColorType, surfaceInfo.AlphaType);
+
+        foreach (var canvasAction in CanvasActions
+            .Where(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask)
+            .OrderBy(canvasAction => canvasAction.Order))
+        {
+            canvas.Save();
+            canvas.Scale(scale);
+            canvasAction.Execute(canvas, virtualInfo, isSaving);
+            canvas.Restore();
+        }
+    }
+
+    private void ensureCommittedMaskCache(SKImageInfo surfaceInfo)
+    {
+        if (surfaceInfo.Width <= 0 || surfaceInfo.Height <= 0 || Bitmap == null)
+        {
+            return;
+        }
+
+        var sourceSize = new SKSizeI(Bitmap.Width, Bitmap.Height);
+        var needsReallocate = _committedMaskCacheBitmap == null
+            || _committedMaskCacheInfo.Width != surfaceInfo.Width
+            || _committedMaskCacheInfo.Height != surfaceInfo.Height
+            || _committedMaskCacheInfo.ColorType != surfaceInfo.ColorType
+            || _committedMaskCacheInfo.AlphaType != surfaceInfo.AlphaType
+            || _committedMaskSourceSize != sourceSize;
+
+        if (needsReallocate)
+        {
+            _committedMaskCacheBitmap?.Dispose();
+            _committedMaskCacheBitmap = new SKBitmap(surfaceInfo);
+            _committedMaskCacheInfo = surfaceInfo;
+            _committedMaskSourceSize = sourceSize;
+            _isCommittedMaskCacheDirty = true;
+            _pendingAppendedMaskActions.Clear();
+        }
+
+        if (_committedMaskCacheBitmap == null)
+        {
+            return;
+        }
+
+        var scale = (float)surfaceInfo.Width / Bitmap.Width;
+        var virtualInfo = new SKImageInfo(Bitmap.Width, Bitmap.Height, surfaceInfo.ColorType, surfaceInfo.AlphaType);
+
+        if (_isCommittedMaskCacheDirty)
+        {
+            using var cacheCanvas = new SKCanvas(_committedMaskCacheBitmap);
+            cacheCanvas.Clear(SKColors.Transparent);
+            _cachedMaskMaxOrder = int.MinValue;
+            _pendingAppendedMaskActions.Clear();
+
+            if (CanvasActions != null)
+            {
+                foreach (var canvasAction in CanvasActions
+                    .Where(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask)
+                    .OrderBy(canvasAction => canvasAction.Order))
+                {
+                    cacheCanvas.Save();
+                    cacheCanvas.Scale(scale);
+                    canvasAction.Execute(cacheCanvas, virtualInfo, isSaving: false);
+                    cacheCanvas.Restore();
+
+                    if (canvasAction.Order > _cachedMaskMaxOrder)
+                    {
+                        _cachedMaskMaxOrder = canvasAction.Order;
+                    }
+                }
+            }
+
+            _isCommittedMaskCacheDirty = false;
+        }
+        else if (_pendingAppendedMaskActions.Count > 0)
+        {
+            using var cacheCanvas = new SKCanvas(_committedMaskCacheBitmap);
+            foreach (var canvasAction in _pendingAppendedMaskActions.OrderBy(action => action.Order))
+            {
+                cacheCanvas.Save();
+                cacheCanvas.Scale(scale);
+                canvasAction.Execute(cacheCanvas, virtualInfo, isSaving: false);
+                cacheCanvas.Restore();
+
+                if (canvasAction.Order > _cachedMaskMaxOrder)
+                {
+                    _cachedMaskMaxOrder = canvasAction.Order;
+                }
+            }
+
+            _pendingAppendedMaskActions.Clear();
+        }
+    }
+
+    private void invalidateCommittedMaskCache(bool disposeBitmap = false)
+    {
+        _isCommittedMaskCacheDirty = true;
+        _cachedMaskMaxOrder = int.MinValue;
+        _pendingAppendedMaskActions.Clear();
+
+        if (disposeBitmap)
+        {
+            _committedMaskCacheBitmap?.Dispose();
+            _committedMaskCacheBitmap = null;
+            _committedMaskCacheInfo = default;
+            _committedMaskSourceSize = default;
+        }
+    }
+
+    private bool tryEnqueueAppendedMaskActions(IList newItems, int newStartingIndex)
+    {
+        if (_isCommittedMaskCacheDirty || _committedMaskCacheBitmap == null || CanvasActions == null)
+        {
+            return false;
+        }
+
+        if (newStartingIndex < 0 || newStartingIndex + newItems.Count < CanvasActions.Count)
+        {
+            return false;
+        }
+
+        var maskActionsToAppend = new List<CanvasActionViewModel>();
+        foreach (var item in newItems)
+        {
+            if (item is CanvasActionViewModel { CanvasActionType: CanvasActionType.Mask } maskAction)
+            {
+                if (maskAction.Order < _cachedMaskMaxOrder)
+                {
+                    return false;
+                }
+
+                maskActionsToAppend.Add(maskAction);
+            }
+        }
+
+        _pendingAppendedMaskActions.AddRange(maskActionsToAppend);
+        return true;
+    }
+
+    private void ensureBoundingBoxPaints()
+    {
+        if (_bboxOuterHaloPaint != null)
+        {
+            return;
+        }
+
+        _bboxOuterHaloPaint = new SKPaint
+        {
+            Color = SKColors.Black.WithAlpha((byte)15),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 6,
+        };
+        _bboxStrokePaint = new SKPaint
+        {
+            Color = SKColors.White,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 3,
+        };
+        _bboxDashEffect = SKPathEffect.CreateDash([8f, 6f], 0f);
+        _bboxGuideHaloPaint = new SKPaint
+        {
+            Color = SKColors.Black.WithAlpha(110),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 3f,
+            IsAntialias = true,
+            PathEffect = _bboxDashEffect,
+        };
+        _bboxGuidePaint = new SKPaint
+        {
+            Color = SKColors.White.WithAlpha(200),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.5f,
+            IsAntialias = true,
+            PathEffect = _bboxDashEffect,
+        };
+        _bboxCrosshairHaloPaint = new SKPaint
+        {
+            Color = SKColors.Black.WithAlpha(110),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 3f,
+            IsAntialias = true,
+        };
+        _bboxCrosshairPaint = new SKPaint
+        {
+            Color = SKColors.White.WithAlpha(200),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.5f,
+            IsAntialias = true,
+        };
+    }
+
+    private void disposeRenderingCaches()
+    {
+        invalidateCommittedMaskCache(disposeBitmap: true);
+
+        _bboxOuterHaloPaint?.Dispose();
+        _bboxOuterHaloPaint = null;
+        _bboxStrokePaint?.Dispose();
+        _bboxStrokePaint = null;
+        _bboxGuideHaloPaint?.Dispose();
+        _bboxGuideHaloPaint = null;
+        _bboxGuidePaint?.Dispose();
+        _bboxGuidePaint = null;
+        _bboxCrosshairHaloPaint?.Dispose();
+        _bboxCrosshairHaloPaint = null;
+        _bboxCrosshairPaint?.Dispose();
+        _bboxCrosshairPaint = null;
+        _bboxDashEffect?.Dispose();
+        _bboxDashEffect = null;
     }
 
     private void OnPaintTextSurface(object? sender, SKPaintSurfaceEventArgs e)
@@ -85,7 +318,7 @@ public partial class CanvasPage
                 canvas,
                 textElement,
                 scale,
-            suppressNoiseDuringTextGesture);
+                suppressNoiseDuringTextGesture);
         }
     }
 
@@ -120,21 +353,9 @@ public partial class CanvasPage
 
         if (ShowBoundingBox)
         {
-            using var outerHaloPaint = new SKPaint
-            {
-                Color = SKColors.Black.WithAlpha((byte)15),
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 6,
-            };
-            canvas.DrawRect(BoundingBox, outerHaloPaint);
-
-            using var boxPaint = new SKPaint
-            {
-                Color = SKColors.White,
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 3,
-            };
-            canvas.DrawRect(BoundingBox, boxPaint);
+            ensureBoundingBoxPaints();
+            canvas.DrawRect(BoundingBox, _bboxOuterHaloPaint!);
+            canvas.DrawRect(BoundingBox, _bboxStrokePaint!);
 
             if (BoundingBoxEdgeBlend > 0d && BoundingBox.Width > 0f && BoundingBox.Height > 0f)
             {
@@ -160,26 +381,8 @@ public partial class CanvasPage
                 {
                     if (blendInfo.InnerCoreRect.Width > 1f && blendInfo.InnerCoreRect.Height > 1f)
                     {
-                        using var dashEffect = SKPathEffect.CreateDash([8f, 6f], 0f);
-                        using var guideHaloPaint = new SKPaint
-                        {
-                            Color = SKColors.Black.WithAlpha(110),
-                            Style = SKPaintStyle.Stroke,
-                            StrokeWidth = 3f,
-                            IsAntialias = true,
-                            PathEffect = dashEffect,
-                        };
-                        canvas.DrawRect(blendInfo.InnerCoreRect, guideHaloPaint);
-
-                        using var guidePaint = new SKPaint
-                        {
-                            Color = SKColors.White.WithAlpha(200),
-                            Style = SKPaintStyle.Stroke,
-                            StrokeWidth = 1.5f,
-                            IsAntialias = true,
-                            PathEffect = dashEffect,
-                        };
-                        canvas.DrawRect(blendInfo.InnerCoreRect, guidePaint);
+                        canvas.DrawRect(blendInfo.InnerCoreRect, _bboxGuideHaloPaint!);
+                        canvas.DrawRect(blendInfo.InnerCoreRect, _bboxGuidePaint!);
                     }
                     else if (blendInfo.InnerCoreRect.Width > 1f || blendInfo.InnerCoreRect.Height > 1f)
                     {
@@ -191,26 +394,8 @@ public partial class CanvasPage
                             ? new SKPoint(blendInfo.InnerCoreRect.Right, blendInfo.InnerCoreRect.MidY)
                             : new SKPoint(blendInfo.InnerCoreRect.MidX, blendInfo.InnerCoreRect.Bottom);
 
-                        using var dashEffect = SKPathEffect.CreateDash([8f, 6f], 0f);
-                        using var guideHaloPaint = new SKPaint
-                        {
-                            Color = SKColors.Black.WithAlpha(110),
-                            Style = SKPaintStyle.Stroke,
-                            StrokeWidth = 3f,
-                            IsAntialias = true,
-                            PathEffect = dashEffect,
-                        };
-                        canvas.DrawLine(startPoint, endPoint, guideHaloPaint);
-
-                        using var guidePaint = new SKPaint
-                        {
-                            Color = SKColors.White.WithAlpha(200),
-                            Style = SKPaintStyle.Stroke,
-                            StrokeWidth = 1.5f,
-                            IsAntialias = true,
-                            PathEffect = dashEffect,
-                        };
-                        canvas.DrawLine(startPoint, endPoint, guidePaint);
+                        canvas.DrawLine(startPoint, endPoint, _bboxGuideHaloPaint!);
+                        canvas.DrawLine(startPoint, endPoint, _bboxGuidePaint!);
                     }
                     else
                     {
@@ -218,25 +403,10 @@ public partial class CanvasPage
                         var cx = blendInfo.InnerCoreRect.MidX;
                         var cy = blendInfo.InnerCoreRect.MidY;
 
-                        using var crosshairHaloPaint = new SKPaint
-                        {
-                            Color = SKColors.Black.WithAlpha(110),
-                            Style = SKPaintStyle.Stroke,
-                            StrokeWidth = 3f,
-                            IsAntialias = true,
-                        };
-                        canvas.DrawLine(cx - crosshairHalfSize, cy, cx + crosshairHalfSize, cy, crosshairHaloPaint);
-                        canvas.DrawLine(cx, cy - crosshairHalfSize, cx, cy + crosshairHalfSize, crosshairHaloPaint);
-
-                        using var crosshairPaint = new SKPaint
-                        {
-                            Color = SKColors.White.WithAlpha(200),
-                            Style = SKPaintStyle.Stroke,
-                            StrokeWidth = 1.5f,
-                            IsAntialias = true,
-                        };
-                        canvas.DrawLine(cx - crosshairHalfSize, cy, cx + crosshairHalfSize, cy, crosshairPaint);
-                        canvas.DrawLine(cx, cy - crosshairHalfSize, cx, cy + crosshairHalfSize, crosshairPaint);
+                        canvas.DrawLine(cx - crosshairHalfSize, cy, cx + crosshairHalfSize, cy, _bboxCrosshairHaloPaint!);
+                        canvas.DrawLine(cx, cy - crosshairHalfSize, cx, cy + crosshairHalfSize, _bboxCrosshairHaloPaint!);
+                        canvas.DrawLine(cx - crosshairHalfSize, cy, cx + crosshairHalfSize, cy, _bboxCrosshairPaint!);
+                        canvas.DrawLine(cx, cy - crosshairHalfSize, cx, cy + crosshairHalfSize, _bboxCrosshairPaint!);
                     }
                 }
             }
@@ -292,7 +462,33 @@ public partial class CanvasPage
 
             if (Bitmap != null && TextElements is { Count: > 0 })
             {
-                result.PreparedSourceBitmap = CanvasTextRenderer.PrepareSourceBitmapWithText(Bitmap, TextElements);
+                var sourceCopy = Bitmap.Copy();
+                if (sourceCopy != null)
+                {
+                    var textSnapshots = TextElements
+                        .Select(textElement => new TextElementViewModel(textElement.Id, textElement.Order, textElement.BaseFontSize)
+                        {
+                            Text = textElement.Text,
+                            X = textElement.X,
+                            Y = textElement.Y,
+                            Scale = textElement.Scale,
+                            ScaleXMultiplier = textElement.ScaleXMultiplier,
+                            ScaleYMultiplier = textElement.ScaleYMultiplier,
+                            Rotation = textElement.Rotation,
+                            Color = textElement.Color,
+                            Alpha = textElement.Alpha,
+                            Noise = textElement.Noise
+                        })
+                        .ToList();
+
+                    result.PreparedSourceBitmap = await Task.Run(() =>
+                    {
+                        using (sourceCopy)
+                        {
+                            return CanvasTextRenderer.PrepareSourceBitmapWithText(sourceCopy, textSnapshots);
+                        }
+                    });
+                }
             }
 
             await callbackCommand.ExecuteAsync(result);

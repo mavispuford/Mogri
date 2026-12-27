@@ -269,6 +269,59 @@ public class PngMetadataHelperTests
     }
 
     [Fact]
+    public async Task CreateStreamWithSettings_MatchesWriteSettingsAndSupportsSeekAndChunkedReads()
+    {
+        // Arrange
+        var original = CreateMinimalPng();
+        var settings = new PromptSettings
+        {
+            Prompt = "a sunlit canyon",
+            NegativePrompt = "fog",
+            Steps = 25,
+            Seed = 4242,
+            Width = 1024,
+            Height = 768
+        };
+        var expected = PngMetadataHelper.WriteSettings(original, settings);
+
+        // Act
+        using var stream = PngMetadataHelper.CreateStreamWithSettings(original, settings);
+        using var actualBuffer = new MemoryStream();
+        var smallReadBuffer = new byte[5];
+        int bytesRead;
+        while ((bytesRead = stream.Read(smallReadBuffer, 0, smallReadBuffer.Length)) > 0)
+        {
+            actualBuffer.Write(smallReadBuffer, 0, bytesRead);
+        }
+
+        stream.Seek(0, SeekOrigin.Begin);
+        var roundTripped = await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
+
+        // Assert
+        Assert.Equal(expected, actualBuffer.ToArray());
+        Assert.NotNull(roundTripped);
+        Assert.Equal(settings.Prompt, roundTripped!.Prompt);
+        Assert.Equal(settings.Seed, roundTripped.Seed);
+    }
+
+    [Fact]
+    public void CreateStreamWithSettings_NullOrShortInput_ReturnsMatchingBytes()
+    {
+        // Arrange
+        var shortBytes = new byte[] { 1, 2, 3, 4 };
+
+        // Act
+        using var nullStream = PngMetadataHelper.CreateStreamWithSettings(null!, new PromptSettings());
+        using var shortStream = PngMetadataHelper.CreateStreamWithSettings(shortBytes, new PromptSettings());
+        using var shortCopy = new MemoryStream();
+        shortStream.CopyTo(shortCopy);
+
+        // Assert
+        Assert.Equal(0, nullStream.Length);
+        Assert.Equal(shortBytes, shortCopy.ToArray());
+    }
+
+    [Fact]
     public async Task ReadSettingsFromStreamAsync_NonSeekableChunkedStreamWithMdSettings_ReadsSettings()
     {
         // Arrange

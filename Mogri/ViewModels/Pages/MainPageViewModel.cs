@@ -15,6 +15,9 @@ namespace Mogri.ViewModels;
 public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 {
     const string _defaultPrompt = "Photo of a lone tree on a hill, golden hour";
+    private const int SingleResultDisplayMaxDimension = 1024;
+    private const int BatchResultDisplayMaxDimension = 640;
+    private const int MaxConcurrentResultDecodes = 3;
 
 #if ANDROID
     private static bool _notificationPermissionRequested;
@@ -504,7 +507,9 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         {
             IsGenerating = true;
             Progress = 0;
+            var previousResults = Results;
             Results = [];
+            disposeResultItems(previousResults);
 
             var settings = _settings.Clone();
             if (settings == null)
@@ -625,6 +630,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
                 if (result.Success)
                 {
+                    var maxDimension = result.Images.Count > 1
+                        ? BatchResultDisplayMaxDimension
+                        : SingleResultDisplayMaxDimension;
+                    var pendingLoads = new List<(IResultItemViewModel Item, string InternalUri)>(result.Images.Count);
+
                     foreach (var image in result.Images)
                     {
                         var resultItem = Results.FirstOrDefault(r => r.ApiResponse == null);
@@ -633,19 +643,31 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                             resultItem.ApiResponse = image.Response;
                             resultItem.Settings = image.Settings;
                             resultItem.InternalUri = image.InternalUri;
-
-                            try
-                            {
-                                await retrieveResultImageAsync(resultItem, image.InternalUri);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"Error retrieving result image '{image.InternalUri}': {ex}");
-                                resultItem.IsLoading = false;
-                                resultItem.Failed = true;
-                            }
+                            pendingLoads.Add((resultItem, image.InternalUri));
                         }
                     }
+
+                    using var decodeThrottle = new SemaphoreSlim(MaxConcurrentResultDecodes, MaxConcurrentResultDecodes);
+                    var loadTasks = pendingLoads.Select(async entry =>
+                    {
+                        await decodeThrottle.WaitAsync();
+                        try
+                        {
+                            await retrieveResultImageAsync(entry.Item, entry.InternalUri, maxDimension);
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Error retrieving result image '{entry.InternalUri}': {ex}");
+                            entry.Item.IsLoading = false;
+                            entry.Item.Failed = true;
+                        }
+                        finally
+                        {
+                            decodeThrottle.Release();
+                        }
+                    });
+
+                    await Task.WhenAll(loadTasks);
                 }
                 else if (!wasCancelled)
                 {
@@ -733,18 +755,66 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         });
     }
 
-    private async Task retrieveResultImageAsync(IResultItemViewModel result, string internalUri)
+    private async Task retrieveResultImageAsync(IResultItemViewModel result, string internalUri, int maxDimension)
     {
-        // Resize if too large
-        using var fileStream = await _fileService.GetFileStreamFromInternalStorageAsync(internalUri);
-        var bitmap = _imageService.GetSkBitmapFromStream(fileStream);
-        bitmap = _imageService.GetResizedSKBitmap(bitmap, (int)Constants.MaximumDisplayWidthHeight, (int)Constants.MaximumDisplayWidthHeight, filterImage: true, onlyIfLarger: true);
+        var bitmap = await Task.Run(async () =>
+        {
+            using var fileStream = await _fileService.GetFileStreamFromInternalStorageAsync(internalUri);
+            if (fileStream == null)
+            {
+                return null;
+            }
+
+            var decoded = _imageService.GetSkBitmapFromStream(fileStream);
+            if (decoded == null)
+            {
+                return null;
+            }
+
+            var resized = _imageService.GetResizedSKBitmap(decoded, maxDimension, maxDimension, filterImage: true, onlyIfLarger: true);
+            if (resized == null)
+            {
+                decoded.Dispose();
+                return null;
+            }
+
+            if (!ReferenceEquals(resized, decoded))
+            {
+                decoded.Dispose();
+            }
+
+            return resized;
+        });
+
+        if (bitmap == null)
+        {
+            result.IsLoading = false;
+            result.Failed = true;
+            return;
+        }
 
         result.ImageSource = new SKBitmapImageSource
         {
             Bitmap = bitmap
         };
         result.IsLoading = false;
+    }
+
+    private static void disposeResultItems(IEnumerable<IResultItemViewModel>? items)
+    {
+        if (items == null)
+        {
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            if (item.ImageSource is SKBitmapImageSource { Bitmap: { } bitmap })
+            {
+                item.ImageSource = null!;
+                bitmap.Dispose();
+            }
+        }
     }
 
     [RelayCommand]

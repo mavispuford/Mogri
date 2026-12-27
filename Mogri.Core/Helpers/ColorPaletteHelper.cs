@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace Mogri.Helpers;
@@ -13,7 +14,9 @@ public static class ColorPaletteHelper
     private const byte MinAlphaThreshold = 128;
     private const int SortRepetitions = 8;
 
-    private readonly record struct LabColor(byte R, byte G, byte B, double L, double A, double BComp);
+    private static readonly float[] SrgbToLinearLut = createSrgbToLinearLut();
+
+    private readonly record struct LabColor(byte R, byte G, byte B, float L, float A, float BComp);
 
     /// <summary>
     /// Extracts up to <paramref name="targetNumber"/> perceptually distinct colors ordered by hue/luminance cluster.
@@ -29,26 +32,8 @@ public static class ColorPaletteHelper
             return new List<SKColor>();
         }
 
-        var frequencies = new Dictionary<(byte R, byte G, byte B), int>();
-        var pixels = bitmap.Pixels;
-
-        foreach (var pixel in pixels)
-        {
-            if (pixel.Alpha < MinAlphaThreshold)
-            {
-                continue;
-            }
-
-            var key = (pixel.Red, pixel.Green, pixel.Blue);
-            if (frequencies.TryGetValue(key, out var count))
-            {
-                frequencies[key] = count + 1;
-            }
-            else
-            {
-                frequencies[key] = 1;
-            }
-        }
+        var frequencies = new Dictionary<int, int>();
+        countPixelFrequencies(bitmap, frequencies);
 
         if (frequencies.Count == 0)
         {
@@ -57,10 +42,8 @@ public static class ColorPaletteHelper
 
         var orderedColors = frequencies
             .OrderByDescending(entry => entry.Value)
-            .ThenBy(entry => entry.Key.R)
-            .ThenBy(entry => entry.Key.G)
-            .ThenBy(entry => entry.Key.B)
-            .Select(entry => toLabColor(entry.Key.R, entry.Key.G, entry.Key.B))
+            .ThenBy(entry => entry.Key)
+            .Select(entry => toLabColor((byte)(entry.Key >> 16), (byte)(entry.Key >> 8), (byte)entry.Key))
             .ToList();
 
         var minDeltaE = double.IsFinite(initialMinDeltaE)
@@ -95,9 +78,53 @@ public static class ColorPaletteHelper
         return selected.Select(color => new SKColor(color.R, color.G, color.B)).ToList();
     }
 
+    private static void countPixelFrequencies(SKBitmap bitmap, Dictionary<int, int> frequencies)
+    {
+        if (bitmap.ColorType is SKColorType.Rgba8888 or SKColorType.Bgra8888)
+        {
+            var pixels = bitmap.GetPixelSpan();
+            var isRgba = bitmap.ColorType == SKColorType.Rgba8888;
+            var width = bitmap.Width;
+            var height = bitmap.Height;
+            var rowBytes = bitmap.RowBytes;
+
+            for (var y = 0; y < height; y++)
+            {
+                var rowStart = y * rowBytes;
+                var rowEnd = rowStart + (width * 4);
+                for (var i = rowStart; i < rowEnd; i += 4)
+                {
+                    if (pixels[i + 3] < MinAlphaThreshold)
+                    {
+                        continue;
+                    }
+
+                    var r = isRgba ? pixels[i] : pixels[i + 2];
+                    var g = pixels[i + 1];
+                    var b = isRgba ? pixels[i + 2] : pixels[i];
+                    var key = (r << 16) | (g << 8) | b;
+                    CollectionsMarshal.GetValueRefOrAddDefault(frequencies, key, out _)++;
+                }
+            }
+
+            return;
+        }
+
+        foreach (var pixel in bitmap.Pixels)
+        {
+            if (pixel.Alpha < MinAlphaThreshold)
+            {
+                continue;
+            }
+
+            var key = (pixel.Red << 16) | (pixel.Green << 8) | pixel.Blue;
+            CollectionsMarshal.GetValueRefOrAddDefault(frequencies, key, out _)++;
+        }
+    }
+
     private static List<LabColor> filterDistinct(List<LabColor> source, double minDeltaE)
     {
-        var minDeltaESquared = minDeltaE * minDeltaE;
+        var minDeltaESquared = (float)(minDeltaE * minDeltaE);
         var result = new List<LabColor>();
 
         foreach (var candidate in source)
@@ -129,38 +156,45 @@ public static class ColorPaletteHelper
 
     private static LabColor toLabColor(byte rByte, byte gByte, byte bByte)
     {
-        var r = linearizeSrgb(rByte / 255.0);
-        var g = linearizeSrgb(gByte / 255.0);
-        var b = linearizeSrgb(bByte / 255.0);
+        var r = SrgbToLinearLut[rByte];
+        var g = SrgbToLinearLut[gByte];
+        var b = SrgbToLinearLut[bByte];
 
         // D65 reference white point (Xn = 0.95047, Yn = 1.00000, Zn = 1.08883)
-        var x = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047;
-        var y = (r * 0.2126729 + g * 0.7151522 + b * 0.0721750) / 1.00000;
-        var z = (r * 0.0193339 + g * 0.1191920 + b * 0.9503041) / 1.08883;
+        var x = (r * 0.4124564f + g * 0.3575761f + b * 0.1804375f) / 0.95047f;
+        var y = (r * 0.2126729f + g * 0.7151522f + b * 0.0721750f) / 1.00000f;
+        var z = (r * 0.0193339f + g * 0.1191920f + b * 0.9503041f) / 1.08883f;
 
         var fx = labPivot(x);
         var fy = labPivot(y);
         var fz = labPivot(z);
 
-        var l = 116.0 * fy - 16.0;
-        var a = 500.0 * (fx - fy);
-        var bComp = 200.0 * (fy - fz);
+        var l = 116.0f * fy - 16.0f;
+        var a = 500.0f * (fx - fy);
+        var bComp = 200.0f * (fy - fz);
 
         return new LabColor(rByte, gByte, bByte, l, a, bComp);
     }
 
-    private static double linearizeSrgb(double channel)
+    private static float[] createSrgbToLinearLut()
     {
-        return channel <= 0.04045
-            ? channel / 12.92
-            : Math.Pow((channel + 0.055) / 1.055, 2.4);
+        var lut = new float[256];
+        for (var i = 0; i < lut.Length; i++)
+        {
+            var channel = i / 255.0;
+            lut[i] = (float)(channel <= 0.04045
+                ? channel / 12.92
+                : Math.Pow((channel + 0.055) / 1.055, 2.4));
+        }
+
+        return lut;
     }
 
-    private static double labPivot(double value)
+    private static float labPivot(float value)
     {
-        return value > 0.008856
-            ? Math.Cbrt(value)
-            : 7.787 * value + 16.0 / 116.0;
+        return value > 0.008856f
+            ? MathF.Cbrt(value)
+            : 7.787f * value + 16.0f / 116.0f;
     }
 
     private static (int H, int Lum, int V) clusteredHueLumValueStep(LabColor color, int repetitions)

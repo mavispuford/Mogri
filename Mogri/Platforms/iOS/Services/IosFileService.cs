@@ -117,8 +117,11 @@ namespace Mogri.Platforms.iOS.Services
             {
                 try
                 {
-                    var json = await File.ReadAllTextAsync(maskFilePath);
-                    return JsonSerializer.Deserialize<MaskViewModel>(json, MogriJsonSerializer.Options);
+                    return await Task.Run(() =>
+                    {
+                        var json = File.ReadAllText(maskFilePath);
+                        return JsonSerializer.Deserialize<MaskViewModel>(json, MogriJsonSerializer.Options);
+                    });
                 }
                 catch (Exception ex)
                 {
@@ -194,13 +197,16 @@ namespace Mogri.Platforms.iOS.Services
 
             try
             {
-                var json = JsonSerializer.Serialize(mask, MogriJsonSerializer.Options);
+                await Task.Run(() =>
+                {
+                    var json = JsonSerializer.Serialize(mask, MogriJsonSerializer.Options);
 
-                // Write to a temp file first, then atomically move into place to
-                // prevent corruption if the process is killed mid-write.
-                var tempPath = maskFilePath + ".tmp";
-                await File.WriteAllTextAsync(tempPath, json);
-                File.Move(tempPath, maskFilePath, overwrite: true);
+                    // Write to a temp file first, then atomically move into place to
+                    // prevent corruption if the process is killed mid-write.
+                    var tempPath = maskFilePath + ".tmp";
+                    File.WriteAllText(tempPath, json);
+                    File.Move(tempPath, maskFilePath, overwrite: true);
+                });
 
                 return maskFilePath;
             }

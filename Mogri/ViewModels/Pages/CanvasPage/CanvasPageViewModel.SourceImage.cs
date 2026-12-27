@@ -20,6 +20,9 @@ public partial class CanvasPageViewModel
 
     partial void OnSourceBitmapChanged(SKBitmap? value)
     {
+        _sourceBitmapVersion++;
+        _colorPalette = new List<Color>();
+
         if (value == null)
         {
             return;
@@ -43,35 +46,16 @@ public partial class CanvasPageViewModel
         }
 
         // Copy synchronously so background workers never touch the live SourceBitmap if it is replaced/disposed.
-        var paletteBitmap = value.Copy();
         var segmentationBitmap = value.Copy();
-        var tasks = new List<Task>(2);
-
-        if (paletteBitmap != null)
-        {
-            tasks.Add(Task.Run(() =>
-            {
-                using (paletteBitmap)
-                {
-                    updateColorPalette(paletteBitmap);
-                }
-            }));
-        }
-
         if (segmentationBitmap != null)
         {
-            tasks.Add(Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 using (segmentationBitmap)
                 {
                     await updateSegmentationImageAsync(segmentationBitmap);
                 }
-            }));
-        }
-
-        if (tasks.Count > 0)
-        {
-            _ = Task.WhenAll(tasks);
+            });
         }
     }
 
@@ -140,12 +124,21 @@ public partial class CanvasPageViewModel
                 {
                     IsBusy = true;
 
-                    using var loadedBitmap = LoadBitmapFromStream(fileStream);
-
-                    if (loadedBitmap != null && SourceBitmap != null)
+                    if (SourceBitmap != null)
                     {
-                        var info = new SKImageInfo(SourceBitmap.Width, SourceBitmap.Height);
-                        var resizedBitmap = loadedBitmap.Resize(info, new SKSamplingOptions(SKCubicResampler.Mitchell));
+                        var targetWidth = SourceBitmap.Width;
+                        var targetHeight = SourceBitmap.Height;
+                        var resizedBitmap = await Task.Run(() =>
+                        {
+                            using var loadedBitmap = LoadBitmapFromStream(fileStream);
+                            if (loadedBitmap == null)
+                            {
+                                return null;
+                            }
+
+                            var info = new SKImageInfo(targetWidth, targetHeight);
+                            return loadedBitmap.Resize(info, new SKSamplingOptions(SKCubicResampler.Mitchell));
+                        });
 
                         if (resizedBitmap != null)
                         {
@@ -173,22 +166,48 @@ public partial class CanvasPageViewModel
 
                     snapshotId = await pushSnapshotAsync("Insert Image", false);
 
-                    using var loadedBitmap = LoadBitmapFromStream(fileStream);
+                    var sourceCopy = SourceBitmap?.Copy();
+                    var boundingBox = BoundingBox;
+                    var boundingBoxScale = BoundingBoxScale;
+                    var edgeBlend = BoundingBoxEdgeBlend;
 
-                    if (loadedBitmap != null)
+                    var stitchedBitmap = await Task.Run(() =>
                     {
-                        var stitchedBitmap = _canvasBitmapService.StitchBitmapIntoSource(SourceBitmap, loadedBitmap, BoundingBox, BoundingBoxScale, BoundingBoxEdgeBlend);
-
-                        if (stitchedBitmap != null)
+                        var ownsSourceCopy = true;
+                        try
                         {
-                            if (snapshotId != null)
+                            using var loadedBitmap = LoadBitmapFromStream(fileStream);
+                            if (loadedBitmap == null)
                             {
-                                insertSnapshotMarker(snapshotId, "Insert Image", false);
+                                return null;
                             }
 
-                            committed = true;
-                            replaceSourceBitmap(stitchedBitmap);
+                            var stitched = _canvasBitmapService.StitchBitmapIntoSource(sourceCopy, loadedBitmap, boundingBox, boundingBoxScale, edgeBlend);
+                            if (ReferenceEquals(stitched, sourceCopy))
+                            {
+                                ownsSourceCopy = false;
+                            }
+
+                            return stitched;
                         }
+                        finally
+                        {
+                            if (ownsSourceCopy)
+                            {
+                                sourceCopy?.Dispose();
+                            }
+                        }
+                    });
+
+                    if (stitchedBitmap != null)
+                    {
+                        if (snapshotId != null)
+                        {
+                            insertSnapshotMarker(snapshotId, "Insert Image", false);
+                        }
+
+                        committed = true;
+                        replaceSourceBitmap(stitchedBitmap);
                     }
                 }
                 finally
@@ -208,16 +227,37 @@ public partial class CanvasPageViewModel
         }
     }
 
-    private void updateColorPalette(SKBitmap bitmap)
+    private async Task ensureColorPaletteAsync()
     {
+        var sourceBitmap = SourceBitmap;
+        var targetVersion = _sourceBitmapVersion;
+        if (sourceBitmap == null || _colorPaletteVersion == targetVersion)
+        {
+            return;
+        }
+
+        var paletteBitmap = sourceBitmap.Copy();
+        if (paletteBitmap == null)
+        {
+            return;
+        }
+
         GettingColorPalette = true;
 
         try
         {
-            var palette = _imageService.ExtractColorPalette(bitmap, ColorPaletteHelper.DefaultTargetCount);
-            if (palette != null)
+            var palette = await Task.Run(() =>
+            {
+                using (paletteBitmap)
+                {
+                    return _imageService.ExtractColorPalette(paletteBitmap, ColorPaletteHelper.DefaultTargetCount);
+                }
+            });
+
+            if (targetVersion == _sourceBitmapVersion && palette != null)
             {
                 _colorPalette = palette;
+                _colorPaletteVersion = targetVersion;
             }
         }
         finally
@@ -256,7 +296,7 @@ public partial class CanvasPageViewModel
 
             // Instead of a simple SKBitmap.Decode() call, we're using a codec and SKImageInfo with Unpremul for the
             // AlphaType so masked images can be reopened after being created
-            sourceBitmap = LoadBitmapFromStream(stream);
+            sourceBitmap = await Task.Run(() => LoadBitmapFromStream(stream));
 
             // Wrap in dispatch call because ApplyQueryAttributes can call this method and it
             // appears to be called from a non-UI thread.
@@ -341,13 +381,28 @@ public partial class CanvasPageViewModel
 
             if (maskActions.Count > 0 || textElements.Count > 0)
             {
-                await _fileService.WriteMaskFileToAppDataAsync(_sourceFileName,
-                    new MaskViewModel
+                var clonedSegmentationMasks = maskActions
+                    .OfType<SegmentationMaskViewModel>()
+                    .Select(mask => (SegmentationMaskViewModel)mask.Clone())
+                    .ToList();
+
+                try
+                {
+                    await _fileService.WriteMaskFileToAppDataAsync(_sourceFileName,
+                        new MaskViewModel
+                        {
+                            Lines = maskActions.OfType<MaskLineViewModel>().ToList(),
+                            SegmentationMasks = clonedSegmentationMasks,
+                            TextElements = textElements
+                        });
+                }
+                finally
+                {
+                    foreach (var mask in clonedSegmentationMasks)
                     {
-                        Lines = maskActions.OfType<MaskLineViewModel>().ToList(),
-                        SegmentationMasks = maskActions.OfType<SegmentationMaskViewModel>().ToList(),
-                        TextElements = textElements
-                    });
+                        mask.Dispose();
+                    }
+                }
             }
             else
             {

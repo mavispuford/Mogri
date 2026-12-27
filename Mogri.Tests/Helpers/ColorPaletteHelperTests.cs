@@ -104,6 +104,25 @@ public class ColorPaletteHelperTests
         Assert.Equal(new SKColor(255, 180, 0), onlyColor);
     }
 
+    [Fact]
+    public void ExtractPalette_Bgra8888Bitmap_PreservesExactChannelOrder()
+    {
+        // Arrange
+        using var bitmap = new SKBitmap(8, 8, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var red = new SKColor(210, 35, 45, 255);
+        var blue = new SKColor(30, 85, 220, 255);
+        FillRect(bitmap, 0, 0, 4, 8, red);
+        FillRect(bitmap, 4, 0, 4, 8, blue);
+
+        // Act
+        var palette = ColorPaletteHelper.ExtractPalette(bitmap);
+
+        // Assert
+        Assert.Equal(2, palette.Count);
+        Assert.Contains(new SKColor(210, 35, 45), palette);
+        Assert.Contains(new SKColor(30, 85, 220), palette);
+    }
+
     private static SKBitmap CreateGradientBitmap(int width, int height)
     {
         var bitmap = new SKBitmap(width, height);

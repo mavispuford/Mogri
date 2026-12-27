@@ -31,6 +31,7 @@
 
   <ItemGroup>
     <Compile Include="..\Mogri\Helpers\GenerationTaskResultHelper.cs" Link="Shared\Helpers\GenerationTaskResultHelper.cs" />
+    <Compile Include="..\Mogri\Helpers\ImageOrientationHelper.cs" Link="Shared\Helpers\ImageOrientationHelper.cs" />
     <Compile Include="..\Mogri\Helpers\MaskHelper.cs" Link="Shared\Helpers\MaskHelper.cs" />
     <Compile Include="..\Mogri\Helpers\NoiseShaderHelper.cs" Link="Shared\Helpers\NoiseShaderHelper.cs" />
     <Compile Include="..\Mogri\Helpers\ObservableRangeCollection.cs" Link="Shared\Helpers\ObservableRangeCollection.cs" />
@@ -74,6 +75,7 @@
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWebSocketClient.cs" Link="Shared\Services\ComfyUi\ComfyUiWebSocketClient.cs" />
     <Compile Include="..\Mogri\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" Link="Shared\Services\ComfyUi\ComfyUiWorkflowBuilder.cs" />
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
+    <Compile Include="..\Mogri\Services\ImageService.cs" Link="Shared\Services\ImageService.cs" />
     <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />
     <Compile Include="..\Mogri\Services\PresetService.cs" Link="Shared\Services\PresetService.cs" />
     <Compile Include="..\Mogri\Services\PromptStyleService.cs" Link="Shared\Services\PromptStyleService.cs" />

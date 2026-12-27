@@ -8,6 +8,12 @@ namespace Mogri.ViewModels;
 
 public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStrokeAction
 {
+    private SKPath? _cachedPath;
+    private SKPathBuilder? _prefixPathBuilder;
+    private List<SKPoint>? _cachedPathListRef;
+    private int _cachedPointCount;
+    private int _bakedPrefixPointCount;
+
     [ObservableProperty]
     public partial float BrushSize { get; set; }
 
@@ -22,6 +28,12 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
 
     public override void Execute(SKCanvas canvas, SKImageInfo imageInfo, bool isSaving)
     {
+        var path = getOrBuildStrokePath();
+        if (path == null)
+        {
+            return;
+        }
+
         using var paint = new SKPaint
         {
             IsAntialias = false,
@@ -43,12 +55,6 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
             paint.BlendMode = SKBlendMode.Src;
 
             paint.Color = SKColors.Transparent;
-        }
-
-        using var path = MaskStrokePathHelper.BuildStrokePath(Path);
-        if (path == null)
-        {
-            return;
         }
 
         if (MaskEffect == MaskEffect.Paint)
@@ -81,6 +87,88 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
         canvas.DrawPath(path, paint);
     }
 
+    /// <summary>
+    /// Materializes the final stroke path and releases the incremental builder used during live drawing.
+    /// </summary>
+    public void FinalizePath()
+    {
+        _ = getOrBuildStrokePath();
+        _prefixPathBuilder?.Dispose();
+        _prefixPathBuilder = null;
+        _bakedPrefixPointCount = 0;
+    }
+
+    private SKPath? getOrBuildStrokePath()
+    {
+        var points = Path;
+        if (points == null || points.Count == 0)
+        {
+            resetPathCache();
+            return null;
+        }
+
+        if (ReferenceEquals(_cachedPathListRef, points) && _cachedPointCount == points.Count && _cachedPath != null)
+        {
+            return _cachedPath;
+        }
+
+        if (!ReferenceEquals(_cachedPathListRef, points) || points.Count < _bakedPrefixPointCount)
+        {
+            _prefixPathBuilder?.Dispose();
+            _prefixPathBuilder = null;
+            _bakedPrefixPointCount = 0;
+            _cachedPathListRef = points;
+        }
+
+        SKPath? nextPath;
+        if (points.Count <= 2)
+        {
+            nextPath = MaskStrokePathHelper.BuildStrokePath(points);
+        }
+        else
+        {
+            if (_prefixPathBuilder == null)
+            {
+                _prefixPathBuilder = new SKPathBuilder();
+                _prefixPathBuilder.MoveTo(points[0]);
+                _bakedPrefixPointCount = 1;
+            }
+
+            // Append newly finalized midpoint quadratic segments in O(1) per added point.
+            for (var i = _bakedPrefixPointCount; i < points.Count - 1; i++)
+            {
+                var current = points[i];
+                var next = points[i + 1];
+                var midPoint = new SKPoint((current.X + next.X) / 2f, (current.Y + next.Y) / 2f);
+                _prefixPathBuilder.QuadTo(current, midPoint);
+            }
+
+            _bakedPrefixPointCount = points.Count - 1;
+
+            // Emit a single contiguous path so semi-transparent strokes never double-blend at joins.
+            using var prefixSnapshot = _prefixPathBuilder.Snapshot();
+            using var finalBuilder = new SKPathBuilder(prefixSnapshot);
+            finalBuilder.LineTo(points[^1]);
+            nextPath = finalBuilder.Detach();
+        }
+
+        _cachedPath?.Dispose();
+        _cachedPath = nextPath;
+        _cachedPointCount = points.Count;
+        return _cachedPath;
+    }
+
+    private void resetPathCache()
+    {
+        _cachedPath?.Dispose();
+        _cachedPath = null;
+        _prefixPathBuilder?.Dispose();
+        _prefixPathBuilder = null;
+        _cachedPathListRef = null;
+        _cachedPointCount = 0;
+        _bakedPrefixPointCount = 0;
+    }
+
     public override CanvasActionViewModel Clone()
     {
         return new MaskLineViewModel
@@ -95,5 +183,15 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
             TouchScale = TouchScale,
             Path = new List<SKPoint>(Path)
         };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            resetPathCache();
+        }
+
+        base.Dispose(disposing);
     }
 }

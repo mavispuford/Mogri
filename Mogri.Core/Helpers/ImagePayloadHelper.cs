@@ -17,16 +17,32 @@ public static class ImagePayloadHelper
             return null;
         }
 
-        using var memStream = new MemoryStream();
-        using var skiaStream = new SKManagedWStream(memStream);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        if (data == null || data.Size == 0)
+        {
+            return null;
+        }
 
-        bitmap.Encode(skiaStream, SKEncodedImageFormat.Png, 100);
+        var normalizedType = normalizeContentType(contentType);
+        const string dataPrefix = "data:";
+        const string base64Marker = ";base64,";
+        var prefixLength = dataPrefix.Length + normalizedType.Length + base64Marker.Length;
+        var base64Length = ((checked((int)data.Size) + 2) / 3) * 4;
 
-        memStream.Seek(0, SeekOrigin.Begin);
-        var imageBytes = memStream.ToArray();
-        var imageString = Convert.ToBase64String(imageBytes);
+        return string.Create(prefixLength + base64Length, (normalizedType, data), static (chars, state) =>
+        {
+            var offset = 0;
+            dataPrefix.AsSpan().CopyTo(chars);
+            offset += dataPrefix.Length;
 
-        return string.Format(Constants.ImageDataFormat, normalizeContentType(contentType), imageString);
+            state.normalizedType.AsSpan().CopyTo(chars[offset..]);
+            offset += state.normalizedType.Length;
+
+            base64Marker.AsSpan().CopyTo(chars[offset..]);
+            offset += base64Marker.Length;
+
+            Convert.TryToBase64Chars(state.data.AsSpan(), chars[offset..], out _);
+        });
     }
 
     public static string? CreateThumbnailString(SKBitmap? bitmap, string? contentType = DefaultContentType, int width = 256, int height = 256)
@@ -132,14 +148,55 @@ public static class ImagePayloadHelper
 
     public static bool HasVisiblePixels(SKBitmap? bitmap)
     {
-        if (bitmap == null)
+        if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
         {
             return false;
         }
 
-        for (var row = 0; row < bitmap.Height; row++)
+        var pixels = bitmap.GetPixelSpan();
+        var width = bitmap.Width;
+        var height = bitmap.Height;
+        var rowBytes = bitmap.RowBytes;
+
+        if (bitmap.ColorType is SKColorType.Rgba8888 or SKColorType.Bgra8888)
         {
-            for (var col = 0; col < bitmap.Width; col++)
+            for (var y = 0; y < height; y++)
+            {
+                var rowStart = y * rowBytes;
+                var rowEnd = rowStart + (width * 4);
+                for (var i = rowStart + 3; i < rowEnd; i += 4)
+                {
+                    if (pixels[i] > 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        if (bitmap.ColorType == SKColorType.Alpha8)
+        {
+            if (rowBytes == width)
+            {
+                return pixels.IndexOfAnyExcept((byte)0) >= 0;
+            }
+
+            for (var y = 0; y < height; y++)
+            {
+                if (pixels.Slice(y * rowBytes, width).IndexOfAnyExcept((byte)0) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        for (var row = 0; row < height; row++)
+        {
+            for (var col = 0; col < width; col++)
             {
                 if (bitmap.GetPixel(col, row).Alpha > 0)
                 {

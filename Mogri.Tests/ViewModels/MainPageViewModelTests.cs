@@ -5,6 +5,8 @@ using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Models;
 using Mogri.ViewModels;
+using SkiaSharp;
+using SkiaSharp.Views.Maui.Controls;
 using Xunit;
 
 namespace Mogri.Tests.ViewModels;
@@ -615,6 +617,154 @@ public class MainPageViewModelTests
         // Assert
         Assert.Same(validLast.Object, afterSwipe);
         fileService.Verify(f => f.GetFileStreamFromInternalStorageAsync(It.IsAny<string>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(1, 1024)]
+    [InlineData(2, 640)]
+    public async Task OnGenerationCompleted_UsesDisplaySizedThumbnailAndDisposesOriginalDecodedBitmap(int imageCount, int expectedMaxDimension)
+    {
+        // Arrange
+        var decodedBitmaps = new List<SKBitmap>();
+        var resizedDimensions = new List<(int Width, int Height)>();
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.GetFileStreamFromInternalStorageAsync(It.IsAny<string>()))
+            .ReturnsAsync(() => new MemoryStream([1, 2, 3]));
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(s => s.GetSkBitmapFromStream(It.IsAny<Stream>()))
+            .Returns(() =>
+            {
+                var bmp = new SKBitmap(16, 16);
+                lock (decodedBitmaps)
+                {
+                    decodedBitmaps.Add(bmp);
+                }
+
+                return bmp;
+            });
+        imageService
+            .Setup(s => s.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), false, true, true))
+            .Returns<SKBitmap, int, int, bool, bool, bool>((_, w, h, _, _, _) =>
+            {
+                lock (resizedDimensions)
+                {
+                    resizedDimensions.Add((w, h));
+                }
+
+                return new SKBitmap(8, 8);
+            });
+
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true);
+        imageGenerationCoordinator.Setup(c => c.CheckServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(BackendCapabilities.None);
+
+        var generationTaskCoordinator = new Mock<IGenerationTaskCoordinator>();
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(IResultItemViewModel)))
+            .Returns(() =>
+            {
+                var item = new Mock<IResultItemViewModel>();
+                item.SetupAllProperties();
+                item.Object.IsLoading = true;
+                return item.Object;
+            });
+
+        var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
+        connectionSettingsService
+            .Setup(s => s.GetSelectedBackend(Constants.BackendNames.SdForgeNeo))
+            .Returns(Constants.BackendNames.SdForgeNeo);
+        connectionSettingsService
+            .Setup(s => s.HasConfiguredConnectionAsync(Constants.BackendNames.SdForgeNeo, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+
+        var viewModel = new MainPageViewModel(
+            fileService.Object,
+            imageGenerationCoordinator.Object,
+            generationTaskCoordinator.Object,
+            serviceProvider.Object,
+            imageService.Object,
+            new Mock<IPopupService>().Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            new Mock<IAnimationService>().Object,
+            new Mock<IToastService>().Object,
+            new Mock<IHapticsService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            connectionSettingsService.Object,
+            deviceDisplay.Object);
+
+        await viewModel.OnNavigatedToAsync();
+
+        var images = Enumerable.Range(0, imageCount)
+            .Select(i => new GenerationResultImage
+            {
+                InternalUri = $"img-{i}.png",
+                Settings = new PromptSettings(),
+                Response = new ApiResponse(),
+                ImageNumber = i + 1
+            })
+            .ToList();
+
+        // Act
+        var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        viewModel.IsGenerating = true;
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainPageViewModel.IsGenerating) && !viewModel.IsGenerating)
+            {
+                completed.TrySetResult(true);
+            }
+        };
+
+        generationTaskCoordinator.Raise(
+            c => c.Completed += null,
+            generationTaskCoordinator.Object,
+            new GenerationTaskResult { Success = true, Images = images });
+
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        Assert.False(viewModel.IsGenerating);
+        Assert.Equal(imageCount, resizedDimensions.Count);
+        Assert.All(resizedDimensions, dims => Assert.Equal((expectedMaxDimension, expectedMaxDimension), dims));
+        Assert.All(decodedBitmaps, bmp => Assert.Equal(IntPtr.Zero, bmp.Handle));
+        Assert.All(viewModel.Results, item =>
+        {
+            Assert.False(item.IsLoading);
+            Assert.False(item.Failed);
+            var skSource = Assert.IsType<SKBitmapImageSource>(item.ImageSource);
+            Assert.NotNull(skSource.Bitmap);
+            skSource.Bitmap!.Dispose();
+        });
+    }
+
+    [Fact]
+    public async Task CreateCommand_DisposesPreviousResultBitmaps()
+    {
+        // Arrange
+        var (viewModel, _, _, _, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true);
+        var previousBitmap = new SKBitmap(16, 16);
+        var previousItem = new Mock<IResultItemViewModel>();
+        previousItem.SetupAllProperties();
+        previousItem.Object.ImageSource = new SKBitmapImageSource { Bitmap = previousBitmap };
+        viewModel.Results.Add(previousItem.Object);
+
+        // Act
+        await viewModel.CreateCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(IntPtr.Zero, previousBitmap.Handle);
+        Assert.Null(previousItem.Object.ImageSource);
     }
 
     private static (

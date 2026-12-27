@@ -20,10 +20,16 @@ public static class ImageOrientationHelper
     {
         var memStream = copyToMemoryStream(inputStream);
 
-        // SKCodec.Create(Stream) takes ownership and will dispose the stream,
-        // so create from SKData instead to keep memStream independent.
-        using var skData = SKData.CreateCopy(memStream.ToArray());
-        using var codec = SKCodec.Create(skData);
+        // SKCodec.Create(Stream) takes ownership and will dispose the wrapper stream,
+        // so expose memStream's existing buffer through a non-copying view to keep memStream independent.
+        if (!memStream.TryGetBuffer(out var segment) || segment.Array == null)
+        {
+            memStream.Seek(0, SeekOrigin.Begin);
+            return (memStream, false);
+        }
+
+        using var codecStream = new MemoryStream(segment.Array, segment.Offset, segment.Count, writable: false);
+        using var codec = SKCodec.Create(codecStream);
 
         if (codec == null)
         {

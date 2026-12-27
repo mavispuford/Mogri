@@ -148,10 +148,9 @@ public static class GenerationTaskResultHelper
             imageSettings.ActualHeight = dimensions.Value.Height;
         }
 
-        imageBytes = PngMetadataHelper.WriteSettings(imageBytes, imageSettings);
-
         var fileName = $"{sanitizedPrompt}-{imageSettings.Seed}-{DateTime.Now.Ticks}-{imageNumber}.png";
-        var internalUri = await fileService.WriteFileToInternalStorageAsync(fileName, imageBytes);
+        using var pngStream = PngMetadataHelper.CreateStreamWithSettings(imageBytes, imageSettings);
+        var internalUri = await fileService.WriteFileToInternalStorageAsync(fileName, pngStream);
 
         result.Images.Add(new GenerationResultImage
         {

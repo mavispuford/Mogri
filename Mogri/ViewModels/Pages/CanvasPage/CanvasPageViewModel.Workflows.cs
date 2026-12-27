@@ -546,13 +546,34 @@ public partial class CanvasPageViewModel
                     result.TryGetValue(NavigationParams.Height, out var heightParam) &&
                     double.TryParse(heightParam.ToString(), out var height))
                 {
-                    var resized = sourceBitmap.Resize(new SKImageInfo((int)width, (int)height), new SKSamplingOptions(SKCubicResampler.Mitchell));
-                    if (resized != null)
+                    try
                     {
-                        ClearSegmentationMask();
-                        _pendingBoundingBoxSnip = null;
-                        await clearAllActionsAndHistoryAsync();
-                        replaceSourceBitmap(resized);
+                        IsBusy = true;
+
+                        var sourceCopy = sourceBitmap.Copy();
+                        var targetWidth = (int)width;
+                        var targetHeight = (int)height;
+                        var resized = sourceCopy == null
+                            ? null
+                            : await Task.Run(() =>
+                            {
+                                using (sourceCopy)
+                                {
+                                    return sourceCopy.Resize(new SKImageInfo(targetWidth, targetHeight), new SKSamplingOptions(SKCubicResampler.Mitchell));
+                                }
+                            });
+
+                        if (resized != null)
+                        {
+                            ClearSegmentationMask();
+                            _pendingBoundingBoxSnip = null;
+                            await clearAllActionsAndHistoryAsync();
+                            replaceSourceBitmap(resized);
+                        }
+                    }
+                    finally
+                    {
+                        IsBusy = false;
                     }
                 }
             }
