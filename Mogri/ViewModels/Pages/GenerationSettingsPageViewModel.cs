@@ -1,6 +1,7 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Maui.Storage;
 using Mogri.Enums;
 using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
@@ -20,6 +21,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     private readonly IPopupService _popupService;
     private readonly IPresetService _presetService;
     private readonly ICheckpointSettingsService _checkpointSettingsService;
+    private readonly IPreferences _preferences;
 
     private PromptSettings _settings = new();
     private PromptSettings? _initialSettings;
@@ -256,12 +258,14 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         INavigationService navigationService,
         ILoadingCoordinator loadingCoordinator,
         IPresetService presetService,
-        ICheckpointSettingsService checkpointSettingsService) : base(loadingCoordinator, navigationService)
+        ICheckpointSettingsService checkpointSettingsService,
+        IPreferences preferences) : base(loadingCoordinator, navigationService)
     {
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
         _presetService = presetService ?? throw new ArgumentNullException(nameof(presetService));
         _checkpointSettingsService = checkpointSettingsService ?? throw new ArgumentNullException(nameof(checkpointSettingsService));
+        _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
 
         AvailableModelTypeOptions = ModelTypeHelper.CreateOptions();
         SelectedModelTypeOption = findModelTypeOption(SelectedModelType);
@@ -1511,19 +1515,12 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         return true;
     }
 
-    private static bool tryGetPreference(string key, string defaultValue, out string value)
+    private bool tryGetPreference(string key, string defaultValue, out string value)
     {
-        try
+        if (_preferences.ContainsKey(key))
         {
-            if (Preferences.Default.ContainsKey(key))
-            {
-                value = Preferences.Default.Get(key, defaultValue);
-                return true;
-            }
-        }
-        catch (NotImplementedException)
-        {
-            // MAUI's portable reference assembly does not implement Preferences.
+            value = _preferences.Get(key, defaultValue);
+            return true;
         }
 
         value = defaultValue;
@@ -1591,27 +1588,13 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             ?? AvailableSchedulers[0];
     }
 
-    private static void setPreference(string key, string value)
+    private void setPreference(string key, string value)
     {
-        try
-        {
-            Preferences.Default.Set(key, value);
-        }
-        catch (NotImplementedException)
-        {
-            // MAUI's portable reference assembly does not implement Preferences.
-        }
+        _preferences.Set(key, value);
     }
 
-    private static void removePreference(string key)
+    private void removePreference(string key)
     {
-        try
-        {
-            Preferences.Default.Remove(key);
-        }
-        catch (NotImplementedException)
-        {
-            // MAUI's portable reference assembly does not implement Preferences.
-        }
+        _preferences.Remove(key);
     }
 }

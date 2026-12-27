@@ -1,7 +1,10 @@
+using Microsoft.Maui.Devices;
 using Moq;
+using Mogri.Coordinators;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
+using Mogri.Tests.TestSupport;
 using Mogri.ViewModels;
 using Xunit;
 
@@ -28,6 +31,19 @@ public class MainPageViewModelAnimationTests
         var navigationService = CreateNavigationService();
         var loadingCoordinator = new Mock<ILoadingCoordinator>();
         var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            checkpointSettingsService.Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
 
         imageGenerationCoordinator.SetupGet(coordinator => coordinator.Initialized).Returns(true);
         generationTaskCoordinator.SetupGet(coordinator => coordinator.IsRunning).Returns(false);
@@ -38,18 +54,17 @@ public class MainPageViewModelAnimationTests
 
         var viewModel = new MainPageViewModel(
             fileService.Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             generationTaskCoordinator.Object,
             serviceProvider.Object,
             imageService.Object,
             popupService.Object,
-            checkpointSettingsService.Object,
             animationService.Object,
             toastService.Object,
             hapticsService.Object,
             navigationService.Object,
             loadingCoordinator.Object,
-            connectionSettingsService.Object);
+            deviceDisplay.Object);
 
         // Act
         await viewModel.OnNavigatedToAsync();

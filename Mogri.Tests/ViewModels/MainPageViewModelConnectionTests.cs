@@ -1,6 +1,9 @@
+using Microsoft.Maui.Devices;
 using Moq;
+using Mogri.Coordinators;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
+using Mogri.Tests.TestSupport;
 using Mogri.ViewModels;
 using Xunit;
 
@@ -200,20 +203,36 @@ public class MainPageViewModelConnectionTests
         var generationTaskCoordinator = new Mock<IGenerationTaskCoordinator>();
         generationTaskCoordinator.SetupGet(c => c.IsRunning).Returns(false);
 
+        var imageService = new Mock<IImageService>();
+        var popupService = new Mock<IPopupService>();
+        var toastService = new Mock<IToastService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
+
         var viewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             generationTaskCoordinator.Object,
             new Mock<IServiceProvider>().Object,
-            new Mock<IImageService>().Object,
-            new Mock<IPopupService>().Object,
-            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            popupService.Object,
             new Mock<IAnimationService>().Object,
-            new Mock<IToastService>().Object,
+            toastService.Object,
             new Mock<IHapticsService>().Object,
             new Mock<INavigationService>().Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object);
+            loadingCoordinator.Object,
+            deviceDisplay.Object);
 
         await viewModel.OnNavigatedToAsync();
         Assert.True(viewModel.ServerConnected);
@@ -269,20 +288,35 @@ public class MainPageViewModelConnectionTests
             .Setup(n => n.GoToAsync(It.IsAny<string>()))
             .Returns(Task.CompletedTask);
 
+        var imageService = new Mock<IImageService>();
+        var toastService = new Mock<IToastService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
+
         var viewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             generationTaskCoordinator.Object,
             new Mock<IServiceProvider>().Object,
-            new Mock<IImageService>().Object,
+            imageService.Object,
             popupService.Object,
-            new Mock<ICheckpointSettingsService>().Object,
             new Mock<IAnimationService>().Object,
-            new Mock<IToastService>().Object,
+            toastService.Object,
             new Mock<IHapticsService>().Object,
             navigationService.Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object);
+            loadingCoordinator.Object,
+            deviceDisplay.Object);
 
         return (viewModel, popupService, imageGenerationCoordinator, navigationService);
     }

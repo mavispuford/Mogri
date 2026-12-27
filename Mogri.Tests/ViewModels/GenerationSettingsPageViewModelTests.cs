@@ -4,6 +4,7 @@ using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Models;
+using Mogri.Tests.TestSupport;
 using Mogri.ViewModels;
 using Xunit;
 
@@ -430,7 +431,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = model, Seed = -1 } }
@@ -506,7 +508,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel } }
@@ -554,7 +557,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel } }
@@ -671,7 +675,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, settings }
@@ -721,7 +726,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.SDXL, Model = model } }
@@ -773,7 +779,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.SDXL, Model = model } }
@@ -944,7 +951,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             new Mock<ILoadingCoordinator>().Object,
             presetService.Object,
-            new Mock<ICheckpointSettingsService>().Object);
+            new Mock<ICheckpointSettingsService>().Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Steps = 20 } }
@@ -1004,7 +1012,8 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Seed = -1 } }
@@ -1043,7 +1052,8 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             presetService.Object,
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { InitImage = "img-data", InitImageThumbnail = "thumb-data", Mask = "mask-data" } }
@@ -1084,7 +1094,8 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel, ModelType = ModelType.SDXL } }
@@ -1123,7 +1134,8 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.Flux, Sampler = "euler", Scheduler = "beta" } }
@@ -1168,7 +1180,8 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel, ModelType = ModelType.SDXL, Steps = 32, GuidanceScale = 6.5 } }
@@ -1201,7 +1214,8 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = null, ModelType = ModelType.SDXL } }
@@ -1230,7 +1244,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = fluxModel, ModelType = ModelType.Flux, Vae = "ae.safetensors", TextEncoder = "qwen_3_4b.safetensors" } }
@@ -1279,6 +1294,75 @@ public class GenerationSettingsPageViewModelTests
         Assert.Null(savedPreset!.DistilledCfgScale);
     }
 
+    [Fact]
+    public async Task ConfirmSettings_AuxiliaryModel_SavesAndClearsVaeAndTextEncoderViaInjectedPreferences()
+    {
+        // Arrange
+        var model = CreateModel("custom_model.safetensors");
+        var preferences = new InMemoryPreferences();
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.Flux,
+                Model = model,
+                Vae = "ae.safetensors",
+                TextEncoder = "qwen_3_4b.safetensors"
+            },
+            new BackendCapabilities
+            {
+                SupportsVaes = true,
+                SupportsTextEncoders = true
+            },
+            models: [model],
+            preferences: preferences);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act: Save with explicit VAE & text encoder
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert saved
+        Assert.Equal("ae.safetensors", preferences.Get($"Vae_{model.Key}", string.Empty));
+        Assert.Equal("qwen_3_4b.safetensors", preferences.Get($"TextEncoder_{model.Key}", string.Empty));
+
+        // Act: Switch to an integrated model type (which does not use auxiliary resources) and save again
+        viewModel.SelectedModelType = ModelType.SDXL;
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert removed
+        Assert.False(preferences.ContainsKey($"Vae_{model.Key}"));
+        Assert.False(preferences.ContainsKey($"TextEncoder_{model.Key}"));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_AuxiliaryModel_RestoresVaeAndTextEncoderFromInjectedPreferences()
+    {
+        // Arrange
+        var model = CreateModel("flux1-dev.safetensors");
+        var preferences = new InMemoryPreferences();
+        preferences.Set($"Vae_{model.Key}", "ae.safetensors");
+        preferences.Set($"TextEncoder_{model.Key}", "qwen_3_4b.safetensors");
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.Flux,
+                Model = model
+            },
+            new BackendCapabilities
+            {
+                SupportsVaes = true,
+                SupportsTextEncoders = true
+            },
+            models: [model],
+            preferences: preferences);
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert
+        Assert.Equal("ae.safetensors", viewModel.Vae);
+        Assert.Equal("qwen_3_4b.safetensors", viewModel.TextEncoder);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,
@@ -1286,7 +1370,8 @@ public class GenerationSettingsPageViewModelTests
         List<string>? upscalers = null,
         Mock<IPopupService>? popupService = null,
         Mock<IPresetService>? presetService = null,
-        Mock<ICheckpointSettingsService>? checkpointSettingsService = null)
+        Mock<ICheckpointSettingsService>? checkpointSettingsService = null,
+        Microsoft.Maui.Storage.IPreferences? preferences = null)
     {
         var backend = CreateBackendMock(capabilities, models ?? [], null, upscalers);
         var resolvedPopupService = popupService ?? new Mock<IPopupService>();
@@ -1306,7 +1391,8 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             resolvedPresetService.Object,
-            resolvedCheckpointService.Object);
+            resolvedCheckpointService.Object,
+            preferences ?? new InMemoryPreferences());
 
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {

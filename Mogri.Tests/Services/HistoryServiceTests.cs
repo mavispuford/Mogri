@@ -364,6 +364,44 @@ public class HistoryServiceTests
         }
     }
 
+    [Fact]
+    public void LiteDbMapperFactory_CreateHistoryMapper_RoundTripsAllFieldsAndGeneratesObjectId()
+    {
+        // Arrange
+        var mapper = LiteDbMapperFactory.CreateHistoryMapper();
+        var createdAt = new DateTime(2026, 5, 1, 12, 30, 0, DateTimeKind.Utc);
+        var entity = new HistoryEntity
+        {
+            ImageFileName = "sample.png",
+            ThumbnailFileName = "t.sample.jpg",
+            UserPrompt = "a lighthouse",
+            NegativePrompt = "fog",
+            CreatedAt = createdAt,
+            IsHidden = true
+        };
+        using var stream = new MemoryStream();
+
+        // Act
+        HistoryEntity? loaded;
+        using (var db = new LiteDatabase(stream, mapper))
+        {
+            var collection = db.GetCollection<HistoryEntity>("history");
+            collection.Insert(entity);
+            loaded = collection.FindById(entity.Id);
+        }
+
+        // Assert
+        Assert.NotNull(entity.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(entity.Id, loaded!.Id);
+        Assert.Equal("sample.png", loaded.ImageFileName);
+        Assert.Equal("t.sample.jpg", loaded.ThumbnailFileName);
+        Assert.Equal("a lighthouse", loaded.UserPrompt);
+        Assert.Equal("fog", loaded.NegativePrompt);
+        Assert.Equal(createdAt, loaded.CreatedAt.ToUniversalTime());
+        Assert.True(loaded.IsHidden);
+    }
+
     private static Task[] BuildConcurrentOperations(HistoryService service, IReadOnlyList<HistoryEntity> seededItems)
     {
         return

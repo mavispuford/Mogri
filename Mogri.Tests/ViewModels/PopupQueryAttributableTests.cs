@@ -42,7 +42,8 @@ public class PopupQueryAttributableTests
             new Mock<IImageService>().Object,
             new Mock<IImageGenerationCoordinator>().Object,
             new Mock<IToastService>().Object,
-            new Mock<IMainThreadService>().Object);
+            new Mock<IMainThreadService>().Object,
+            new Mock<IClipboardService>().Object);
         var historyItem = new Mock<IHistoryItemViewModel>().Object;
         var query = new Dictionary<string, object>
         {
@@ -100,7 +101,8 @@ public class PopupQueryAttributableTests
             new Mock<IImageService>().Object,
             new Mock<IImageGenerationCoordinator>().Object,
             new Mock<IToastService>().Object,
-            new Mock<IMainThreadService>().Object);
+            new Mock<IMainThreadService>().Object,
+            new Mock<IClipboardService>().Object);
         var query = new Dictionary<string, object>();
 
         // Act

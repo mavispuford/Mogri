@@ -1,4 +1,7 @@
+using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.Devices;
 using Microsoft.Maui.Dispatching;
+using Microsoft.Maui.Storage;
 using Mogri.Interfaces.Services;
 using Mogri.Services;
 using System.Net;
@@ -37,6 +40,12 @@ public static class ServiceRegistrations
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2)
             });
 
+        builder.Services.AddSingleton(Preferences.Default);
+        builder.Services.AddSingleton(SecureStorage.Default);
+        builder.Services.AddSingleton(DeviceDisplay.Current);
+        builder.Services.AddSingleton(AppInfo.Current);
+        builder.Services.AddSingleton<IClipboardService, ClipboardService>();
+        builder.Services.AddSingleton<IPermissionsService, PermissionsService>();
         builder.Services.AddSingleton<IBackendConnectionSettingsService, BackendConnectionSettingsService>();
         builder.Services.AddSingleton<IImageGenerationBackend, SdForgeNeoService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyUiService>();

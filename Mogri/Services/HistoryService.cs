@@ -37,7 +37,7 @@ public class HistoryService : IHistoryService, IDisposable
 
     private LiteDatabase getDatabaseLocked()
     {
-        return _database ??= new LiteDatabase(_dbPath);
+        return _database ??= new LiteDatabase(_dbPath, LiteDbMapperFactory.CreateHistoryMapper());
     }
 
     private ILiteCollection<HistoryEntity> getCollectionLocked(LiteDatabase db)
@@ -453,7 +453,7 @@ public class HistoryService : IHistoryService, IDisposable
                         var score1 = GetStringScore(x.UserPrompt ?? string.Empty, cleanQuery);
                         var score2 = GetStringScore(x.NegativePrompt ?? string.Empty, cleanQuery);
                         var finalScore = Math.Min(score1, score2);
-                        return new { Item = x, Score = finalScore };
+                        return (Item: x, Score: finalScore);
                     })
                     .OrderBy(x => x.Score)
                     .ThenByDescending(x => x.Item.CreatedAt)

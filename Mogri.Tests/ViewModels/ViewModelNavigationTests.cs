@@ -1,3 +1,4 @@
+using Microsoft.Maui.ApplicationModel;
 using Moq;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
@@ -37,7 +38,9 @@ public class ViewModelNavigationTests
         var viewModel = new AboutPageViewModel(
             loadingCoordinator.Object,
             toastService.Object,
-            navigationService.Object);
+            navigationService.Object,
+            new Mock<IClipboardService>().Object,
+            new Mock<IAppInfo>().Object);
 
         // Act
         await viewModel.NavigateToLicensesPageCommand.ExecuteAsync(null);

@@ -1,4 +1,5 @@
 using LiteDB;
+using Mogri.Helpers;
 using Mogri.Models;
 using Mogri.Services;
 using Xunit;
@@ -81,6 +82,37 @@ public class PromptStyleServiceTests
 
         // Assert
         Assert.Null(exception);
+    }
+
+    [Fact]
+    public void LiteDbMapperFactory_CreatePromptStyleMapper_RoundTripsAllFieldsAndGeneratesObjectId()
+    {
+        // Arrange
+        var mapper = LiteDbMapperFactory.CreatePromptStyleMapper();
+        var entity = new PromptStyleEntity
+        {
+            Name = "Noir",
+            Prompt = "high contrast black and white",
+            NegativePrompt = "color, saturated"
+        };
+        using var stream = new MemoryStream();
+
+        // Act
+        PromptStyleEntity? loaded;
+        using (var db = new LiteDatabase(stream, mapper))
+        {
+            var collection = db.GetCollection<PromptStyleEntity>("promptstyles");
+            collection.Insert(entity);
+            loaded = collection.FindById(entity.Id);
+        }
+
+        // Assert
+        Assert.NotNull(entity.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(entity.Id, loaded!.Id);
+        Assert.Equal("Noir", loaded.Name);
+        Assert.Equal("high contrast black and white", loaded.Prompt);
+        Assert.Equal("color, saturated", loaded.NegativePrompt);
     }
 
     private static Task[] BuildConcurrentOperations(PromptStyleService service, PromptStyleEntity customStyle)

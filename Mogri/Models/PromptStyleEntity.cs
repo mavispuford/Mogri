@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using LiteDB;
 
 namespace Mogri.Models;
@@ -5,6 +6,7 @@ namespace Mogri.Models;
 /// <summary>
 /// Represents a locally persisted prompt style.
 /// </summary>
+[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)]
 public class PromptStyleEntity
 {
     public ObjectId Id { get; set; } = null!;

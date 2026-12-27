@@ -19,22 +19,16 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private const int BatchResultDisplayMaxDimension = 640;
     private const int MaxConcurrentResultDecodes = 3;
 
-#if ANDROID
-    private static bool _notificationPermissionRequested;
-#endif
-
     private readonly IFileService _fileService;
-    private readonly IImageGenerationCoordinator _stableDiffusionService;
+    private readonly IGenerationWorkflowCoordinator _generationWorkflowCoordinator;
     private readonly IGenerationTaskCoordinator _generationTaskCoordinator;
     private readonly IServiceProvider _serviceProvider;
     private readonly IImageService _imageService;
     private readonly IPopupService _popupService;
-    private readonly ICheckpointSettingsService _checkpointSettingsService;
     private readonly IAnimationService _animationService;
     private readonly IToastService _toastService;
     private readonly IHapticsService _hapticsService;
-    private readonly IBackendConnectionSettingsService _connectionSettingsService;
-    private readonly IDeviceDisplay? _deviceDisplay;
+    private readonly IDeviceDisplay _deviceDisplay;
 
     private PromptSettings _settings = new();
     private string? _resizedInitImage;
@@ -129,32 +123,28 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     public MainPageViewModel(
         IFileService fileService,
-        IImageGenerationCoordinator stableDiffusionService,
+        IGenerationWorkflowCoordinator generationWorkflowCoordinator,
         IGenerationTaskCoordinator generationTaskCoordinator,
         IServiceProvider serviceProvider,
         IImageService imageService,
         IPopupService popupService,
-        ICheckpointSettingsService checkpointSettingsService,
         IAnimationService animationService,
         IToastService toastService,
         IHapticsService hapticsService,
         INavigationService navigationService,
         ILoadingCoordinator loadingCoordinator,
-        IBackendConnectionSettingsService connectionSettingsService,
-        IDeviceDisplay? deviceDisplay = null) : base(loadingCoordinator, navigationService)
+        IDeviceDisplay deviceDisplay) : base(loadingCoordinator, navigationService)
     {
         _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
-        _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
+        _generationWorkflowCoordinator = generationWorkflowCoordinator ?? throw new ArgumentNullException(nameof(generationWorkflowCoordinator));
         _generationTaskCoordinator = generationTaskCoordinator ?? throw new ArgumentNullException(nameof(generationTaskCoordinator));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
         _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
-        _checkpointSettingsService = checkpointSettingsService ?? throw new ArgumentNullException(nameof(checkpointSettingsService));
         _animationService = animationService ?? throw new ArgumentNullException(nameof(animationService));
         _toastService = toastService ?? throw new ArgumentNullException(nameof(toastService));
         _hapticsService = hapticsService ?? throw new ArgumentNullException(nameof(hapticsService));
-        _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
-        _deviceDisplay = deviceDisplay;
+        _deviceDisplay = deviceDisplay ?? throw new ArgumentNullException(nameof(deviceDisplay));
 
         refreshStatusSummary();
     }
@@ -188,192 +178,34 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         await base.OnNavigatedFromAsync();
     }
 
-    private enum InitializeResult
-    {
-        Failed,
-        AlreadyInitialized,
-        FreshlyInitialized
-    }
-
-    private async Task<InitializeResult> initializeStableDiffusionService()
+    private async Task<BackendInitializationStatus> initializeStableDiffusionService()
     {
         _lastInitShowedErrorAlert = false;
 
-        var selectedBackend = getSelectedBackendName();
-        var backendChanged = !string.Equals(ActiveBackendName, selectedBackend, StringComparison.Ordinal);
-        ActiveBackendName = selectedBackend;
-
         try
         {
-            _isConnectionConfigured = await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend);
-            if (!_isConnectionConfigured)
+            var result = await _generationWorkflowCoordinator.InitializeBackendAsync(new BackendInitializationRequest
+            {
+                Settings = _settings,
+                PreviousBackendName = ActiveBackendName,
+                ForceReinitialize = _forceReinitialize
+            });
+
+            ActiveBackendName = result.ActiveBackendName;
+            _isConnectionConfigured = result.IsConnectionConfigured;
+            CurrentCapabilities = result.Capabilities;
+
+            if (result.Status != BackendInitializationStatus.AlreadyInitialized)
             {
                 _forceReinitialize = false;
-                _stableDiffusionService.ResetActiveBackend();
-                ServerConnected = false;
-                CurrentCapabilities = BackendCapabilities.None;
-                _hasAttemptedConnection = true;
-                if (backendChanged)
-                {
-                    _settings.Model = null;
-                }
-
-                refreshStatusSummary();
-                return InitializeResult.Failed;
             }
 
-            if (_stableDiffusionService.Initialized && !_forceReinitialize && !backendChanged)
-            {
-                ServerConnected = true;
-                CurrentCapabilities = _stableDiffusionService.Capabilities;
-                _hasAttemptedConnection = true;
-                refreshStatusSummary();
-                return InitializeResult.AlreadyInitialized;
-            }
-
-            _forceReinitialize = false;
-            if (backendChanged)
-            {
-                _settings.Model = null;
-            }
-
-            await LoadingCoordinator.ShowAsync("Connecting...");
-
-            await _stableDiffusionService.InitializeAsync();
-
-            if (!_stableDiffusionService.Initialized)
-            {
-                ServerConnected = false;
-                CurrentCapabilities = BackendCapabilities.None;
-                return InitializeResult.Failed;
-            }
-
-            var currentModelType = await _stableDiffusionService.GetCurrentModelTypeAsync();
-            _settings.ModelType = currentModelType;
-            var profile = GenerationProfile.GetDefault(currentModelType);
-
-            var selectedModel = await _stableDiffusionService.GetSelectedModelAsync();
-            _settings.Model = selectedModel;
-
-            CheckpointSettings? persistedSettings = null;
-            if (selectedModel != null && !string.IsNullOrEmpty(selectedModel.Key))
-            {
-                persistedSettings = _checkpointSettingsService.Load(selectedModel.Key);
-            }
-
-            if (persistedSettings != null)
-            {
-                persistedSettings.ApplyTo(_settings);
-            }
-            else
-            {
-                _settings.Steps = profile.DefaultSteps;
-                _settings.GuidanceScale = profile.DefaultCfg;
-                _settings.DistilledCfgScale = profile.DefaultDistilledCfg;
-                _settings.Width = profile.DefaultWidth;
-                _settings.Height = profile.DefaultHeight;
-                _settings.Sampler = profile.DefaultSampler;
-                _settings.Scheduler = profile.DefaultScheduler;
-                _settings.Vae = profile.DefaultVae;
-                _settings.TextEncoder = profile.DefaultTextEncoder;
-                _settings.TextEncoderSecondary = profile.DefaultTextEncoderSecondary;
-            }
-
-            var samplers = await _stableDiffusionService.GetSamplersAsync();
-            var currentSampler = _settings.Sampler;
-
-            if (samplers != null && samplers.Any())
-            {
-                if (!string.IsNullOrEmpty(currentSampler) && samplers.ContainsKey(currentSampler))
-                {
-                    _settings.Sampler = currentSampler;
-                }
-                else if (samplers.ContainsKey(profile.DefaultSampler))
-                {
-                    _settings.Sampler = profile.DefaultSampler;
-                }
-                else
-                {
-                    _settings.Sampler = samplers.FirstOrDefault().Key ?? "Euler";
-                }
-            }
-            else
-            {
-                _settings.Sampler = profile.DefaultSampler;
-            }
-
-            var schedulers = await _stableDiffusionService.GetSchedulersAsync();
-            var currentScheduler = _settings.Scheduler;
-
-            if (schedulers != null && schedulers.Any())
-            {
-                if (!string.IsNullOrEmpty(currentScheduler) && schedulers.Contains(currentScheduler))
-                {
-                    _settings.Scheduler = currentScheduler;
-                }
-                else if (!string.IsNullOrEmpty(profile.DefaultScheduler) && schedulers.Contains(profile.DefaultScheduler))
-                {
-                    _settings.Scheduler = profile.DefaultScheduler;
-                }
-                else
-                {
-                    _settings.Scheduler = schedulers.FirstOrDefault();
-                }
-            }
-            else
-            {
-                _settings.Scheduler = profile.DefaultScheduler;
-            }
-
-            var vaes = await _stableDiffusionService.GetVaesAsync();
-            var currentVae = _settings.Vae;
-
-            if (vaes != null && vaes.Any())
-            {
-                var currentVaeMatch = ModelResourceHelper.FindMatch(vaes, currentVae);
-                if (currentVaeMatch != null)
-                {
-                    _settings.Vae = currentVaeMatch;
-                }
-                else if (!string.IsNullOrEmpty(profile.DefaultVae))
-                {
-                    _settings.Vae = ModelResourceHelper.FindMatch(vaes, profile.DefaultVae)
-                        ?? vaes.FirstOrDefault();
-                }
-                else
-                {
-                    _settings.Vae = vaes.FirstOrDefault();
-                }
-            }
-
-            var textEncoders = await _stableDiffusionService.GetTextEncodersAsync();
-            var currentTextEncoder = _settings.TextEncoder;
-
-            if (textEncoders != null && textEncoders.Any())
-            {
-                var currentTextEncoderMatch = ModelResourceHelper.FindMatch(textEncoders, currentTextEncoder);
-                var isKreaModel = _settings.ModelType is ModelType.Krea2Turbo or ModelType.Krea2Raw;
-                if (currentTextEncoderMatch != null &&
-                    (!isKreaModel || ModelResourceHelper.IsKreaTextEncoder(currentTextEncoderMatch)))
-                {
-                    _settings.TextEncoder = currentTextEncoderMatch;
-                }
-                else if (!string.IsNullOrEmpty(profile.DefaultTextEncoder))
-                {
-                    _settings.TextEncoder = ModelResourceHelper.FindMatch(textEncoders, profile.DefaultTextEncoder)
-                        ?? textEncoders.FirstOrDefault();
-                }
-                else
-                {
-                    _settings.TextEncoder = textEncoders.FirstOrDefault();
-                }
-            }
-            ServerConnected = true;
-            CurrentCapabilities = _stableDiffusionService.Capabilities;
-            return InitializeResult.FreshlyInitialized;
+            ServerConnected = result.Status is BackendInitializationStatus.AlreadyInitialized or BackendInitializationStatus.FreshlyInitialized;
+            return result.Status;
         }
         catch (Exception ex)
         {
+            _forceReinitialize = false;
             _lastInitShowedErrorAlert = true;
             await _popupService.DisplayErrorAsync(
                 ex,
@@ -382,13 +214,12 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
             ServerConnected = false;
             CurrentCapabilities = BackendCapabilities.None;
-            return InitializeResult.Failed;
+            return BackendInitializationStatus.Failed;
         }
         finally
         {
             _hasAttemptedConnection = true;
             refreshStatusSummary();
-            await LoadingCoordinator.HideAsync();
         }
     }
 
@@ -404,58 +235,12 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return;
         }
 
-#if ANDROID
-        if (OperatingSystem.IsAndroidVersionAtLeast(33) && !_notificationPermissionRequested)
+        await _generationWorkflowCoordinator.EnsureNotificationPermissionAsync();
+
+        var initResult = await initializeStableDiffusionService();
+        if (initResult == BackendInitializationStatus.Unconfigured)
         {
-            _notificationPermissionRequested = true;
-
-            try
-            {
-                var status = await Permissions.CheckStatusAsync<Permissions.PostNotifications>();
-                if (status == PermissionStatus.Granted)
-                {
-                    Preferences.Default.Remove("NotificationPermissionDenied");
-                }
-                else
-                {
-                    var hasPreviouslyDenied = Preferences.Default.Get("NotificationPermissionDenied", false);
-                    if (hasPreviouslyDenied)
-                    {
-                        await _toastService.ShowAsync("Enable notifications for background progress updates");
-                    }
-                    else
-                    {
-                        status = await Permissions.RequestAsync<Permissions.PostNotifications>();
-                        if (status != PermissionStatus.Granted)
-                        {
-                            Preferences.Default.Set("NotificationPermissionDenied", true);
-                            await _popupService.DisplayAlertAsync(
-                                "Notification Permission Denied",
-                                "Background generation notifications will not appear.",
-                                "OK");
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error requesting notification permission: {ex}");
-            }
-        }
-#endif
-
-        var selectedBackend = getSelectedBackendName();
-        ActiveBackendName = selectedBackend;
-        if (!await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend))
-        {
-            _stableDiffusionService.ResetActiveBackend();
-            _isConnectionConfigured = false;
-            _hasAttemptedConnection = true;
-            ServerConnected = false;
-            CurrentCapabilities = BackendCapabilities.None;
-            refreshStatusSummary();
-
-            var openSettings = BackendConnectionHelper.IsComfyCloudBackend(selectedBackend)
+            var openSettings = BackendConnectionHelper.IsComfyCloudBackend(ActiveBackendName)
                 ? await _popupService.DisplayAlertAsync(
                     "No API key",
                     "There is no Comfy Cloud API key configured. Please set the API key in app settings and try again.",
@@ -475,10 +260,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return;
         }
 
-        _isConnectionConfigured = true;
-
-        var initResult = await initializeStableDiffusionService();
-        if (initResult == InitializeResult.Failed)
+        if (initResult == BackendInitializationStatus.Failed)
         {
             if (!_lastInitShowedErrorAlert)
             {
@@ -488,7 +270,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             return;
         }
 
-        if (initResult == InitializeResult.AlreadyInitialized && !await _stableDiffusionService.CheckServerAsync())
+        if (initResult == BackendInitializationStatus.AlreadyInitialized && !await _generationWorkflowCoordinator.CheckServerAsync())
         {
             ServerConnected = false;
             refreshStatusSummary();
@@ -511,13 +293,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             Results = [];
             disposeResultItems(previousResults);
 
-            var settings = _settings.Clone();
-            if (settings == null)
-            {
-                return;
-            }
-
-            var expectedImageCount = settings.GetExpectedImageCount(_stableDiffusionService.Capabilities);
+            var expectedImageCount = _settings.GetExpectedImageCount(CurrentCapabilities);
             _lastGenerationFromCanvasSnip = HasInitImage && _isCurrentSourceFromCanvasSnip;
             for (var i = 0; i < expectedImageCount; i++)
             {
@@ -534,53 +310,21 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 Results.Add(resultItem);
             }
 
-            if (HasInitImage && settings.FitClientSide)
+            var prepared = await _generationWorkflowCoordinator.PrepareGenerationRequestAsync(new GenerationPreparationRequest
             {
-                if (_initImageNeedsResize)
-                {
-                    var initImageResult = await GetResizedImageStringFromSettingsAsync(settings, settings.InitImage ?? string.Empty, filterImage: true);
-                    if (!string.IsNullOrEmpty(initImageResult.ImageString))
-                    {
-                        settings.InitImage = initImageResult.ImageString;
+                Settings = _settings,
+                DefaultPrompt = _defaultPrompt,
+                HasInitImage = HasInitImage,
+                InitImageNeedsResize = _initImageNeedsResize,
+                CachedResizedInitImage = _resizedInitImage,
+                CachedResizedMaskImage = _resizedMaskImage
+            });
 
-                        _resizedInitImage = initImageResult.ImageString;
-                        _initImageNeedsResize = false;
-                    }
+            _resizedInitImage = prepared.ResizedInitImage;
+            _resizedMaskImage = prepared.ResizedMaskImage;
+            _initImageNeedsResize = prepared.InitImageNeedsResize;
 
-                    if (!string.IsNullOrEmpty(settings.Mask))
-                    {
-                        var maskImageResult = await GetResizedImageStringFromWidthAndHeightAsync(initImageResult.ActualWidth, initImageResult.ActualHeight, settings.Mask, true, true);
-                        if (!string.IsNullOrEmpty(maskImageResult.ImageString))
-                        {
-                            settings.Mask = maskImageResult.ImageString;
-
-                            _resizedMaskImage = maskImageResult.ImageString;
-                        }
-                    }
-                }
-                else
-                {
-                    settings.InitImage = _resizedInitImage;
-                    settings.Mask = _resizedMaskImage;
-                }
-            }
-
-            settings.Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
-
-            var request = new GenerationTaskRequest
-            {
-                Settings = settings,
-                TotalExpectedImages = expectedImageCount,
-                SanitizedPrompt = FileNameHelper.SanitizePrompt(settings.Prompt)
-            };
-
-            if (_settings.Model != null && !string.IsNullOrEmpty(_settings.Model.Key))
-            {
-                var checkpointSettings = CheckpointSettings.FromPromptSettings(_settings);
-                _checkpointSettingsService.Save(_settings.Model.Key, checkpointSettings);
-            }
-
-            await _generationTaskCoordinator.StartAsync(request);
+            await _generationTaskCoordinator.StartAsync(prepared.TaskRequest);
         }
         catch (Exception e)
         {
@@ -721,40 +465,6 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _animationService.AnimateProgress(Progress, _targetProgress, value => Progress = value);
     }
 
-    private Task<(string ImageString, int ActualWidth, int ActualHeight)> GetResizedImageStringFromSettingsAsync(PromptSettings settings, string sourceImageString, bool forceExactSize = false, bool filterImage = false)
-    {
-        if (string.IsNullOrEmpty(sourceImageString) ||
-            !settings.FitClientSide)
-        {
-            return Task.FromResult((string.Empty, 0, 0));
-        }
-
-        return GetResizedImageStringFromWidthAndHeightAsync((int)settings.Width, (int)settings.Height, sourceImageString, forceExactSize, filterImage);
-    }
-
-    private Task<(string ImageString, int ActualWidth, int ActualHeight)> GetResizedImageStringFromWidthAndHeightAsync(int width, int height, string sourceImageString, bool forceExactSize = false, bool filterImage = false)
-    {
-        if (string.IsNullOrEmpty(sourceImageString))
-        {
-            return Task.FromResult((string.Empty, 0, 0));
-        }
-
-        return Task.Run(async () =>
-        {
-            using var stream = await _imageService.GetStreamFromContentTypeStringAsync(sourceImageString, CancellationToken.None);
-            var result = _imageService.GetResizedImageStreamBytes(stream, width, height, forceExactSize, filterImage);
-            if (result.Bytes == null ||
-                result.Bytes.Length == 0)
-            {
-                return (string.Empty, 0, 0);
-            }
-
-            var imageString = Convert.ToBase64String(result.Bytes);
-
-            return (string.Format(Constants.ImageDataFormat, "image/png", imageString), result.ActualWidth, result.ActualHeight);
-        });
-    }
-
     private async Task retrieveResultImageAsync(IResultItemViewModel result, string internalUri, int maxDimension)
     {
         var bitmap = await Task.Run(async () =>
@@ -864,9 +574,10 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     [RelayCommand]
     private async Task ShowPromptSettings()
     {
-        if (!_stableDiffusionService.Initialized)
+        if (!_generationWorkflowCoordinator.IsBackendInitialized)
         {
-            if (await initializeStableDiffusionService() == InitializeResult.Failed)
+            var initStatus = await initializeStableDiffusionService();
+            if (initStatus is not BackendInitializationStatus.AlreadyInitialized and not BackendInitializationStatus.FreshlyInitialized)
             {
                 if (!_lastInitShowedErrorAlert)
                 {
@@ -975,11 +686,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
                 var previousInitImage = _settings?.InitImage;
                 _settings = settings;
-                if (_settings.Model != null && !string.IsNullOrEmpty(_settings.Model.Key))
-                {
-                    var checkpointSettings = CheckpointSettings.FromPromptSettings(_settings);
-                    _checkpointSettingsService.Save(_settings.Model.Key, checkpointSettings);
-                }
+                _generationWorkflowCoordinator.SaveCheckpointSettings(_settings);
 
                 Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
                 NegativePrompt = settings.NegativePrompt;
@@ -1184,62 +891,13 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     private async Task validateSettingsResourcesAsync(PromptSettings settings)
     {
-        try 
+        var messages = await _generationWorkflowCoordinator.ValidateSettingsResourcesAsync(settings);
+        if (messages.Count > 0)
         {
-            // Only validate if we are connected, otherwise getting models/loras might fail or try to init unnecessarily
-            if (!_stableDiffusionService.Initialized && !await _stableDiffusionService.CheckServerAsync()) return;
-
-            var messages = new List<string>();
-            
-            // Validate Model
-            if (settings.Model != null)
-            {
-                var models = await _stableDiffusionService.GetModelsAsync();
-                var currentModel = await _stableDiffusionService.GetSelectedModelAsync();
-                var modelIsAvailable = models?.Any(model => ModelIdentityHelper.AreEquivalent(
-                    model.DisplayName,
-                    model.Key,
-                    settings.Model.DisplayName,
-                    settings.Model.Key)) == true;
-                var modelIsActive = currentModel != null && ModelIdentityHelper.AreEquivalent(
-                    currentModel.DisplayName,
-                    currentModel.Key,
-                    settings.Model.DisplayName,
-                    settings.Model.Key);
-
-                if (models != null && !modelIsAvailable && !modelIsActive)
-                {
-                     messages.Add($"Model: {settings.Model.DisplayName}");
-                }
-            }
-
-            // Validate Loras
-            if (settings.Loras != null && settings.Loras.Any())
-            {
-                var loras = await _stableDiffusionService.GetLorasAsync();
-                if (loras != null) 
-                {
-                    foreach (var lora in settings.Loras)
-                    {
-                        if (!loras.Any(l => l.Name == lora.Name))
-                        {
-                            messages.Add($"LoRA: {lora.Name}");
-                        }
-                    }
-                }
-            }
-
-            if (messages.Any())
-            {
-                var list = string.Join("\n", messages);
-                await _popupService.DisplayAlertAsync("Missing Resources", 
-                    $"The following resources are missing from the current backend:\n\n{list}\n\nGeneration may look different or fail.", 
-                    "OK");
-            }
-        }
-        catch(Exception ex)
-        {
-            Console.WriteLine($"Error validating resources: {ex}");
+            var list = string.Join("\n", messages);
+            await _popupService.DisplayAlertAsync("Missing Resources",
+                $"The following resources are missing from the current backend:\n\n{list}\n\nGeneration may look different or fail.",
+                "OK");
         }
     }
 
@@ -1318,10 +976,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     private string getSelectedBackendName()
     {
-        var selectedBackend = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
-        return string.IsNullOrWhiteSpace(selectedBackend)
-            ? Constants.BackendNames.SdForgeNeo
-            : selectedBackend;
+        return _generationWorkflowCoordinator.GetSelectedBackendName();
     }
 
     private void refreshStatusSummary()
@@ -1356,7 +1011,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     private void setKeepScreenOn(bool keepScreenOn)
     {
-        (_deviceDisplay ?? DeviceDisplay.Current).KeepScreenOn = keepScreenOn;
+        _deviceDisplay.KeepScreenOn = keepScreenOn;
     }
 
 }

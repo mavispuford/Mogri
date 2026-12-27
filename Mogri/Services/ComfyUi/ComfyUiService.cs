@@ -124,20 +124,6 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
         ILoraMetadataCacheService loraMetadataCacheService,
-        IBackendConnectionSettingsService connectionSettingsService)
-        : this(
-            httpClientFactory,
-            serviceProvider,
-            loraMetadataCacheService,
-            connectionSettingsService,
-            Preferences.Default)
-    {
-    }
-
-    public ComfyUiService(
-        IHttpClientFactory httpClientFactory,
-        IServiceProvider serviceProvider,
-        ILoraMetadataCacheService loraMetadataCacheService,
         IBackendConnectionSettingsService connectionSettingsService,
         IPreferences preferences)
     {

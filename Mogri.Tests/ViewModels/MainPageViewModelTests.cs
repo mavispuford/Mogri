@@ -1,9 +1,11 @@
 using Microsoft.Maui.Devices;
 using Moq;
+using Mogri.Coordinators;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Models;
+using Mogri.Tests.TestSupport;
 using Mogri.ViewModels;
 using SkiaSharp;
 using SkiaSharp.Views.Maui.Controls;
@@ -517,20 +519,33 @@ public class MainPageViewModelTests
         var deviceDisplay = new Mock<IDeviceDisplay>();
         deviceDisplay.SetupProperty(d => d.KeepScreenOn);
 
+        var mainPopupService = new Mock<IPopupService>();
+        var imageService = new Mock<IImageService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var toastService = new Mock<IToastService>();
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            mainPopupService.Object);
+
         var mainViewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             new Mock<IGenerationTaskCoordinator>().Object,
             serviceProvider.Object,
-            new Mock<IImageService>().Object,
-            new Mock<IPopupService>().Object,
-            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            mainPopupService.Object,
             new Mock<IAnimationService>().Object,
-            new Mock<IToastService>().Object,
+            toastService.Object,
             new Mock<IHapticsService>().Object,
             new Mock<INavigationService>().Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object,
+            loadingCoordinator.Object,
             deviceDisplay.Object);
 
         mainViewModel.ApplyQueryAttributes(new Dictionary<string, object>
@@ -685,20 +700,32 @@ public class MainPageViewModelTests
         var deviceDisplay = new Mock<IDeviceDisplay>();
         deviceDisplay.SetupProperty(d => d.KeepScreenOn);
 
+        var popupService = new Mock<IPopupService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var toastService = new Mock<IToastService>();
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
+
         var viewModel = new MainPageViewModel(
             fileService.Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             generationTaskCoordinator.Object,
             serviceProvider.Object,
             imageService.Object,
-            new Mock<IPopupService>().Object,
-            new Mock<ICheckpointSettingsService>().Object,
+            popupService.Object,
             new Mock<IAnimationService>().Object,
-            new Mock<IToastService>().Object,
+            toastService.Object,
             new Mock<IHapticsService>().Object,
             new Mock<INavigationService>().Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object,
+            loadingCoordinator.Object,
             deviceDisplay.Object);
 
         await viewModel.OnNavigatedToAsync();
@@ -819,20 +846,31 @@ public class MainPageViewModelTests
         var deviceDisplay = new Mock<IDeviceDisplay>();
         deviceDisplay.SetupProperty(d => d.KeepScreenOn);
 
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var toastService = toastServiceOverride ?? new Mock<IToastService>().Object;
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService,
+            popupService.Object);
+
         var viewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             generationTaskCoordinator.Object,
             serviceProvider.Object,
             imageService.Object,
             popupService.Object,
-            new Mock<ICheckpointSettingsService>().Object,
             new Mock<IAnimationService>().Object,
-            toastServiceOverride ?? new Mock<IToastService>().Object,
+            toastService,
             new Mock<IHapticsService>().Object,
             navigationServiceOverride ?? new Mock<INavigationService>().Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object,
+            loadingCoordinator.Object,
             deviceDisplay.Object);
 
         return (viewModel, popupService, imageGenerationCoordinator, generationTaskCoordinator, imageService);

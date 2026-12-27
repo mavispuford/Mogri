@@ -51,7 +51,8 @@ This .NET MAUI application follows the MVVM pattern. It consists mainly of these
 
 ### Framework Adapter Services
 - Framework adapter services are a small subset of `Services` whose job is to wrap UI or runtime APIs that should not leak through shared layers
-- `IPopupService` is the existing adapter service. `INavigationService`, `IToastService`, `IHapticsService`, `IAnimationService`, and `IMainThreadService` belong in the same category
+- `IPopupService` is the existing adapter service. `INavigationService`, `IToastService`, `IHapticsService`, `IAnimationService`, `IMainThreadService`, `IClipboardService`, and `IPermissionsService` belong in the same category
+- MAUI Essentials interfaces (`IPreferences`, `ISecureStorage`, `IDeviceDisplay`, and `IAppInfo`) are registered directly in `ServiceRegistrations.cs` so non-view layers avoid static `.Default` / `.Current` calls without redundant wrapper services
 - `ViewModels` and `Coordinators` may depend on these adapters
 - Regular leaf `Services` should generally not depend on them. If a platform boundary still requires one, document that exception explicitly
 - Adapter implementations are the approved home for direct `Shell.Current`, `Toast.Make`, `HapticFeedback`, `MainThread`, `Dispatcher`, page animation APIs, `CommunityToolkit.Maui` Popup v2, and similar framework calls

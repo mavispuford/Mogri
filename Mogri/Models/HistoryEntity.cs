@@ -1,8 +1,13 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using LiteDB;
 
 namespace Mogri.Models;
 
+/// <summary>
+/// Represents a locally persisted generation history item in LiteDB.
+/// </summary>
+[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)]
 public class HistoryEntity
 {
     public ObjectId Id { get; set; } = null!;

@@ -133,7 +133,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <ProjectReference Include="..\Mogri.Core\Mogri.Core.csproj" />
+		<TrimmerRootDescriptor Include="Linker.xml" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\Mogri.Core\Mogri.Core.csproj" />
 	</ItemGroup>
 
 </Project>

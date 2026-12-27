@@ -1,3 +1,4 @@
+using Microsoft.Maui.Storage;
 using Mogri.Interfaces.Services;
 
 namespace Mogri.Services;
@@ -18,8 +19,9 @@ public class ComfyCloudService : ComfyUiService
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
         ILoraMetadataCacheService loraMetadataCacheService,
-        IBackendConnectionSettingsService connectionSettingsService)
-        : base(httpClientFactory, serviceProvider, loraMetadataCacheService, connectionSettingsService)
+        IBackendConnectionSettingsService connectionSettingsService,
+        IPreferences preferences)
+        : base(httpClientFactory, serviceProvider, loraMetadataCacheService, connectionSettingsService, preferences)
     {
     }
 }
