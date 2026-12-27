@@ -60,17 +60,10 @@ public partial class CanvasPage
         // Scale = View / Image.
         var scale = (float)e.Info.Width / Bitmap.Width;
 
-        if (_isSaving)
+        ensureCommittedMaskCache(e.Info);
+        if (_committedMaskCacheBitmap != null)
         {
-            drawCommittedMaskActions(canvas, e.Info, scale, isSaving: true);
-        }
-        else
-        {
-            ensureCommittedMaskCache(e.Info);
-            if (_committedMaskCacheBitmap != null)
-            {
-                canvas.DrawBitmap(_committedMaskCacheBitmap, 0, 0, SKSamplingOptions.Default, null);
-            }
+            canvas.DrawBitmap(_committedMaskCacheBitmap, 0, 0, SKSamplingOptions.Default, null);
         }
 
         if (_currentLine != null && _currentLine.MaskEffect == MaskEffect.Erase)
@@ -78,26 +71,6 @@ public partial class CanvasPage
             canvas.Save();
             canvas.Scale(scale);
             _currentLine.Execute(canvas, e.Info, _isSaving);
-            canvas.Restore();
-        }
-    }
-
-    private void drawCommittedMaskActions(SKCanvas canvas, SKImageInfo surfaceInfo, float scale, bool isSaving)
-    {
-        if (CanvasActions == null)
-        {
-            return;
-        }
-
-        var virtualInfo = new SKImageInfo(Bitmap.Width, Bitmap.Height, surfaceInfo.ColorType, surfaceInfo.AlphaType);
-
-        foreach (var canvasAction in CanvasActions
-            .Where(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask)
-            .OrderBy(canvasAction => canvasAction.Order))
-        {
-            canvas.Save();
-            canvas.Scale(scale);
-            canvasAction.Execute(canvas, virtualInfo, isSaving);
             canvas.Restore();
         }
     }

@@ -286,22 +286,29 @@ public class PngMetadataHelperTests
 
         // Act
         using var stream = PngMetadataHelper.CreateStreamWithSettings(original, settings);
-        using var actualBuffer = new MemoryStream();
-        var smallReadBuffer = new byte[5];
-        int bytesRead;
-        while ((bytesRead = stream.Read(smallReadBuffer, 0, smallReadBuffer.Length)) > 0)
-        {
-            actualBuffer.Write(smallReadBuffer, 0, bytesRead);
-        }
+        var actualBytes = ReadChunked(stream, chunkSize: 5);
 
         stream.Seek(0, SeekOrigin.Begin);
         var roundTripped = await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
 
         // Assert
-        Assert.Equal(expected, actualBuffer.ToArray());
+        Assert.Equal(expected, actualBytes);
         Assert.NotNull(roundTripped);
         Assert.Equal(settings.Prompt, roundTripped!.Prompt);
         Assert.Equal(settings.Seed, roundTripped.Seed);
+    }
+
+    private static byte[] ReadChunked(Stream stream, int chunkSize)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[chunkSize];
+        int bytesRead;
+        while ((bytesRead = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            buffer.Write(chunk, 0, bytesRead);
+        }
+
+        return buffer.ToArray();
     }
 
     [Fact]

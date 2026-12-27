@@ -40,99 +40,108 @@ public class CanvasHistoryService : ICanvasHistoryService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
-        // Clone synchronously before any await so background encoding cannot race with SourceBitmap disposal.
+        // Clone synchronously before any await so background encoding cannot race with SourceBitmap or mask disposal.
         using var bitmapSnapshot = bitmap.Copy()
             ?? throw new InvalidOperationException("Failed to clone canvas bitmap for history snapshot.");
 
-        await _lock.WaitAsync();
+        var hasActionsOrText = (canvasActions != null && canvasActions.Count > 0) || (textElements != null && textElements.Count > 0);
+        List<SegmentationMaskViewModel>? clonedSegmentationMasks = null;
+        MaskViewModel? wrapper = null;
+
+        if (hasActionsOrText)
+        {
+            clonedSegmentationMasks = canvasActions?
+                .OfType<SegmentationMaskViewModel>()
+                .Select(mask => (SegmentationMaskViewModel)mask.Clone())
+                .ToList() ?? new();
+
+            wrapper = new MaskViewModel
+            {
+                Lines = canvasActions?.OfType<MaskLineViewModel>().ToList() ?? new(),
+                SegmentationMasks = clonedSegmentationMasks,
+                Snapshots = canvasActions?.OfType<SnapshotCanvasActionViewModel>().ToList() ?? new(),
+                TextSnapshots = canvasActions?.OfType<TextSnapshotCanvasActionViewModel>().ToList() ?? new(),
+                TextElements = textElements?.ToList() ?? new()
+            };
+        }
+
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            await ensureSnapshotDirectoryInitializedLockedAsync();
-
-            string snapshotId = Guid.NewGuid().ToString();
-            string bitmapFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.png");
-            string? actionsFilePath = null;
-
-            await Task.Run(() =>
+            await _lock.WaitAsync();
+            try
             {
-                using var image = SKImage.FromBitmap(bitmapSnapshot);
-                using var data = image?.Encode(SKEncodedImageFormat.Png, 100)
-                    ?? throw new InvalidOperationException("Failed to encode canvas snapshot bitmap to PNG.");
-                using var stream = File.OpenWrite(bitmapFilePath);
-                data.SaveTo(stream);
-            });
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                await ensureSnapshotDirectoryInitializedLockedAsync();
 
-            if ((canvasActions != null && canvasActions.Count > 0) || (textElements != null && textElements.Count > 0))
-            {
-                actionsFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.actions.json");
+                string snapshotId = Guid.NewGuid().ToString();
+                string bitmapFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.png");
+                string? actionsFilePath = null;
 
-                // Clone segmentation masks synchronously so background PNG encoding cannot race with UI disposal.
-                var clonedSegmentationMasks = canvasActions?
-                    .OfType<SegmentationMaskViewModel>()
-                    .Select(mask => (SegmentationMaskViewModel)mask.Clone())
-                    .ToList() ?? new();
-
-                var wrapper = new MaskViewModel
+                await Task.Run(() =>
                 {
-                    Lines = canvasActions?.OfType<MaskLineViewModel>().ToList() ?? new(),
-                    SegmentationMasks = clonedSegmentationMasks,
-                    Snapshots = canvasActions?.OfType<SnapshotCanvasActionViewModel>().ToList() ?? new(),
-                    TextSnapshots = canvasActions?.OfType<TextSnapshotCanvasActionViewModel>().ToList() ?? new(),
-                    TextElements = textElements?.ToList() ?? new()
-                };
+                    using var image = SKImage.FromBitmap(bitmapSnapshot);
+                    using var data = image?.Encode(SKEncodedImageFormat.Png, 100)
+                        ?? throw new InvalidOperationException("Failed to encode canvas snapshot bitmap to PNG.");
+                    using var stream = File.OpenWrite(bitmapFilePath);
+                    data.SaveTo(stream);
+                });
 
-                try
+                if (wrapper != null)
                 {
-                    await Task.Run(() =>
+                    actionsFilePath = Path.Combine(_snapshotDirectory, $"{snapshotId}.actions.json");
+
+                    try
                     {
-                        try
+                        await Task.Run(() =>
                         {
                             var json = JsonSerializer.Serialize(wrapper, MogriJsonSerializer.Options);
                             File.WriteAllText(actionsFilePath, json);
-                        }
-                        finally
+                        });
+                    }
+                    catch
+                    {
+                        if (File.Exists(bitmapFilePath))
                         {
-                            foreach (var mask in clonedSegmentationMasks)
-                            {
-                                mask.Dispose();
-                            }
+                            File.Delete(bitmapFilePath);
                         }
-                    });
+
+                        if (File.Exists(actionsFilePath))
+                        {
+                            File.Delete(actionsFilePath);
+                        }
+
+                        throw;
+                    }
                 }
-                catch
+
+                var snapshot = new CanvasSnapshot
                 {
-                    if (File.Exists(bitmapFilePath))
-                    {
-                        File.Delete(bitmapFilePath);
-                    }
+                    BitmapFilePath = bitmapFilePath,
+                    ActionsFilePath = actionsFilePath
+                };
 
-                    if (File.Exists(actionsFilePath))
-                    {
-                        File.Delete(actionsFilePath);
-                    }
+                _snapshots[snapshotId] = snapshot;
+                _insertionOrder.Add(snapshotId);
+                Volatile.Write(ref _count, _snapshots.Count);
 
-                    throw;
-                }
+                enforceSnapshotLimitLocked();
+
+                return snapshotId;
             }
-
-            var snapshot = new CanvasSnapshot
+            finally
             {
-                BitmapFilePath = bitmapFilePath,
-                ActionsFilePath = actionsFilePath
-            };
-
-            _snapshots[snapshotId] = snapshot;
-            _insertionOrder.Add(snapshotId);
-            Volatile.Write(ref _count, _snapshots.Count);
-
-            enforceSnapshotLimitLocked();
-
-            return snapshotId;
+                _lock.Release();
+            }
         }
         finally
         {
-            _lock.Release();
+            if (clonedSegmentationMasks != null)
+            {
+                foreach (var mask in clonedSegmentationMasks)
+                {
+                    mask.Dispose();
+                }
+            }
         }
     }
 

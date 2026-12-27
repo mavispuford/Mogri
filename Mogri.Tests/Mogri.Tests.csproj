@@ -75,6 +75,7 @@
     <Compile Include="..\Mogri\Interfaces\Services\IPromptStyleService.cs" Link="Shared\Interfaces\Services\IPromptStyleService.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\ISegmentationService.cs" Link="Shared\Interfaces\Services\ISegmentationService.cs" />
     <Compile Include="..\Mogri\Interfaces\Services\IToastService.cs" Link="Shared\Interfaces\Services\IToastService.cs" />
+    <Compile Include="..\Mogri\Models\HistoryEntity.cs" Link="Shared\Models\HistoryEntity.cs" />
     <Compile Include="..\Mogri\Models\PromptStyleEntity.cs" Link="Shared\Models\PromptStyleEntity.cs" />
     <Compile Include="..\Mogri\Services\AnimationService.cs" Link="Shared\Services\AnimationService.cs" />
     <Compile Include="..\Mogri\Services\BackendConnectionSettingsService.cs" Link="Shared\Services\BackendConnectionSettingsService.cs" />

@@ -1,5 +1,6 @@
 
 using CommunityToolkit.Mvvm.Messaging;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Mogri;
 
@@ -56,6 +57,12 @@ public partial class App : Application
                 (sp.GetService<Mogri.Interfaces.Services.ISegmentationService>() as IDisposable)?.Dispose();
                 (sp.GetService<Mogri.Interfaces.Services.IHistoryService>() as IDisposable)?.Dispose();
                 (sp.GetService<Mogri.Interfaces.Services.IPromptStyleService>() as IDisposable)?.Dispose();
+                (sp.GetService<Mogri.Interfaces.Services.ICanvasHistoryService>() as IDisposable)?.Dispose();
+
+                foreach (var backend in sp.GetServices<Mogri.Interfaces.Services.IImageGenerationBackend>())
+                {
+                    (backend as IDisposable)?.Dispose();
+                }
             }
         };
 

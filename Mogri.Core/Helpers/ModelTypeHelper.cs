@@ -22,8 +22,7 @@ public static partial class ModelTypeHelper
     [
         "modelspec.title",
         "merge_engine",
-        "ss_sd_model_name",
-        "modelspec.sai_model_spec"
+        "ss_sd_model_name"
     ];
 
     private static readonly string[] KreaVariantMetadataKeys =
@@ -409,7 +408,7 @@ public static partial class ModelTypeHelper
             return false;
         }
 
-        // Strict ordering: explicit Krea 2 before Flux/SDXL (e.g. PrimeLustXL_v1_Krea2_...),
+        // Strict ordering: explicit Krea 2 before Flux/SDXL (e.g. PrimeMergeXL_v1_Krea2_...),
         // Flux before bare Krea (e.g. flux1-krea-dev), then Z-Image, SDXL, SD 1.5.
         if (ExplicitKrea2Regex().IsMatch(value))
         {
@@ -655,9 +654,9 @@ public static partial class ModelTypeHelper
     [GeneratedRegex(@"(?<![a-z0-9])(?:sd[\s._-]*1[\s._-]*5|sd[\s._-]*v1|v1[_-]5|stable[\s._-]*diffusion[\s._-]*(?:v1|1[\s._-]*5))(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Sd15Regex();
 
-    [GeneratedRegex(@"(?<![a-z])raw(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![a-z])raw(?=$|[^a-z]|v\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RawTokenRegex();
 
-    [GeneratedRegex(@"(?<![a-z])turbo(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![a-z])turbo(?=$|[^a-z]|v\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TurboTokenRegex();
 }

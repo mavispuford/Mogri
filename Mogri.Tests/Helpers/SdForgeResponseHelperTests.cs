@@ -124,7 +124,7 @@ public class SdForgeResponseHelperTests
     public void TryParseCheckpointMetadataModelType_WithStringifiedMetadataProperty_ReturnsDetectedType()
     {
         // Arrange
-        const string json = """{"metadata":"{\"modelspec.architecture\":\"krea-2\",\"modelspec.title\":\"FinePorn Turbo\"}"}""";
+        const string json = """{"metadata":"{\"modelspec.architecture\":\"krea-2\",\"modelspec.title\":\"OpaqueModel Turbo\"}"}""";
 
         // Act
         var parsed = SdForgeResponseHelper.TryParseCheckpointMetadataModelType(json, "opaque.safetensors", "opaque", out var modelType);
@@ -160,5 +160,19 @@ public class SdForgeResponseHelperTests
         // Assert
         Assert.True(parsed);
         Assert.Equal(ModelType.Flux, modelType);
+    }
+
+    [Fact]
+    public void TryParseCheckpointMetadataOnly_WithEmptyMetadata_ReturnsNullWithoutFilenameFallback()
+    {
+        // Arrange
+        const string json = """{"metadata":{}}""";
+
+        // Act
+        var parsed = SdForgeResponseHelper.TryParseCheckpointMetadataOnly(json, out var modelType);
+
+        // Assert
+        Assert.True(parsed);
+        Assert.Null(modelType);
     }
 }

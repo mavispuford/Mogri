@@ -13,7 +13,8 @@ Follow the detailed guide in [Docs/HowToAddBackend.md](../../../Docs/HowToAddBac
 1. **Create service** in `Mogri/Services/` implementing `IImageGenerationBackend`
    - Set the `Name` property (displayed in Settings UI dropdown)
    - Implement `Capabilities` (`BackendCapabilities`) to accurately describe supported features
-   - Implement all required methods (`InitializeAsync`, `SubmitImageRequestAsync`, etc.)
+   - Implement all required methods (`InitializeAsync`, `TestConnectionAsync`, `DetectModelTypeAsync`, `SubmitImageRequestAsync`, etc.)
+   - Implement `IDisposable` when holding `HttpClient`, request adapters, `SemaphoreSlim`, or `CancellationTokenSource` resources
 
 2. **Register** in `Mogri/Registrations/ServiceRegistrations.cs`:
    ```csharp

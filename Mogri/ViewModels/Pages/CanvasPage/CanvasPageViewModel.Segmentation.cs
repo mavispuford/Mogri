@@ -102,8 +102,7 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        if (_segmentationBitmapVersion == _sourceBitmapVersion &&
-            (HasSegmentationImage || SettingSegmentationImage))
+        if (_segmentationBitmapVersion == _sourceBitmapVersion)
         {
             return;
         }
@@ -115,11 +114,12 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        _segmentationBitmapVersion = _sourceBitmapVersion;
-        _ = startSegmentationImageUpdateAsync(segmentationBitmap);
+        var targetVersion = _sourceBitmapVersion;
+        _segmentationBitmapVersion = targetVersion;
+        _ = startSegmentationImageUpdateAsync(segmentationBitmap, targetVersion);
     }
 
-    private async Task startSegmentationImageUpdateAsync(SKBitmap segmentationBitmap)
+    private async Task startSegmentationImageUpdateAsync(SKBitmap segmentationBitmap, long targetVersion)
     {
         try
         {
@@ -130,6 +130,11 @@ public partial class CanvasPageViewModel
         }
         catch (Exception ex)
         {
+            if (_segmentationBitmapVersion == targetVersion)
+            {
+                _segmentationBitmapVersion = -1;
+            }
+
             System.Diagnostics.Debug.WriteLine($"[CanvasPageViewModel] Failed to update segmentation image: {ex}");
         }
     }

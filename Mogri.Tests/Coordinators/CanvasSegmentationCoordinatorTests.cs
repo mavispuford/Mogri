@@ -570,21 +570,15 @@ public class CanvasSegmentationCoordinatorTests
         using var secondBitmap = CreateBitmap(SKColors.Blue);
         var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var callCount = 0;
-
         segmentationService
-            .Setup(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
-            .Returns<SKBitmap, CancellationToken>(async (_, _) =>
+            .SetupSequence(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
             {
-                if (Interlocked.Increment(ref callCount) == 1)
-                {
-                    firstStarted.TrySetResult(true);
-                    await releaseFirst.Task;
-                    return false;
-                }
-
-                return true;
-            });
+                firstStarted.TrySetResult(true);
+                await releaseFirst.Task;
+                return false;
+            })
+            .ReturnsAsync(true);
 
         using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
         var firstSetTask = coordinator.SetImageAsync(firstBitmap);

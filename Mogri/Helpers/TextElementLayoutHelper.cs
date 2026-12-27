@@ -281,6 +281,15 @@ public static class TextElementLayoutHelper
                 currentX += getRunAdvance(shapedText.Points, glyphWidths, currentX);
             }
         }
+        catch
+        {
+            foreach (var shapedRun in shapedRuns)
+            {
+                shapedRun.Dispose();
+            }
+
+            throw;
+        }
         finally
         {
             foreach (var textRun in textRuns)
@@ -308,40 +317,57 @@ public static class TextElementLayoutHelper
         var currentPreserveIntrinsicGlyphDetails = false;
 
         var textElementEnumerator = StringInfo.GetTextElementEnumerator(text);
-        while (textElementEnumerator.MoveNext())
+        try
         {
-            var textElement = textElementEnumerator.GetTextElement();
-            var (typeface, ownsTypeface) = TextElementTypefaceHelper.GetTypefaceForTextElement(primaryTypeface, primaryFont, textElement);
-            var preserveIntrinsicGlyphDetails = EmojiPresentationHelper.ShouldPreserveIntrinsicGlyphDetails(textElement);
-
-            if (currentTypeface == null)
+            while (textElementEnumerator.MoveNext())
             {
+                var textElement = textElementEnumerator.GetTextElement();
+                var (typeface, ownsTypeface) = TextElementTypefaceHelper.GetTypefaceForTextElement(primaryTypeface, primaryFont, textElement);
+                var preserveIntrinsicGlyphDetails = EmojiPresentationHelper.ShouldPreserveIntrinsicGlyphDetails(textElement);
+
+                if (currentTypeface == null)
+                {
+                    currentText.Append(textElement);
+                    currentTypeface = typeface;
+                    currentOwnsTypeface = ownsTypeface;
+                    currentPreserveIntrinsicGlyphDetails = preserveIntrinsicGlyphDetails;
+                    continue;
+                }
+
+                if (currentPreserveIntrinsicGlyphDetails == preserveIntrinsicGlyphDetails
+                    && areEquivalentTypefaces(currentTypeface, typeface))
+                {
+                    currentText.Append(textElement);
+
+                    if (ownsTypeface && !ReferenceEquals(typeface, currentTypeface))
+                    {
+                        typeface.Dispose();
+                    }
+
+                    continue;
+                }
+
+                textRuns.Add(new TextRun(currentText.ToString(), currentTypeface, currentOwnsTypeface, currentPreserveIntrinsicGlyphDetails));
+                currentText.Clear();
                 currentText.Append(textElement);
                 currentTypeface = typeface;
                 currentOwnsTypeface = ownsTypeface;
                 currentPreserveIntrinsicGlyphDetails = preserveIntrinsicGlyphDetails;
-                continue;
             }
-
-            if (currentPreserveIntrinsicGlyphDetails == preserveIntrinsicGlyphDetails
-                && areEquivalentTypefaces(currentTypeface, typeface))
+        }
+        catch
+        {
+            if (currentOwnsTypeface)
             {
-                currentText.Append(textElement);
-
-                if (ownsTypeface && !ReferenceEquals(typeface, currentTypeface))
-                {
-                    typeface.Dispose();
-                }
-
-                continue;
+                currentTypeface?.Dispose();
             }
 
-            textRuns.Add(new TextRun(currentText.ToString(), currentTypeface, currentOwnsTypeface, currentPreserveIntrinsicGlyphDetails));
-            currentText.Clear();
-            currentText.Append(textElement);
-            currentTypeface = typeface;
-            currentOwnsTypeface = ownsTypeface;
-            currentPreserveIntrinsicGlyphDetails = preserveIntrinsicGlyphDetails;
+            foreach (var textRun in textRuns)
+            {
+                textRun.Dispose();
+            }
+
+            throw;
         }
 
         if (currentTypeface != null && currentText.Length > 0)

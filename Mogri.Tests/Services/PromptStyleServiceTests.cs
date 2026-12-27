@@ -115,6 +115,41 @@ public class PromptStyleServiceTests
         Assert.Equal("color, saturated", loaded.NegativePrompt);
     }
 
+    [Fact]
+    public void CreatePromptStyleMapper_ReadsDatabaseWrittenByDefaultBsonMapper()
+    {
+        // Arrange
+        var original = new PromptStyleEntity
+        {
+            Name = "Cinematic",
+            Prompt = "dramatic lighting",
+            NegativePrompt = "flat"
+        };
+        using var stream = new MemoryStream();
+        using (var legacyDb = new LiteDatabase(stream))
+        {
+            var legacyCollection = legacyDb.GetCollection<PromptStyleEntity>("promptstyles");
+            legacyCollection.Insert(original);
+        }
+
+        stream.Position = 0;
+
+        // Act
+        PromptStyleEntity? loaded;
+        using (var explicitDb = new LiteDatabase(stream, LiteDbMapperFactory.CreatePromptStyleMapper()))
+        {
+            var explicitCollection = explicitDb.GetCollection<PromptStyleEntity>("promptstyles");
+            loaded = explicitCollection.FindById(original.Id);
+        }
+
+        // Assert
+        Assert.NotNull(loaded);
+        Assert.Equal(original.Id, loaded!.Id);
+        Assert.Equal("Cinematic", loaded.Name);
+        Assert.Equal("dramatic lighting", loaded.Prompt);
+        Assert.Equal("flat", loaded.NegativePrompt);
+    }
+
     private static Task[] BuildConcurrentOperations(PromptStyleService service, PromptStyleEntity customStyle)
     {
         return

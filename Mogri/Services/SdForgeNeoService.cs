@@ -248,7 +248,7 @@ namespace Mogri.Services
             var request = txt2ImageRequestFromSettings(settings);
 
             var mainRequestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(mainRequestCts.Token);
             var mainToken = mainRequestCts.Token;
             var progressToken = progressCts.Token;
 
@@ -372,7 +372,7 @@ namespace Mogri.Services
             var request = image2ImageRequestFromSettings(settings);
 
             var mainRequestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(mainRequestCts.Token);
             var mainToken = mainRequestCts.Token;
             var progressToken = progressCts.Token;
 
@@ -850,6 +850,8 @@ namespace Mogri.Services
         public async Task RefreshResourcesAsync(CancellationToken cancellationToken = default)
         {
             if (_client == null || _baseUri == null) return;
+
+            cancelModelMetadataPrefetch();
 
             // 1. Connectivity probe + reuse the returned options payload so we only fetch it once.
             using (var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -1429,7 +1431,7 @@ namespace Mogri.Services
                 }
             }
 
-            viewModel.DetectedModelType = hasCached && cachedType.HasValue
+            viewModel.DetectedModelType = hasCached
                 ? cachedType
                 : detectForgeModelTypeFromOptionsAndIdentity(model);
 
@@ -1485,6 +1487,19 @@ namespace Mogri.Services
             }
 
             return null;
+        }
+
+        private void cancelModelMetadataPrefetch()
+        {
+            CancellationTokenSource? previousCts;
+            lock (_modelMetadataSync)
+            {
+                _modelSnapshotVersion++;
+                previousCts = _modelMetadataCts;
+                _modelMetadataCts = null;
+            }
+
+            cancelCtsSafely(previousCts);
         }
 
         private void resetModelMetadataState()
@@ -1783,11 +1798,13 @@ namespace Mogri.Services
             var responseJson = await response.Content.ReadAsStringAsync(requestCts.Token);
             var relativePath = SdForgeResponseHelper.ExtractRelativeModelPathHint(model.Filename);
             var displayName = ModelIdentityHelper.GetDisplayName(model.ModelName, model.Title);
-            if (SdForgeResponseHelper.TryParseCheckpointMetadataModelType(responseJson, model.Title, displayName, out var parsed))
+            if (SdForgeResponseHelper.TryParseCheckpointMetadataOnly(responseJson, out var metadataDetected))
             {
-                var fallback = parsed ?? detectForgeModelTypeFromOptions(StripModelHash(model.Title) ?? string.Empty)
-                    ?? (ModelTypeHelper.TryInferFromModelIdentity(out var inferred, relativePath) ? inferred : (ModelType?)null);
-                return (true, fallback, false);
+                var normalizedTitle = StripModelHash(model.Title) ?? string.Empty;
+                var resolved = metadataDetected
+                    ?? detectForgeModelTypeFromOptions(normalizedTitle)
+                    ?? (ModelTypeHelper.TryInferFromModelIdentity(out var inferred, normalizedTitle, displayName, relativePath) ? inferred : (ModelType?)null);
+                return (true, resolved, false);
             }
 
             return (false, null, false);
@@ -1882,6 +1899,7 @@ namespace Mogri.Services
 
             HttpClient? httpClient;
             string? serverUrl;
+            int snapshotVersion;
             lock (_modelMetadataSync)
             {
                 if (_cachedModelTypes.TryGetValue(model.Key, out var cached))
@@ -1890,19 +1908,18 @@ namespace Mogri.Services
                     return cached;
                 }
 
+                snapshotVersion = _modelSnapshotVersion;
                 httpClient = _httpClient;
                 serverUrl = _cachedModelServerUrl ?? _baseUrl;
             }
 
             var matchingModel = _models?.FirstOrDefault(m => string.Equals(m.Title, model.Key, StringComparison.OrdinalIgnoreCase));
-            var fromOptionsAndIdentity = matchingModel != null
-                ? detectForgeModelTypeFromOptionsAndIdentity(matchingModel)
-                : (ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred) ? inferred : (ModelType?)null);
-
-            if (fromOptionsAndIdentity.HasValue)
+            var normalizedTitle = StripModelHash(matchingModel?.Title ?? model.Key) ?? string.Empty;
+            var fromOptions = detectForgeModelTypeFromOptions(normalizedTitle);
+            if (fromOptions.HasValue)
             {
-                model.DetectedModelType = fromOptionsAndIdentity.Value;
-                return fromOptionsAndIdentity.Value;
+                model.DetectedModelType = fromOptions.Value;
+                return fromOptions.Value;
             }
 
             if (matchingModel != null && httpClient != null)
@@ -1915,10 +1932,16 @@ namespace Mogri.Services
                         Dictionary<string, ModelType?>? snapshotToPersist = null;
                         lock (_modelMetadataSync)
                         {
-                            _cachedModelTypes[model.Key] = outcome.ModelType;
-                            if (!string.IsNullOrWhiteSpace(serverUrl))
+                            var snapshotStillCurrent = snapshotVersion == _modelSnapshotVersion &&
+                                string.Equals(serverUrl, _cachedModelServerUrl ?? _baseUrl, StringComparison.OrdinalIgnoreCase);
+
+                            if (snapshotStillCurrent)
                             {
-                                snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                                _cachedModelTypes[model.Key] = outcome.ModelType;
+                                if (!string.IsNullOrWhiteSpace(serverUrl))
+                                {
+                                    snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                                }
                             }
                         }
 
@@ -1933,12 +1956,15 @@ namespace Mogri.Services
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
                 {
-                    // Fall back to null below.
+                    // Fall back to identity inference below.
                 }
             }
 
-            model.DetectedModelType = null;
-            return null;
+            ModelType? identityFallback = matchingModel != null
+                ? detectForgeModelTypeFromOptionsAndIdentity(matchingModel)
+                : (ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred) ? inferred : (ModelType?)null);
+            model.DetectedModelType = identityFallback;
+            return identityFallback;
         }
     }
 }

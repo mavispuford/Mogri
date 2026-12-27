@@ -807,7 +807,7 @@ public class ResourceLifecycleTests
     {
         var item = new Mock<IHistoryItemViewModel>();
         item.SetupProperty(value => value.FileName, fileName);
-        item.SetupProperty(value => value.Entity, new HistoryEntity { ImageFileName = fileName });
+        item.SetupProperty(value => value.Entity, new HistoryEntity { ImageFileName = fileName, ThumbnailFileName = $"t.{fileName}" });
         item.SetupProperty(value => value.Settings, new PromptSettings());
         return item;
     }

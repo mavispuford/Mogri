@@ -250,6 +250,139 @@ public class MainPageViewModelConnectionTests
         imageGenerationCoordinator.Verify(c => c.ResetActiveBackend(), Times.AtLeastOnce);
     }
 
+    [Fact]
+    public async Task InitializeAfterUnconfigured_WhenInitializeThrows_ShowsNotConnectedBannerInsteadOfNoUrl()
+    {
+        // Arrange
+        var (viewModel, _, imageGenerationCoordinator, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: false,
+            initialized: false);
+        var connectionSettings = new Mock<IBackendConnectionSettingsService>();
+        connectionSettings
+            .Setup(s => s.GetSelectedBackend(Constants.BackendNames.SdForgeNeo))
+            .Returns(Constants.BackendNames.SdForgeNeo);
+        connectionSettings
+            .SetupSequence(s => s.HasConfiguredConnectionAsync(Constants.BackendNames.SdForgeNeo, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false)
+            .ReturnsAsync(true);
+        imageGenerationCoordinator
+            .Setup(c => c.InitializeAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Connection refused"));
+
+        var popupService = new Mock<IPopupService>();
+        var imageService = new Mock<IImageService>();
+        var toastService = new Mock<IToastService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettings.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
+        var sut = new MainPageViewModel(
+            new Mock<IFileService>().Object,
+            workflowCoordinator,
+            new Mock<IGenerationTaskCoordinator>().Object,
+            new Mock<IServiceProvider>().Object,
+            imageService.Object,
+            popupService.Object,
+            new Mock<IAnimationService>().Object,
+            toastService.Object,
+            new Mock<IHapticsService>().Object,
+            new Mock<INavigationService>().Object,
+            loadingCoordinator.Object,
+            deviceDisplay.Object);
+
+        await sut.OnNavigatedToAsync();
+        Assert.Equal($"No server URL configured for {Constants.BackendNames.SdForgeNeo}.", sut.DisconnectedBannerMessage);
+
+        // Act: user configures URL and retries, server is unreachable
+        await sut.RetryConnectionCommand.ExecuteAsync(null);
+
+        // Assert: banner reflects failed connection, not missing configuration
+        Assert.True(sut.ShowDisconnectedBanner);
+        Assert.Equal($"Not connected to {Constants.BackendNames.SdForgeNeo}.", sut.DisconnectedBannerMessage);
+    }
+
+    [Fact]
+    public async Task ApplyQueryAttributes_ForceReinitializeAfterBackendSwitch_ClearsStaleModelWhenUnconfigured()
+    {
+        // Arrange
+        var selectedBackend = Constants.BackendNames.SdForgeNeo;
+        var hasConfig = true;
+        var popupService = new Mock<IPopupService>();
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(Mogri.Models.BackendCapabilities.Full);
+        var oldModel = new Mock<Mogri.Interfaces.ViewModels.IModelViewModel>();
+        oldModel.SetupGet(m => m.Key).Returns("forge_model.safetensors");
+        oldModel.SetupGet(m => m.DisplayName).Returns("Forge Model");
+
+        var connectionSettings = new Mock<IBackendConnectionSettingsService>();
+        connectionSettings
+            .Setup(s => s.GetSelectedBackend(Constants.BackendNames.SdForgeNeo))
+            .Returns(() => selectedBackend);
+        connectionSettings
+            .Setup(s => s.HasConfiguredConnectionAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => hasConfig);
+
+        var imageService = new Mock<IImageService>();
+        var toastService = new Mock<IToastService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettings.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
+        var sut = new MainPageViewModel(
+            new Mock<IFileService>().Object,
+            workflowCoordinator,
+            new Mock<IGenerationTaskCoordinator>().Object,
+            new Mock<IServiceProvider>().Object,
+            imageService.Object,
+            popupService.Object,
+            new Mock<IAnimationService>().Object,
+            toastService.Object,
+            new Mock<IHapticsService>().Object,
+            new Mock<INavigationService>().Object,
+            loadingCoordinator.Object,
+            deviceDisplay.Object);
+
+        sut.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new Mogri.Models.PromptSettings { Model = oldModel.Object } }
+        });
+        Assert.True(sut.HasModelChip);
+
+        // Act: switch to unconfigured Comfy Cloud backend
+        selectedBackend = Constants.BackendNames.ComfyCloud;
+        hasConfig = false;
+        sut.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.ForceReinitialize, true }
+        });
+        await sut.OnNavigatedToAsync();
+
+        // Assert: stale Forge model chip is cleared
+        Assert.False(sut.HasModelChip);
+        Assert.Equal(string.Empty, sut.ModelChipText);
+        Assert.Equal(Constants.BackendNames.ComfyCloud, sut.ActiveBackendName);
+    }
+
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,

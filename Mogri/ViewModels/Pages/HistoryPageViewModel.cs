@@ -273,6 +273,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         await base.OnNavigatedToAsync();
 
         _navigationVersion++;
+        var navigationVersion = _navigationVersion;
         var shouldReload = _reloadOnNextNavigation || IsVaultMode;
         _reloadOnNextNavigation = false;
         IsVaultMode = false;
@@ -291,6 +292,11 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
                 await _mainThreadService.InvokeOnMainThreadAsync(async () =>
                 {
+                    if (navigationVersion != _navigationVersion)
+                    {
+                        return;
+                    }
+
                     if (shouldReload || hasChanges || HistoryItems.Count == 0 || !string.IsNullOrWhiteSpace(SearchText))
                     {
                         resetThumbnailLoadCts();
@@ -303,7 +309,17 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
                     }
                     else
                     {
+                        resetThumbnailLoadCts();
+                        var token = _thumbnailLoadCts?.Token ?? CancellationToken.None;
                         _isInitialized = true;
+
+                        foreach (var item in HistoryItems)
+                        {
+                            if (item.ThumbnailImageSource == null && _loadedEntities.TryGetValue(item, out var entity))
+                            {
+                                _ = InitializeHistoryItemAsync(item, entity, token);
+                            }
+                        }
                     }
                 });
             }
@@ -315,7 +331,10 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
             {
                 await _mainThreadService.InvokeOnMainThreadAsync(() =>
                 {
-                    IsLoading = false;
+                    if (navigationVersion == _navigationVersion)
+                    {
+                        IsLoading = false;
+                    }
                 });
             }
         });
@@ -590,6 +609,11 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
                 if (hasCachedThumbnail)
                 {
                     historyItem.InitWithCachedThumbnail(entity, cachedPath!);
+                }
+                else
+                {
+                    historyItem.Entity = entity;
+                    historyItem.FileName = entity.ImageFileName;
                 }
 
                 newItems.Add((historyItem, entity, hasCachedThumbnail));

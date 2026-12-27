@@ -8,6 +8,7 @@ namespace Mogri.ViewModels;
 
 public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStrokeAction
 {
+    private readonly object _renderLock = new();
     private SKPath? _cachedPath;
     private SKPathBuilder? _prefixPathBuilder;
     private List<SKPoint>? _cachedPathListRef;
@@ -28,63 +29,66 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
 
     public override void Execute(SKCanvas canvas, SKImageInfo imageInfo, bool isSaving)
     {
-        var path = getOrBuildStrokePath();
-        if (path == null)
+        lock (_renderLock)
         {
-            return;
-        }
-
-        using var paint = new SKPaint
-        {
-            IsAntialias = false,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = BrushSize,
-            StrokeCap = SKStrokeCap.Round,
-            StrokeMiter = 0,
-            StrokeJoin = SKStrokeJoin.Round,
-        };
-
-        if (MaskEffect == MaskEffect.Paint)
-        {
-            paint.BlendMode = SKBlendMode.SrcOver;
-
-            paint.Color = _paintColor;
-        }
-        else
-        {
-            paint.BlendMode = SKBlendMode.Src;
-
-            paint.Color = SKColors.Transparent;
-        }
-
-        if (MaskEffect == MaskEffect.Paint)
-        {
-            // PRIORITY 1: Visual Fallback for Low Alpha (Only when NOT saving)
-            // If the alpha is very low, we show the hatch pattern so the user can see where they are drawing.
-            // But if we are saving (Exporting), we skip this validation so the actual noise/color is rendered.
-            if (!isSaving && Alpha <= 0.1f && _bitmapShader != null)
+            var path = getOrBuildStrokePath();
+            if (path == null)
             {
-                paint.Shader = _bitmapShader;
-                paint.Color = SKColors.White; // Full opacity for the hatch pattern lines
+                return;
             }
-            // PRIORITY 2: Noise Shader (If enabled)
-            // Used for saving OR if alpha is high enough to be visible.
-            else if (Noise > 0 && _noiseShader != null)
+
+            using var paint = new SKPaint
             {
-                // Use the cached Noise shader (created in PaintActionViewModel.UpdateShaders)
-                paint.Shader = _noiseShader;
+                IsAntialias = false,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = BrushSize,
+                StrokeCap = SKStrokeCap.Round,
+                StrokeMiter = 0,
+                StrokeJoin = SKStrokeJoin.Round,
+            };
+
+            if (MaskEffect == MaskEffect.Paint)
+            {
+                paint.BlendMode = SKBlendMode.SrcOver;
+
+                paint.Color = _paintColor;
+            }
+            else
+            {
+                paint.BlendMode = SKBlendMode.Src;
+
+                paint.Color = SKColors.Transparent;
+            }
+
+            if (MaskEffect == MaskEffect.Paint)
+            {
+                // PRIORITY 1: Visual Fallback for Low Alpha (Only when NOT saving)
+                // If the alpha is very low, we show the hatch pattern so the user can see where they are drawing.
+                // But if we are saving (Exporting), we skip this validation so the actual noise/color is rendered.
+                if (!isSaving && Alpha <= 0.1f && _bitmapShader != null)
+                {
+                    paint.Shader = _bitmapShader;
+                    paint.Color = SKColors.White; // Full opacity for the hatch pattern lines
+                }
+                // PRIORITY 2: Noise Shader (If enabled)
+                // Used for saving OR if alpha is high enough to be visible.
+                else if (Noise > 0 && _noiseShader != null)
+                {
+                    // Use the cached Noise shader (created in PaintActionViewModel.UpdateShaders)
+                    paint.Shader = _noiseShader;
+                }
+                else
+                {
+                    paint.Shader = null;
+                }
             }
             else
             {
                 paint.Shader = null;
             }
-        }
-        else
-        {
-            paint.Shader = null;
-        }
 
-        canvas.DrawPath(path, paint);
+            canvas.DrawPath(path, paint);
+        }
     }
 
     /// <summary>
@@ -92,10 +96,13 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
     /// </summary>
     public void FinalizePath()
     {
-        _ = getOrBuildStrokePath();
-        _prefixPathBuilder?.Dispose();
-        _prefixPathBuilder = null;
-        _bakedPrefixPointCount = 0;
+        lock (_renderLock)
+        {
+            _ = getOrBuildStrokePath();
+            _prefixPathBuilder?.Dispose();
+            _prefixPathBuilder = null;
+            _bakedPrefixPointCount = 0;
+        }
     }
 
     private SKPath? getOrBuildStrokePath()
@@ -171,6 +178,12 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
 
     public override CanvasActionViewModel Clone()
     {
+        List<SKPoint> clonedPoints;
+        lock (_renderLock)
+        {
+            clonedPoints = new List<SKPoint>(Path);
+        }
+
         return new MaskLineViewModel
         {
             CanvasActionType = CanvasActionType,
@@ -181,7 +194,7 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
             Noise = Noise,
             MaskEffect = MaskEffect,
             TouchScale = TouchScale,
-            Path = new List<SKPoint>(Path)
+            Path = clonedPoints
         };
     }
 
@@ -189,7 +202,10 @@ public partial class MaskLineViewModel : PaintActionViewModel, ICanvasMaskStroke
     {
         if (disposing)
         {
-            resetPathCache();
+            lock (_renderLock)
+            {
+                resetPathCache();
+            }
         }
 
         base.Dispose(disposing);

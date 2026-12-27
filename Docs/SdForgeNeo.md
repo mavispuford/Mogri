@@ -80,7 +80,7 @@ When saving settings, Mogri can update Forge's active checkpoint, VAE selection,
 
 ### Model Type Detection
 
-Mogri determines each checkpoint's model family using Forge's configured checkpoint options (`forge_checkpoint_sd`, `forge_checkpoint_xl`, `forge_checkpoint_zit`, `forge_checkpoint_flux`, `forge_checkpoint_krea`), optional background/on-demand metadata lookups against `/sd_extra_networks/metadata?page=checkpoints&item=...`, and identity/relative-path heuristics. Resolved results are cached per server URL in `model_metadata_cache.json`. Manual overrides set in **Generation Settings → Advanced → Model Type** are persisted per checkpoint and take precedence over auto-detection.
+Mogri determines each checkpoint's model family using Forge's configured checkpoint options (`forge_checkpoint_sd`, `forge_checkpoint_xl`, `forge_checkpoint_zit`, `forge_checkpoint_flux`, `forge_checkpoint_krea`), optional background/on-demand metadata lookups against `/sd_extra_networks/metadata?page=checkpoints&item=...`, and identity/relative-path heuristics. Resolved results are cached per server URL in `model_metadata_cache.json`. Manual overrides set in **Generation Settings → Advanced → Model Type** are persisted per checkpoint and take precedence over auto-detection. **Generation Settings** displays the active model type badge next to the Model picker and shows an unverified-model hint when a model's type cannot be detected automatically (or does not match the current selection) without a manual override.
 
 ## Hires Fix and Upscaling
 

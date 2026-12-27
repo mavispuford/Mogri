@@ -533,7 +533,7 @@ public class ComfyUiResourceHelperTests
     }
 
     [Theory]
-    [InlineData("checkpoints", "finepornV6TurboNSFW_v10.safetensors", "/api/view_metadata/checkpoints?filename=finepornV6TurboNSFW_v10.safetensors")]
+    [InlineData("checkpoints", "opaqueV6Turbo_v10.safetensors", "/api/view_metadata/checkpoints?filename=opaqueV6Turbo_v10.safetensors")]
     [InlineData("diffusion_models", "Krea 2/model.safetensors", "/api/view_metadata/diffusion_models?filename=Krea%202%2Fmodel.safetensors")]
     public void BuildModelMetadataEndpoint_EscapesFolderAndFilename(string folder, string modelName, string expected)
     {

@@ -13,7 +13,7 @@ Mogri uses a plugin-style architecture:
 
 ### 1. Implement the Interface
 
-Create a new service class in `Mogri/Services/` that implements `Mogri.Interfaces.Services.IImageGenerationBackend`.
+Create a new service class in `Mogri/Services/` that implements `Mogri.Interfaces.Services.IImageGenerationBackend` (which extends `IImageGenerationService`). If the backend holds `HttpClient`, request adapter, `SemaphoreSlim`, or `CancellationTokenSource` instances, implement `IDisposable` as well (`App.xaml.cs` disposes all registered `IImageGenerationBackend` singletons on `Window.Destroying`).
 
 ```csharp
 using Mogri.Interfaces.Services;
@@ -42,6 +42,12 @@ namespace Mogri.Services
             return BackendConnectionTestResult.Success($"Connected to {Name}.");
         }
 
+        public Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default)
+        {
+            // Inspect backend metadata or fall back to ModelTypeHelper.TryInferFromModelIdentity(...)
+            return Task.FromResult<ModelType?>(null);
+        }
+
         // Implement all other required methods...
         public async IAsyncEnumerable<ApiResponse> SubmitImageRequestAsync(PromptSettings settings, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
@@ -51,9 +57,9 @@ namespace Mogri.Services
 }
 ```
 
-### 2. Register in MauiProgram.cs
+### 2. Register in ServiceRegistrations.cs
 
-Open `Mogri/Registrations/ServiceRegistrations.cs` (or `MauiProgram.cs` if registered directly) and add your service to the DI container **as an `IImageGenerationBackend`**.
+Open `Mogri/Registrations/ServiceRegistrations.cs` and add your service to the DI container **as an `IImageGenerationBackend`**.
 
 ```csharp
 // In ServiceRegistrations.cs inside RegisterServices method:
@@ -61,6 +67,7 @@ Open `Mogri/Registrations/ServiceRegistrations.cs` (or `MauiProgram.cs` if regis
 // Existing backends
 builder.Services.AddSingleton<IImageGenerationBackend, SdForgeNeoService>();
 builder.Services.AddSingleton<IImageGenerationBackend, ComfyUiService>();
+builder.Services.AddSingleton<IImageGenerationBackend, ComfyCloudService>();
 
 // NEW backend
 builder.Services.AddSingleton<IImageGenerationBackend, MyNewBackendService>();

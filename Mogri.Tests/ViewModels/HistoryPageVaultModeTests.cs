@@ -469,6 +469,46 @@ public class HistoryPageVaultModeTests
         Assert.True(capturedToken.IsCancellationRequested);
     }
 
+    [Fact]
+    public async Task LoadItemsCommand_UncachedItem_EagerlyPopulatesEntityAndFileNameBeforeInitCompletes()
+    {
+        // Arrange
+        var loadCompleted = CreateCompletionSource();
+        var context = CreateContext(loadCompleted);
+        var entity = CreateHistoryEntity("uncached.png");
+        var releaseInit = CreateCompletionSource();
+        var historyItem = new Mock<IHistoryItemViewModel>();
+        historyItem.SetupProperty(item => item.Entity);
+        historyItem.SetupProperty(item => item.FileName, string.Empty);
+        historyItem.SetupProperty(item => item.ThumbnailFileName, string.Empty);
+        historyItem
+            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>(), It.IsAny<CancellationToken>()))
+            .Returns(async () => await releaseInit.Task);
+
+        context.ServiceProvider
+            .Setup(provider => provider.GetService(typeof(IHistoryItemViewModel)))
+            .Returns(historyItem.Object);
+        context.HistoryService
+            .Setup(service => service.InitializeAsync())
+            .ReturnsAsync(false);
+        context.HistoryService
+            .Setup(service => service.SearchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>()))
+            .ReturnsAsync([entity]);
+        context.FileService
+            .Setup(service => service.TryGetExistingInternalFilePathAsync(It.IsAny<string>()))
+            .ReturnsAsync((string?)null);
+
+        // Act
+        await context.ViewModel.OnNavigatedToAsync();
+        await loadCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert: populated before InitWith finishes
+        Assert.Same(entity, historyItem.Object.Entity);
+        Assert.Equal("uncached.png", historyItem.Object.FileName);
+
+        releaseInit.TrySetResult(true);
+    }
+
     private static TestContext CreateContext(TaskCompletionSource<bool>? mainThreadInvocation = null)
     {
         var fileService = new Mock<IFileService>();

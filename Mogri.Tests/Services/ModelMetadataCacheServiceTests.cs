@@ -23,8 +23,8 @@ public sealed class ModelMetadataCacheServiceTests : IDisposable
         var service = CreateService(_cacheFilePath);
         var entries = new Dictionary<string, ModelType?>
         {
-            ["finepornV6TurboNSFW_v10.safetensors"] = ModelType.Krea2Turbo,
-            ["bigLust_v16.safetensors"] = ModelType.SDXL,
+            ["opaqueV6Turbo_v10.safetensors"] = ModelType.Krea2Turbo,
+            ["customMerge_v16.safetensors"] = ModelType.SDXL,
             ["unknown_merge.safetensors"] = null
         };
 
@@ -34,8 +34,8 @@ public sealed class ModelMetadataCacheServiceTests : IDisposable
 
         // Assert
         Assert.Equal(3, loaded.Count);
-        Assert.Equal(ModelType.Krea2Turbo, loaded["finepornV6TurboNSFW_v10.safetensors"]);
-        Assert.Equal(ModelType.SDXL, loaded["bigLust_v16.safetensors"]);
+        Assert.Equal(ModelType.Krea2Turbo, loaded["opaqueV6Turbo_v10.safetensors"]);
+        Assert.Equal(ModelType.SDXL, loaded["customMerge_v16.safetensors"]);
         Assert.True(loaded.ContainsKey("unknown_merge.safetensors"));
         Assert.Null(loaded["unknown_merge.safetensors"]);
     }
@@ -47,7 +47,7 @@ public sealed class ModelMetadataCacheServiceTests : IDisposable
         var service = CreateService(_cacheFilePath);
         var entries = new Dictionary<string, ModelType?>
         {
-            ["finepornV6TurboNSFW_v10.safetensors"] = ModelType.Krea2Turbo
+            ["opaqueV6Turbo_v10.safetensors"] = ModelType.Krea2Turbo
         };
 
         // Act
@@ -56,7 +56,7 @@ public sealed class ModelMetadataCacheServiceTests : IDisposable
 
         // Assert
         Assert.Single(loaded);
-        Assert.Equal(ModelType.Krea2Turbo, loaded["FINEPORNV6TURBONSFW_V10.SAFETENSORS"]);
+        Assert.Equal(ModelType.Krea2Turbo, loaded["OPAQUEV6TURBO_V10.SAFETENSORS"]);
     }
 
     [Fact]
@@ -92,8 +92,8 @@ public sealed class ModelMetadataCacheServiceTests : IDisposable
         var service = CreateService(_cacheFilePath);
         var entries = new Dictionary<string, ModelType?>
         {
-            ["fineporn.safetensors"] = ModelType.Krea2Turbo,
-            ["biglust.safetensors"] = ModelType.SDXL,
+            ["opaque.safetensors"] = ModelType.Krea2Turbo,
+            ["custommerge.safetensors"] = ModelType.SDXL,
             ["mystery.safetensors"] = null
         };
 

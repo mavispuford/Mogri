@@ -402,6 +402,48 @@ public class HistoryServiceTests
         Assert.True(loaded.IsHidden);
     }
 
+    [Fact]
+    public void CreateHistoryMapper_ReadsDatabaseWrittenByDefaultBsonMapper()
+    {
+        // Arrange
+        var createdAt = new DateTime(2026, 6, 15, 8, 45, 0, DateTimeKind.Utc);
+        var original = new HistoryEntity
+        {
+            ImageFileName = "legacy.png",
+            ThumbnailFileName = "t.legacy.png",
+            UserPrompt = "mountain lake",
+            NegativePrompt = "blur",
+            CreatedAt = createdAt,
+            IsHidden = true
+        };
+        using var stream = new MemoryStream();
+        using (var legacyDb = new LiteDatabase(stream))
+        {
+            var legacyCollection = legacyDb.GetCollection<HistoryEntity>("history");
+            legacyCollection.Insert(original);
+        }
+
+        stream.Position = 0;
+
+        // Act
+        HistoryEntity? loaded;
+        using (var explicitDb = new LiteDatabase(stream, LiteDbMapperFactory.CreateHistoryMapper()))
+        {
+            var explicitCollection = explicitDb.GetCollection<HistoryEntity>("history");
+            loaded = explicitCollection.FindById(original.Id);
+        }
+
+        // Assert
+        Assert.NotNull(loaded);
+        Assert.Equal(original.Id, loaded!.Id);
+        Assert.Equal("legacy.png", loaded.ImageFileName);
+        Assert.Equal("t.legacy.png", loaded.ThumbnailFileName);
+        Assert.Equal("mountain lake", loaded.UserPrompt);
+        Assert.Equal("blur", loaded.NegativePrompt);
+        Assert.Equal(createdAt, loaded.CreatedAt.ToUniversalTime());
+        Assert.True(loaded.IsHidden);
+    }
+
     private static Task[] BuildConcurrentOperations(HistoryService service, IReadOnlyList<HistoryEntity> seededItems)
     {
         return

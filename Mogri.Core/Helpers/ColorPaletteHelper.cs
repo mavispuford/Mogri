@@ -83,7 +83,13 @@ public static class ColorPaletteHelper
         if (bitmap.ColorType is SKColorType.Rgba8888 or SKColorType.Bgra8888)
         {
             var pixels = bitmap.GetPixelSpan();
+            if (pixels.IsEmpty)
+            {
+                return;
+            }
+
             var isRgba = bitmap.ColorType == SKColorType.Rgba8888;
+            var isPremul = bitmap.AlphaType == SKAlphaType.Premul;
             var width = bitmap.Width;
             var height = bitmap.Height;
             var rowBytes = bitmap.RowBytes;
@@ -94,14 +100,24 @@ public static class ColorPaletteHelper
                 var rowEnd = rowStart + (width * 4);
                 for (var i = rowStart; i < rowEnd; i += 4)
                 {
-                    if (pixels[i + 3] < MinAlphaThreshold)
+                    var alpha = pixels[i + 3];
+                    if (alpha < MinAlphaThreshold)
                     {
                         continue;
                     }
 
-                    var r = isRgba ? pixels[i] : pixels[i + 2];
-                    var g = pixels[i + 1];
-                    var b = isRgba ? pixels[i + 2] : pixels[i];
+                    var r = (int)(isRgba ? pixels[i] : pixels[i + 2]);
+                    var g = (int)pixels[i + 1];
+                    var b = (int)(isRgba ? pixels[i + 2] : pixels[i]);
+
+                    if (isPremul && alpha < 255)
+                    {
+                        var halfAlpha = alpha / 2;
+                        r = Math.Min(255, (r * 255 + halfAlpha) / alpha);
+                        g = Math.Min(255, (g * 255 + halfAlpha) / alpha);
+                        b = Math.Min(255, (b * 255 + halfAlpha) / alpha);
+                    }
+
                     var key = (r << 16) | (g << 8) | b;
                     CollectionsMarshal.GetValueRefOrAddDefault(frequencies, key, out _)++;
                 }

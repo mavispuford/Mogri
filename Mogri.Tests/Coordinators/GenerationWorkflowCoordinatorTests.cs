@@ -442,7 +442,7 @@ public class GenerationWorkflowCoordinatorTests
     public async Task InitializeBackendAsync_WithDetectedKrea2AndStaleNonOverrideCheckpoint_HealsToKrea2Defaults()
     {
         // Arrange
-        var selectedModel = CreateModel("finepornV6TurboNSFW_v10.safetensors", "finepornV6TurboNSFW_v10.safetensors");
+        var selectedModel = CreateModel("opaqueV6Turbo_v10.safetensors", "opaqueV6Turbo_v10.safetensors");
         selectedModel.DetectedModelType = ModelType.Krea2Turbo;
         var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
         imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(false);
@@ -499,7 +499,7 @@ public class GenerationWorkflowCoordinatorTests
     public async Task InitializeBackendAsync_WithUserOverrideCheckpoint_PreservesUserOverride()
     {
         // Arrange
-        var selectedModel = CreateModel("finepornV6TurboNSFW_v10.safetensors", "finepornV6TurboNSFW_v10.safetensors");
+        var selectedModel = CreateModel("opaqueV6Turbo_v10.safetensors", "opaqueV6Turbo_v10.safetensors");
         selectedModel.DetectedModelType = ModelType.Krea2Turbo;
         var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
         imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(false);

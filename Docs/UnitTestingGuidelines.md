@@ -232,7 +232,7 @@ public class MainPageViewModelTests
 | SUT type | Setup approach | Example |
 |---|---|---|
 | Stateless / immutable | Constructor `readonly` field | `ForgeMetadataParser`, `BackendRegistry`, `MathHelper` |
-| Stateful (ViewModels, stateful services) | Local variable via `static` factory | `MainPageViewModel`, `ImageGenerationService` |
+| Stateful (ViewModels, stateful services) | Local variable via `static` factory | `MainPageViewModel`, `ImageGenerationCoordinator`, `GenerationWorkflowCoordinator` |
 
 ---
 

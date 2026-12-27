@@ -166,20 +166,17 @@ public static class SdForgeResponseHelper
     }
 
     /// <summary>
-    /// Parses a Forge <c>/sd_extra_networks/metadata?page=checkpoints&amp;item=...</c> response to detect <see cref="ModelType"/>,
-    /// falling back to <paramref name="key"/> and <paramref name="displayName"/> identity hints.
+    /// Parses a Forge <c>/sd_extra_networks/metadata?page=checkpoints&amp;item=...</c> response using metadata only,
+    /// without falling back to filename/identity hints.
+    /// Returns <see langword="true"/> when the JSON payload is valid (with <paramref name="modelType"/> set to the detected type or <see langword="null"/>).
     /// </summary>
-    public static bool TryParseCheckpointMetadataModelType(
+    public static bool TryParseCheckpointMetadataOnly(
         string? responseJson,
-        string? key,
-        string? displayName,
         out ModelType? modelType)
     {
         if (string.IsNullOrWhiteSpace(responseJson))
         {
-            modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
-                ? fallback
-                : null;
+            modelType = null;
             return false;
         }
 
@@ -189,9 +186,7 @@ public static class SdForgeResponseHelper
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
-                    ? fallback
-                    : null;
+                modelType = null;
                 return false;
             }
 
@@ -202,56 +197,57 @@ public static class SdForgeResponseHelper
                     case JsonValueKind.String:
                     {
                         var innerJson = metadataProperty.GetString();
-                        if (ModelTypeHelper.TryDetectFromMetadataJson(innerJson, out var innerDetected, key, displayName))
-                        {
-                            modelType = innerDetected;
-                            return true;
-                        }
-
-                        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var innerFallback)
-                            ? innerFallback
+                        modelType = ModelTypeHelper.TryDetectFromMetadataJson(innerJson, out var innerDetected)
+                            ? innerDetected
                             : null;
                         return true;
                     }
                     case JsonValueKind.Object:
                     {
-                        if (ModelTypeHelper.TryDetectFromMetadataElement(metadataProperty, out var objectDetected, key, displayName))
-                        {
-                            modelType = objectDetected;
-                            return true;
-                        }
-
-                        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var objectFallback)
-                            ? objectFallback
+                        modelType = ModelTypeHelper.TryDetectFromMetadataElement(metadataProperty, out var objectDetected)
+                            ? objectDetected
                             : null;
                         return true;
                     }
                     case JsonValueKind.Null:
-                        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var nullFallback)
-                            ? nullFallback
-                            : null;
+                        modelType = null;
                         return true;
                 }
             }
 
-            if (ModelTypeHelper.TryDetectFromMetadataElement(root, out var rootDetected, key, displayName))
-            {
-                modelType = rootDetected;
-                return true;
-            }
-
-            modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var inferred)
-                ? inferred
+            modelType = ModelTypeHelper.TryDetectFromMetadataElement(root, out var rootDetected)
+                ? rootDetected
                 : null;
             return true;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
-                ? fallback
-                : null;
+            modelType = null;
             return false;
         }
+    }
+
+    /// <summary>
+    /// Parses a Forge <c>/sd_extra_networks/metadata?page=checkpoints&amp;item=...</c> response to detect <see cref="ModelType"/>,
+    /// falling back to <paramref name="key"/> and <paramref name="displayName"/> identity hints.
+    /// </summary>
+    public static bool TryParseCheckpointMetadataModelType(
+        string? responseJson,
+        string? key,
+        string? displayName,
+        out ModelType? modelType)
+    {
+        var parsed = TryParseCheckpointMetadataOnly(responseJson, out var metadataDetected);
+        if (metadataDetected.HasValue)
+        {
+            modelType = metadataDetected.Value;
+            return true;
+        }
+
+        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
+            ? fallback
+            : null;
+        return parsed;
     }
 
     private static bool tryReadInt64(JsonElement element, out long value)

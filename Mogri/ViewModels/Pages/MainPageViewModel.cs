@@ -40,6 +40,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private bool _lastInitShowedErrorAlert;
     private bool _isCurrentSourceFromCanvasSnip;
     private bool _lastGenerationFromCanvasSnip;
+    private string _lastInitializedBackendName = string.Empty;
     private float _targetProgress = 0;
 
     [ObservableProperty]
@@ -147,6 +148,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _deviceDisplay = deviceDisplay ?? throw new ArgumentNullException(nameof(deviceDisplay));
 
         refreshStatusSummary();
+        _lastInitializedBackendName = ActiveBackendName;
     }
 
     public override async Task OnNavigatedToAsync()
@@ -187,11 +189,12 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             var result = await _generationWorkflowCoordinator.InitializeBackendAsync(new BackendInitializationRequest
             {
                 Settings = _settings,
-                PreviousBackendName = ActiveBackendName,
+                PreviousBackendName = _lastInitializedBackendName,
                 ForceReinitialize = _forceReinitialize
             });
 
             ActiveBackendName = result.ActiveBackendName;
+            _lastInitializedBackendName = result.ActiveBackendName;
             _isConnectionConfigured = result.IsConnectionConfigured;
             CurrentCapabilities = result.Capabilities;
 
@@ -205,6 +208,9 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         catch (Exception ex)
         {
+            ActiveBackendName = _generationWorkflowCoordinator.GetSelectedBackendName();
+            _lastInitializedBackendName = ActiveBackendName;
+            _isConnectionConfigured = true;
             _forceReinitialize = false;
             _lastInitShowedErrorAlert = true;
             await _popupService.DisplayErrorAsync(
@@ -891,13 +897,20 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     private async Task validateSettingsResourcesAsync(PromptSettings settings)
     {
-        var messages = await _generationWorkflowCoordinator.ValidateSettingsResourcesAsync(settings);
-        if (messages.Count > 0)
+        try
         {
-            var list = string.Join("\n", messages);
-            await _popupService.DisplayAlertAsync("Missing Resources",
-                $"The following resources are missing from the current backend:\n\n{list}\n\nGeneration may look different or fail.",
-                "OK");
+            var messages = await _generationWorkflowCoordinator.ValidateSettingsResourcesAsync(settings);
+            if (messages.Count > 0)
+            {
+                var list = string.Join("\n", messages);
+                await _popupService.DisplayAlertAsync("Missing Resources",
+                    $"The following resources are missing from the current backend:\n\n{list}\n\nGeneration may look different or fail.",
+                    "OK");
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error validating settings resources: {ex}");
         }
     }
 

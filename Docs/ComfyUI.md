@@ -70,6 +70,7 @@ To automatically choose the right model profile even when filenames are opaque (
 - Resolved model types (including `null` when a file returns `404` because it has no safetensors metadata header) are cached per server URL in `model_metadata_cache.json` with bounded concurrency (up to 6 requests) and a 5-second per-request timeout. Endpoint-level errors (`401`, `403`, `405`, `501`) short-circuit prefetching for that refresh cycle and degrade cleanly to filename detection.
 - Comfy Cloud skips `/api/view_metadata/*` requests and relies on filename/path detection plus manual overrides.
 - Manual overrides chosen in **Generation Settings → Advanced → Model Type** are persisted per checkpoint with an override flag so they take precedence over auto-detection, while older non-override saved defaults can self-heal when metadata or filename detection succeeds.
+- **Generation Settings** displays the active model type badge next to the Model picker and shows an unverified-model hint when a model's type cannot be detected automatically (or does not match the current selection) without a manual override.
 
 ### LoRAs
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.Maui.Storage;
 using Mogri.Enums;
 using Mogri.Helpers;
@@ -8,6 +9,7 @@ using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
+using Mogri.Messages;
 using Mogri.Models;
 
 namespace Mogri.ViewModels;
@@ -15,13 +17,15 @@ namespace Mogri.ViewModels;
 /// <summary>
 /// Coordinates Essentials and collapsible Advanced generation settings, presets, and model-first defaults.
 /// </summary>
-public partial class GenerationSettingsPageViewModel : PageViewModel, IGenerationSettingsPageViewModel
+public partial class GenerationSettingsPageViewModel : PageViewModel, IGenerationSettingsPageViewModel, IRecipient<ModelMetadataUpdatedMessage>
 {
     private readonly IImageGenerationCoordinator _stableDiffusionService;
     private readonly IPopupService _popupService;
     private readonly IPresetService _presetService;
     private readonly ICheckpointSettingsService _checkpointSettingsService;
     private readonly IPreferences _preferences;
+    private readonly IMainThreadService _mainThreadService;
+    private CancellationTokenSource? _metadataRefreshCts;
 
     private PromptSettings _settings = new();
     private PromptSettings? _initialSettings;
@@ -267,13 +271,15 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         ILoadingCoordinator loadingCoordinator,
         IPresetService presetService,
         ICheckpointSettingsService checkpointSettingsService,
-        IPreferences preferences) : base(loadingCoordinator, navigationService)
+        IPreferences preferences,
+        IMainThreadService mainThreadService) : base(loadingCoordinator, navigationService)
     {
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
         _presetService = presetService ?? throw new ArgumentNullException(nameof(presetService));
         _checkpointSettingsService = checkpointSettingsService ?? throw new ArgumentNullException(nameof(checkpointSettingsService));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
+        _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
 
         AvailableModelTypeOptions = ModelTypeHelper.CreateOptions();
         SelectedModelTypeOption = findModelTypeOption(SelectedModelType);
@@ -647,6 +653,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     {
         await base.OnNavigatedToAsync();
 
+        WeakReferenceMessenger.Default.Unregister<ModelMetadataUpdatedMessage>(this);
+
         var resourcesLoaded = false;
         try
         {
@@ -710,6 +718,89 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
 
         mapSettingsToProperties(resourcesLoaded);
+        WeakReferenceMessenger.Default.Register<ModelMetadataUpdatedMessage>(this);
+    }
+
+    public override async Task OnNavigatedFromAsync()
+    {
+        WeakReferenceMessenger.Default.Unregister<ModelMetadataUpdatedMessage>(this);
+        cancelAndDisposeMetadataRefreshCts();
+        await base.OnNavigatedFromAsync();
+    }
+
+    public void Receive(ModelMetadataUpdatedMessage message)
+    {
+        _ = refreshModelMetadataAsync();
+    }
+
+    private async Task refreshModelMetadataAsync()
+    {
+        cancelAndDisposeMetadataRefreshCts();
+        var cts = new CancellationTokenSource();
+        _metadataRefreshCts = cts;
+        var token = cts.Token;
+
+        try
+        {
+            var latestModels = (await _stableDiffusionService.GetModelsAsync(token))?.ToList();
+            if (latestModels == null || token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (_settings.Model != null &&
+                !latestModels.Any(model => ModelIdentityHelper.AreEquivalent(
+                    model.DisplayName,
+                    model.Key,
+                    _settings.Model.DisplayName,
+                    _settings.Model.Key)))
+            {
+                latestModels.Insert(0, _settings.Model);
+            }
+
+            await _mainThreadService.InvokeOnMainThreadAsync(() =>
+            {
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                AvailableModelValues = latestModels;
+
+                if (Model != null)
+                {
+                    var refreshed = latestModels.FirstOrDefault(model => ModelIdentityHelper.AreEquivalent(
+                        model.DisplayName,
+                        model.Key,
+                        Model.DisplayName,
+                        Model.Key));
+                    if (refreshed != null)
+                    {
+                        Model.DetectedModelType = refreshed.DetectedModelType;
+                    }
+                }
+
+                updateDerivedState();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Navigation away or a newer metadata update superseded this refresh.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error refreshing model metadata: {ex}");
+        }
+    }
+
+    private void cancelAndDisposeMetadataRefreshCts()
+    {
+        var cts = Interlocked.Exchange(ref _metadataRefreshCts, null);
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     [RelayCommand]
@@ -1383,7 +1474,9 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     {
         var profile = GenerationProfile.GetDefault(SelectedModelType);
         SelectedModelTypeDisplayText = ModelTypeHelper.GetDisplayName(SelectedModelType);
-        IsModelTypeUnverified = Model != null && !_isModelTypeUserOverride && resolveDetectedModelType(Model) == null;
+        var detectedType = resolveDetectedModelType(Model);
+        IsModelTypeUnverified = Model != null && !_isModelTypeUserOverride &&
+            (detectedType == null || detectedType.Value != SelectedModelType);
         StepsPlaceholder = profile.DefaultSteps.ToString(CultureInfo.InvariantCulture);
         CfgScalePlaceholder = profile.DefaultCfg.ToString(CultureInfo.InvariantCulture);
         DistilledCfgScalePlaceholder = profile.DefaultDistilledCfg?.ToString(CultureInfo.InvariantCulture);

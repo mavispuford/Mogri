@@ -345,6 +345,8 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             var newTextEncoders = new List<string>(parsedResources.TextEncoders);
             var newUpscalerModels = new List<string>(parsedResources.UpscalerModels);
 
+            var preparedModelPrefetch = prepareModelMetadataPrefetch(newModels, newModelSources);
+
             lock (_resourcesSync)
             {
                 _models = newModels;
@@ -358,7 +360,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             }
 
             scheduleLoraMetadataPrefetch(new List<string>(parsedResources.LoraNames));
-            scheduleModelMetadataPrefetch(newModels, newModelSources);
+            launchPreparedModelMetadataPrefetch(preparedModelPrefetch);
         }
         catch (Exception ex)
         {
@@ -760,6 +762,11 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
                     Progress = nextBatchProgress
                 };
             }
+        }
+
+        if (cancellationToken.IsCancellationRequested && allImageBytes.Count == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
         if (!isInterrupted || allImageBytes.Count > 0)
@@ -1206,7 +1213,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             Console.WriteLine($"Image download failed for {outputImage.Filename}: {response.ReasonPhrase}");
             return null;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Debug.WriteLine($"Failed to download image: {outputImage.Filename}, {ex.Message}");
             Console.WriteLine($"Failed to download image: {outputImage.Filename}, {ex.Message}");
@@ -1689,7 +1696,16 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         cancelCtsSafely(previousCts);
     }
 
-    private void scheduleModelMetadataPrefetch(
+    private (
+        List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)> UncachedModels,
+        Dictionary<string, ModelType?>? PrunedCacheSnapshot,
+        CancellationTokenSource? PreviousCts,
+        CancellationTokenSource? NewCts,
+        CancellationToken SnapshotToken,
+        HttpClient? HttpClient,
+        string? ServerUrl,
+        int SnapshotVersion,
+        bool CachePruned) prepareModelMetadataPrefetch(
         List<IModelViewModel> discoveredModels,
         Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)> modelSources)
     {
@@ -1761,15 +1777,37 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             }
         }
 
-        cancelCtsSafely(previousCts);
+        return (uncachedModels, prunedCacheSnapshot, previousCts, newCts, snapshotToken, httpClient, serverUrl, snapshotVersion, cachePruned);
+    }
 
-        if (newCts != null && httpClient != null)
+    private void launchPreparedModelMetadataPrefetch(
+        (
+            List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)> UncachedModels,
+            Dictionary<string, ModelType?>? PrunedCacheSnapshot,
+            CancellationTokenSource? PreviousCts,
+            CancellationTokenSource? NewCts,
+            CancellationToken SnapshotToken,
+            HttpClient? HttpClient,
+            string? ServerUrl,
+            int SnapshotVersion,
+            bool CachePruned) plan)
+    {
+        cancelCtsSafely(plan.PreviousCts);
+
+        if (plan.NewCts != null && plan.HttpClient != null)
         {
-            _ = prefetchModelMetadataAsync(httpClient, serverUrl, uncachedModels, snapshotVersion, cachePruned, newCts, snapshotToken);
+            _ = prefetchModelMetadataAsync(
+                plan.HttpClient,
+                plan.ServerUrl,
+                plan.UncachedModels,
+                plan.SnapshotVersion,
+                plan.CachePruned,
+                plan.NewCts,
+                plan.SnapshotToken);
         }
-        else if (prunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(serverUrl))
+        else if (plan.PrunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(plan.ServerUrl))
         {
-            _ = saveModelMetadataCacheSafelyAsync(serverUrl, prunedCacheSnapshot);
+            _ = saveModelMetadataCacheSafelyAsync(plan.ServerUrl, plan.PrunedCacheSnapshot);
         }
     }
 
@@ -2050,19 +2088,27 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             return Task.FromResult<IModelViewModel?>(null);
         }
 
+        IModelViewModel? selectedModel = null;
         var selectedModelKey = _preferences.Get(GetSelectedModelPreferenceKey(), string.Empty);
         if (!string.IsNullOrWhiteSpace(selectedModelKey))
         {
-            var selectedModel = models.FirstOrDefault(m => m.Key == selectedModelKey);
-            if (selectedModel != null)
-            {
-                return Task.FromResult<IModelViewModel?>(selectedModel);
-            }
+            selectedModel = models.FirstOrDefault(m => string.Equals(m.Key, selectedModelKey, StringComparison.OrdinalIgnoreCase));
         }
 
         // Comfy backends do not expose an active server-side model selection endpoint.
         // Fall back to first known model when no persisted local selection exists.
-        return Task.FromResult(models.FirstOrDefault());
+        selectedModel ??= models.FirstOrDefault();
+        if (selectedModel == null)
+        {
+            return Task.FromResult<IModelViewModel?>(null);
+        }
+
+        return Task.FromResult<IModelViewModel?>(new ModelViewModel
+        {
+            DisplayName = selectedModel.DisplayName,
+            Key = selectedModel.Key,
+            DetectedModelType = selectedModel.DetectedModelType
+        });
     }
 
     public async Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default)
@@ -2099,6 +2145,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
 
         HttpClient? httpClient;
         string? serverUrl;
+        int snapshotVersion;
         bool isCheckpoint;
         bool isDiffusionModel;
 
@@ -2121,6 +2168,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
                 isDiffusionModel = true;
             }
 
+            snapshotVersion = _modelSnapshotVersion;
             httpClient = _httpClient;
             serverUrl = _cachedModelServerUrl ?? _baseUrl;
         }
@@ -2133,29 +2181,39 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
                 if (outcome.HasResolved)
                 {
                     Dictionary<string, ModelType?>? snapshotToPersist = null;
+                    bool snapshotStillCurrent;
                     lock (_modelMetadataSync)
                     {
-                        _cachedModelTypes[model.Key] = outcome.ModelType;
-                        if (!string.IsNullOrWhiteSpace(serverUrl))
+                        snapshotStillCurrent = snapshotVersion == _modelSnapshotVersion &&
+                            string.Equals(serverUrl, _cachedModelServerUrl ?? _baseUrl, StringComparison.OrdinalIgnoreCase);
+
+                        if (snapshotStillCurrent)
                         {
-                            snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                            _cachedModelTypes[model.Key] = outcome.ModelType;
+                            if (!string.IsNullOrWhiteSpace(serverUrl))
+                            {
+                                snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                            }
                         }
                     }
 
-                    lock (_resourcesSync)
+                    if (snapshotStillCurrent)
                     {
-                        var existing = _models.FirstOrDefault(m => string.Equals(m.Key, model.Key, StringComparison.OrdinalIgnoreCase));
-                        if (existing != null)
+                        lock (_resourcesSync)
                         {
-                            existing.DetectedModelType = outcome.ModelType;
+                            var existing = _models.FirstOrDefault(m => string.Equals(m.Key, model.Key, StringComparison.OrdinalIgnoreCase));
+                            if (existing != null)
+                            {
+                                existing.DetectedModelType = outcome.ModelType;
+                            }
                         }
-                    }
 
-                    model.DetectedModelType = outcome.ModelType;
+                        model.DetectedModelType = outcome.ModelType;
 
-                    if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
-                    {
-                        _ = saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                        if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            _ = saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                        }
                     }
 
                     return outcome.ModelType;

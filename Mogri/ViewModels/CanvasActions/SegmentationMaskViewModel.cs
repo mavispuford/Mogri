@@ -12,6 +12,7 @@ namespace Mogri.ViewModels;
 /// </summary>
 public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBitmapMaskAction
 {
+    private readonly object _renderLock = new();
     private SKImage? _cachedImage;
 
     [ObservableProperty]
@@ -22,9 +23,12 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
     {
         if (!ReferenceEquals(oldValue, newValue))
         {
-            _cachedImage?.Dispose();
-            _cachedImage = null;
-            oldValue?.Dispose();
+            lock (_renderLock)
+            {
+                _cachedImage?.Dispose();
+                _cachedImage = null;
+                oldValue?.Dispose();
+            }
         }
     }
 
@@ -44,61 +48,70 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
 
     public override void Execute(SKCanvas canvas, SKImageInfo imageInfo, bool isSaving)
     {
-        if (Bitmap == null)
+        lock (_renderLock)
         {
-            return;
-        }
-
-        var image = _cachedImage ??= SKImage.FromBitmap(Bitmap);
-        if (image == null)
-        {
-            return;
-        }
-
-        var useHatchShader = !isSaving && Alpha <= 0.1f && _bitmapShader != null;
-        var useNoiseShader = !useHatchShader && Noise > 0 && _noiseShader != null;
-        var sampling = new SKSamplingOptions(SKFilterMode.Linear);
-
-        if (!useHatchShader && !useNoiseShader)
-        {
-            // Avoid SaveLayer when applying a solid tint.
-            using var colorFilter = SKColorFilter.CreateBlendMode(Color.ToSKColor().WithAlpha((byte)(Alpha * 255)), SKBlendMode.SrcIn);
-            using var tintPaint = new SKPaint
+            if (Bitmap == null)
             {
-                ColorFilter = colorFilter
-            };
-            canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, sampling, tintPaint);
-            return;
+                return;
+            }
+
+            var image = _cachedImage ??= SKImage.FromBitmap(Bitmap);
+            if (image == null)
+            {
+                return;
+            }
+
+            var useHatchShader = !isSaving && Alpha <= 0.1f && _bitmapShader != null;
+            var useNoiseShader = !useHatchShader && Noise > 0 && _noiseShader != null;
+            var sampling = new SKSamplingOptions(SKFilterMode.Linear);
+
+            if (!useHatchShader && !useNoiseShader)
+            {
+                // Avoid SaveLayer when applying a solid tint.
+                using var colorFilter = SKColorFilter.CreateBlendMode(Color.ToSKColor().WithAlpha((byte)(Alpha * 255)), SKBlendMode.SrcIn);
+                using var tintPaint = new SKPaint
+                {
+                    ColorFilter = colorFilter
+                };
+                canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, sampling, tintPaint);
+                return;
+            }
+
+            using var paint = new SKPaint();
+            canvas.SaveLayer(paint);
+
+            // Draw to fill the full target area (which should be the Image Bounds provided by the caller)
+            // Use Linear sampling to smooth the mask edges if scaling is involved
+            canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, sampling, paint);
+
+            paint.BlendMode = SKBlendMode.SrcIn;
+
+            // Use hatch pattern for low alpha visibility (Visual only, NOT when saving)
+            if (useHatchShader)
+            {
+                paint.Shader = _bitmapShader;
+                paint.Color = SKColors.White;
+            }
+            else
+            {
+                paint.Shader = _noiseShader;
+                paint.Color = SKColors.White.WithAlpha((byte)(Alpha * 255));
+            }
+
+            canvas.DrawPaint(paint);
+
+            canvas.Restore();
         }
-
-        using var paint = new SKPaint();
-        canvas.SaveLayer(paint);
-
-        // Draw to fill the full target area (which should be the Image Bounds provided by the caller)
-        // Use Linear sampling to smooth the mask edges if scaling is involved
-        canvas.DrawImage(image, Bitmap.Info.Rect, imageInfo.Rect, sampling, paint);
-
-        paint.BlendMode = SKBlendMode.SrcIn;
-
-        // Use hatch pattern for low alpha visibility (Visual only, NOT when saving)
-        if (useHatchShader)
-        {
-            paint.Shader = _bitmapShader;
-            paint.Color = SKColors.White;
-        }
-        else
-        {
-            paint.Shader = _noiseShader;
-            paint.Color = SKColors.White.WithAlpha((byte)(Alpha * 255));
-        }
-
-        canvas.DrawPaint(paint);
-
-        canvas.Restore();
     }
 
     public override CanvasActionViewModel Clone()
     {
+        SKBitmap? clonedBitmap;
+        lock (_renderLock)
+        {
+            clonedBitmap = Bitmap?.Copy();
+        }
+
         return new SegmentationMaskViewModel
         {
             CanvasActionType = CanvasActionType,
@@ -106,7 +119,7 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
             Color = Color,
             Alpha = Alpha,
             Noise = Noise,
-            Bitmap = Bitmap?.Copy()
+            Bitmap = clonedBitmap
         };
     }
 
@@ -114,9 +127,12 @@ public partial class SegmentationMaskViewModel : PaintActionViewModel, ICanvasBi
     {
         if (disposing)
         {
-            _cachedImage?.Dispose();
-            _cachedImage = null;
-            Bitmap = null;
+            lock (_renderLock)
+            {
+                _cachedImage?.Dispose();
+                _cachedImage = null;
+                Bitmap = null;
+            }
         }
 
         base.Dispose(disposing);

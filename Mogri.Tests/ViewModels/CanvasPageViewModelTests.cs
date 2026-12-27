@@ -880,6 +880,42 @@ public class CanvasPageViewModelTests
         ctx.PopupService.Verify(p => p.DisplayAlertAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 
+    [Fact]
+    public async Task MaskAndSegmentationActions_ConcurrentExecute_CompletesWithoutException()
+    {
+        // Arrange
+        using var maskLine = new MaskLineViewModel
+        {
+            Alpha = 1f,
+            BrushSize = 4f,
+            Color = Colors.White,
+            MaskEffect = MaskEffect.Paint,
+            Path = [new SKPoint(0, 0), new SKPoint(10, 10), new SKPoint(20, 5), new SKPoint(30, 15)]
+        };
+        using var segMask = new SegmentationMaskViewModel
+        {
+            Alpha = 0.8f,
+            Color = Colors.Red,
+            Bitmap = CreateBitmap(SKColors.White)
+        };
+        var info = new SKImageInfo(32, 32, SKColorType.Rgba8888, SKAlphaType.Premul);
+
+        // Act
+        var tasks = Enumerable.Range(0, 8)
+            .Select(_ => Task.Run(() =>
+            {
+                using var surface = SKSurface.Create(info);
+                maskLine.Execute(surface.Canvas, info, isSaving: false);
+                segMask.Execute(surface.Canvas, info, isSaving: true);
+            }))
+            .ToArray();
+
+        var exception = await Record.ExceptionAsync(() => Task.WhenAll(tasks));
+
+        // Assert
+        Assert.Null(exception);
+    }
+
     private sealed class TestContext(
         CanvasPageViewModel viewModel,
         Mock<ICanvasSegmentationCoordinator> segmentationCoordinator,
@@ -907,6 +943,8 @@ public class CanvasPageViewModelTests
                 (action as IDisposable)?.Dispose();
             }
 
+            ViewModel.SegmentationBitmap?.Dispose();
+            ViewModel.SegmentationBitmap = null;
             ViewModel.SourceBitmap?.Dispose();
             ViewModel.SourceBitmap = null;
         }

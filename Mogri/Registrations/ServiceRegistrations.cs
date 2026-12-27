@@ -22,6 +22,7 @@ public static class ServiceRegistrations
         {
             client.Timeout = TimeSpan.FromSeconds(60);
         })
+        .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
         .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(20),
@@ -55,14 +56,14 @@ public static class ServiceRegistrations
         builder.Services.AddSingleton<IBackendRegistry, BackendRegistry>();
         builder.Services.AddSingleton<IAnimationService, AnimationService>();
         builder.Services.AddSingleton<INavigationService, NavigationService>();
-                builder.Services.AddTransient<IMainThreadService>(provider =>
-                {
-                        var dispatcher = provider.GetService<IDispatcher>()
-                                ?? Shell.Current?.Dispatcher
-                                ?? throw new InvalidOperationException("No UI dispatcher is available.");
+        builder.Services.AddTransient<IMainThreadService>(provider =>
+        {
+            var dispatcher = provider.GetService<IDispatcher>()
+                ?? Shell.Current?.Dispatcher
+                ?? throw new InvalidOperationException("No UI dispatcher is available.");
 
-                        return new MainThreadService(dispatcher);
-                });
+            return new MainThreadService(dispatcher);
+        });
         builder.Services.AddSingleton<IToastService, ToastService>();
         builder.Services.AddSingleton<IHapticsService, HapticsService>();
         builder.Services.AddSingleton<IPopupService, PopupService>();

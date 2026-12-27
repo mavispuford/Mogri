@@ -105,6 +105,36 @@ public class ColorPaletteHelperTests
     }
 
     [Fact]
+    public void ExtractPalette_PremultipliedSemiTransparentBitmap_UnpremultipliesRgb()
+    {
+        // Arrange: SKBitmap.Erase takes straight SKColor and stores premultiplied bytes in Premul bitmaps
+        using var bitmap = new SKBitmap(new SKImageInfo(4, 4, SKColorType.Rgba8888, SKAlphaType.Premul));
+        bitmap.Erase(new SKColor(200, 100, 50, 128));
+
+        // Act
+        var palette = ColorPaletteHelper.ExtractPalette(bitmap);
+
+        // Assert
+        var onlyColor = Assert.Single(palette);
+        Assert.InRange(onlyColor.Red, 196, 204);
+        Assert.InRange(onlyColor.Green, 96, 104);
+        Assert.InRange(onlyColor.Blue, 46, 54);
+    }
+
+    [Fact]
+    public void ExtractPalette_UnallocatedBitmap_ReturnsEmptyWithoutThrowing()
+    {
+        // Arrange
+        using var bitmap = new SKBitmap();
+
+        // Act
+        var palette = ColorPaletteHelper.ExtractPalette(bitmap);
+
+        // Assert
+        Assert.Empty(palette);
+    }
+
+    [Fact]
     public void ExtractPalette_Bgra8888Bitmap_PreservesExactChannelOrder()
     {
         // Arrange

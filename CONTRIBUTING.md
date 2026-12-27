@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download) with MAUI workload (`dotnet workload install maui`)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download) with MAUI workload (`dotnet workload install maui`)
 - [Git LFS](https://git-lfs.github.com/) — required to fetch the ONNX model files bundled with the app
 
 After cloning, run:
@@ -20,7 +20,7 @@ See [Docs/Architecture.md](Docs/Architecture.md) for a full breakdown of the MVV
 
 Follow the patterns in [Docs/Architecture.md](Docs/Architecture.md#naming). The short version:
 
-- **Interface-first**: all Services and ViewModels are exposed via interfaces
+- **Interface-first**: all Services, Coordinators, and ViewModels are exposed via interfaces
 - **No business logic in ViewModels**, no view logic in Services
 - Naming: `IPascalCase` interfaces, `_camelCase` private fields, `Async` suffix on all async methods
 - One file per class/interface/enum

@@ -23,11 +23,11 @@ This .NET MAUI application follows the MVVM pattern. It consists mainly of these
 - This is the glue that ties the views to the business logic, coordinating calls between the view, leaf services, and any orchestration-heavy coordinators
 - The aim is not to contain business logic, but to bind Commands and other properties to the view, and to call the `Services` that actually perform the business logic
 - The View Model is also supposed to handle `Exceptions` thrown from the `Services`, and display them in a user friendly way
-- For example, the user taps a `Save` button, which executes a `SaveCommand`, which calls a `Save()` medthod on the `View Model`, which calls a `SaveAsync()` method on some `Service`.  The `Service` either succeeds (and returns relevant data to the `ViewModel` class) or throws an exception, which the `View Model` handles in some way (calling a service to display an alert to the user, show/hide a loading spinner, etc.)
+- For example, the user taps a `Save` button, which executes a `SaveCommand`, which calls a `Save()` method on the `View Model`, which calls a `SaveAsync()` method on some `Service`.  The `Service` either succeeds (and returns relevant data to the `ViewModel` class) or throws an exception, which the `View Model` handles in some way (calling a service to display an alert to the user, show/hide a loading spinner, etc.)
 - All ViewModels inherit from `BaseViewModel` and `ObservableObject`, leveraging CommunityToolkit source generators (e.g., `[ObservableProperty]`, `[RelayCommand]`) to reduce boilerplate. More specific view models extend other classes as a base. For example,
   - Page view models always extend `PageViewModel`
   - Popup view models always extend `PopupBaseViewModel`
-- `View Models` may depend on approved framework adapter services such as `IPopupService`, `INavigationService`, `IToastService`, `IHapticsService`, `IAnimationService`, and `IMainThreadService`, but multi-step orchestration should move to `Coordinators`
+- `View Models` may depend on approved framework adapter services such as `IPopupService`, `INavigationService`, `IToastService`, `IHapticsService`, `IAnimationService`, `IMainThreadService`, `IClipboardService`, and `IPermissionsService`, but multi-step orchestration should move to `Coordinators`
 - When a flow needs to sequence multiple services, manage workflow state or cancellation, or mix business work with loading/navigation/toast feedback, move that flow into a `Coordinator`
 - `ViewModel` classes should never contain view/business logic
 
@@ -55,7 +55,7 @@ This .NET MAUI application follows the MVVM pattern. It consists mainly of these
 - MAUI Essentials interfaces (`IPreferences`, `ISecureStorage`, `IDeviceDisplay`, and `IAppInfo`) are registered directly in `ServiceRegistrations.cs` so non-view layers avoid static `.Default` / `.Current` calls without redundant wrapper services
 - `ViewModels` and `Coordinators` may depend on these adapters
 - Regular leaf `Services` should generally not depend on them. If a platform boundary still requires one, document that exception explicitly
-- Adapter implementations are the approved home for direct `Shell.Current`, `Toast.Make`, `HapticFeedback`, `MainThread`, `Dispatcher`, page animation APIs, `CommunityToolkit.Maui` Popup v2, and similar framework calls
+- Adapter implementations are the approved home for direct `Shell.Current`, `Toast.Make`, `HapticFeedback`, `MainThread`, `Dispatcher`, `Clipboard`, `Permissions`, page animation APIs, `CommunityToolkit.Maui` Popup v2, and similar framework calls
 
 ### Clients
 - Located in the `Clients` namespace and folder
@@ -69,11 +69,11 @@ This .NET MAUI application follows the MVVM pattern. It consists mainly of these
 - In most cases, code that lives in helper classes could probably live in a service instead
 
 ### Registrations
-- The `Registrations` folder contains registration classes for Popups, Services, View Models, and Views
+- The `Registrations` folder contains registration classes for Coordinators (`CoordinatorRegistrations.cs`), Popups, Services, View Models, and Views
 - The registrations tie the `Interfaces` to their `Implementations`
 - The application currently uses Microsoft's dependency container
-- Registrations are implemented as extension methods on `MauiAppBuilder` (e.g., `.RegisterServices()`) to keep `MauiProgram.cs` clean and organized.
-- Keep coordinator registrations in a separate extension so workflow registrations stay distinct from leaf service registrations
+- Registrations are implemented as extension methods on `MauiAppBuilder` (e.g., `.RegisterServices()`, `.RegisterCoordinators()`) to keep `MauiProgram.cs` clean and organized.
+- Coordinator registrations live in `CoordinatorRegistrations.cs` so workflow registrations stay distinct from leaf service registrations
 
 ### Dependency Injection
 - Classes that require things from the dependency container should inject them in their constructor.
@@ -135,7 +135,7 @@ The following directions are intentionally disallowed unless a documented except
 
 ## Current Exceptions
 
-- `AndroidFileService` and `IosFileService` still use `IPopupService` for permission messaging until a narrower permission adapter exists
+- `IPermissionsService` currently wraps notification permissions (`PostNotifications`); `AndroidFileService` still calls MAUI `Permissions` directly for storage/photos and uses `IPopupService` for gallery save-failure alerts, while `IosFileService` uses `IPopupService` for Photo Library permission-denied alerts
 
 ## Key Frameworks & Libraries
 - **CommunityToolkit.Mvvm**: Heavily used for MVVM implementation (Source Generators for Observables and Commands)
@@ -147,7 +147,7 @@ The following directions are intentionally disallowed unless a documented except
 - The application performs hybrid processing: heavy generation on the server, but segmentation/masking locally
 - Uses `Microsoft.ML.OnnxRuntime` to run models (like SAM - Segment Anything Model) directly on the device
 - Models are loaded from `Resources/Raw` as `.onnx` files
-- Inference sessions should be managed carefully to preserve memory and performance
+- Inference sessions should be managed carefully to preserve memory and performance; `SegmentationService` (EdgeSAM) and `AotGanPatchService` lazy-load on demand and expose `UnloadModel()` to release native memory on page navigation or backgrounding
 
 ## Platform Specifics
 - Platform-specific implementations live in the `Platforms/` folder or within handler mappings in `MauiProgram.cs`
@@ -160,7 +160,8 @@ The following directions are intentionally disallowed unless a documented except
 - `SettingsHelper` provides shared helpers for combining prompt settings and styles
 
 ## Serialization & Release Compatibility
-- Persisted app-owned state should prefer source-generated `System.Text.Json` metadata over default reflection-based serialization.
+- Persisted app-owned state uses source-generated `System.Text.Json` metadata (`MogriJsonSerializerContext`, `LoraMetadataCacheJsonContext`, `ModelMetadataCacheJsonContext`, `PngMetadataJsonSerializerContext`) rather than reflection-based serialization; `Newtonsoft.Json` is not used.
+- LiteDB entities (`HistoryEntity`, `PromptStyleEntity`) are preserved for Release/trimming via explicit `BsonMapper` definitions in `LiteDbMapperFactory` (`[DynamicDependency]`), `[DynamicallyAccessedMembers]` on the entity classes, and `Mogri/Linker.xml` (`<TrimmerRootDescriptor>`).
 - This is especially important for Release builds, where trimming and other Release optimizations can remove metadata that reflection-based serializers expect to discover at runtime.
 - High-risk cases include interface-typed properties or collections, runtime type dispatch, and external framework types such as `SkiaSharp.SKPoint`.
 - Prefer flattened DTOs for persistence formats when possible instead of serializing ViewModel graphs or interface-heavy object graphs directly.
@@ -211,7 +212,7 @@ This project follows **GitHub Flow**:
 This project uses [MemoryToolkit.Maui](https://github.com/AdamEssenmacher/MemoryToolkit.Maui) for automated view lifecycle management:
 - **`TearDownBehavior.Cascade`** (all builds): Applied in `BasePage`. Automatically clears `BindingContext`, disconnects handlers, and compartmentalizes leaks when pages are popped.
 - **`LeakMonitorBehavior.Cascade`** (debug builds only): Applied in `BasePage` under `#if DEBUG`. Detects leaked views at runtime and logs warnings.
-- **`UseLeakDetection()`** (debug builds only): Configured in `MauiProgram.cs`. Shows in-app alerts when leaks are detected.
+- **`UseMemoryToolkit()`** (debug builds only): Configured in `MauiProgram.cs` for runtime leak detection and warnings.
 - For Shell tab pages, TearDownBehavior is naturally suppressed around tab switching, allowing tabs to remain alive without premature teardown.
 
 ### Event Subscriptions
@@ -221,7 +222,7 @@ This project uses [MemoryToolkit.Maui](https://github.com/AdamEssenmacher/Memory
 
 ### IDisposable Resources
 - Services holding unmanaged resources (ONNX sessions, native memory) must implement `IDisposable`
-- Singleton service disposal happens in `App.xaml.cs` via `Window.Destroying`
+- Singleton service disposal happens in `App.xaml.cs` via `Window.Destroying` (`IPatchService`, `ISegmentationService`, `IHistoryService`, `IPromptStyleService`, `ICanvasHistoryService`, and all `IImageGenerationBackend` singletons)
 - `SkiaSharp` objects (`SKBitmap`, `SKImage`, `SKCanvas`, `SKPaint`) must be disposed — use `using` statements
 
 ### Timers
@@ -236,11 +237,11 @@ This project uses [MemoryToolkit.Maui](https://github.com/AdamEssenmacher/Memory
 The canvas feature is one of the largest and most change-prone parts of the app, so both the page and its view model are split into partial classes by concern.
 
 ### CanvasPage
-- `Views/CanvasPage.xaml.cs`: root partial for bindable properties, collection subscriptions, surface invalidation, compiled binding setup, page lifecycle wiring, and layout wiring
-- `Views/CanvasPage.Touch.cs`: non-text touch routing for brush, eraser, magic wand, eyedropper, and bounding-box interactions
-- `Views/CanvasPage.TextInteraction.cs`: text hit-testing, selection state, tap handling, drag, scale, and rotation gestures
-- `Views/CanvasPage.Rendering.cs`: Skia paint callbacks, temporary overlay drawing, and render preparation for save workflows
-- `Views/CanvasPage.Chrome.cs`: action tray animation, slider chrome, timers, haptics, and tool-context button visibility helpers
+- `Views/CanvasPage/CanvasPage.xaml.cs`: root partial for bindable properties, collection subscriptions, surface invalidation, compiled binding setup, page lifecycle wiring, and layout wiring
+- `Views/CanvasPage/CanvasPage.Touch.cs`: non-text touch routing for brush, eraser, magic wand, eyedropper, and bounding-box interactions
+- `Views/CanvasPage/CanvasPage.TextInteraction.cs`: text hit-testing, selection state, tap handling, drag, scale, and rotation gestures (with shared state in `Views/CanvasPage/CanvasPageTextInteractionState.cs`)
+- `Views/CanvasPage/CanvasPage.Rendering.cs`: Skia paint callbacks, temporary overlay drawing, and render preparation for save workflows
+- `Views/CanvasPage/CanvasPage.Chrome.cs`: action tray animation, slider chrome, timers, haptics, and tool-context button visibility helpers
 
 The page still owns only view-specific behavior. Deterministic text rendering and hit-testing live in helpers such as `CanvasTextRenderer` and `CanvasTextHitTester` so the interaction flow can stay readable.
 

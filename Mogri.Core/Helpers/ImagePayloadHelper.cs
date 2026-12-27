@@ -154,6 +154,11 @@ public static class ImagePayloadHelper
         }
 
         var pixels = bitmap.GetPixelSpan();
+        if (pixels.IsEmpty)
+        {
+            return false;
+        }
+
         var width = bitmap.Width;
         var height = bitmap.Height;
         var rowBytes = bitmap.RowBytes;
