@@ -25,6 +25,12 @@ public partial class CanvasPageViewModel
             return;
         }
 
+        if (_pendingBoundingBoxSnip != null
+            && (_pendingBoundingBoxSnip.SourceWidth != value.Width || _pendingBoundingBoxSnip.SourceHeight != value.Height))
+        {
+            _pendingBoundingBoxSnip = null;
+        }
+
         var resolvedSize = BoundingBoxGeometryHelper.ResolveSizeForCanvas(
             value.Width,
             value.Height,
@@ -123,6 +129,7 @@ public partial class CanvasPageViewModel
 
             if (action == newCanvasWithImageOption)
             {
+                _pendingBoundingBoxSnip = null;
                 await _canvasHistoryService.ClearAllAsync();
                 ClearSegmentationMask();
                 await LoadSourceBitmapUsingStream(fileStream, photo.FileName);
@@ -142,6 +149,7 @@ public partial class CanvasPageViewModel
 
                         if (resizedBitmap != null)
                         {
+                            _pendingBoundingBoxSnip = null;
                             replaceSourceBitmap(resizedBitmap);
                             _sourceFileName = null;
 
@@ -157,11 +165,13 @@ public partial class CanvasPageViewModel
             }
             else if (action == scaleImageToBoundingBoxOption)
             {
+                string? snapshotId = null;
+                var committed = false;
                 try
                 {
                     IsBusy = true;
 
-                    var snapshotId = await pushSnapshotAsync("Insert Image", false);
+                    snapshotId = await pushSnapshotAsync("Insert Image", false);
 
                     using var loadedBitmap = LoadBitmapFromStream(fileStream);
 
@@ -176,12 +186,18 @@ public partial class CanvasPageViewModel
                                 insertSnapshotMarker(snapshotId, "Insert Image", false);
                             }
 
+                            committed = true;
                             replaceSourceBitmap(stitchedBitmap);
                         }
                     }
                 }
                 finally
                 {
+                    if (!committed && snapshotId != null)
+                    {
+                        await deleteSnapshotSafelyAsync(snapshotId);
+                    }
+
                     IsBusy = false;
                 }
             }
@@ -198,7 +214,7 @@ public partial class CanvasPageViewModel
 
         try
         {
-            var palette = _imageService.ExtractColorPalette(bitmap, 48);
+            var palette = _imageService.ExtractColorPalette(bitmap, ColorPaletteHelper.DefaultTargetCount);
             if (palette != null)
             {
                 _colorPalette = palette;
@@ -251,6 +267,7 @@ public partial class CanvasPageViewModel
             });
 
             _sourceFileName = fileName;
+            _pendingBoundingBoxSnip = null;
             await clearAllActionsAndHistoryAsync();
 
             var mask = await _fileService.GetMaskFileFromAppDataAsync(_sourceFileName);

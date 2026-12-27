@@ -1,3 +1,4 @@
+using Mogri.Enums;
 using Mogri.Models;
 using Xunit;
 
@@ -15,6 +16,7 @@ public class CheckpointSettingsTests
         var checkpoint = CheckpointSettings.FromPromptSettings(settings);
 
         // Assert
+        Assert.Equal(settings.ModelType, checkpoint.ModelType);
         Assert.Equal(settings.Steps, checkpoint.Steps);
         Assert.Equal(settings.GuidanceScale, checkpoint.GuidanceScale);
         Assert.Equal(settings.DistilledCfgScale, checkpoint.DistilledCfgScale);
@@ -69,6 +71,7 @@ public class CheckpointSettingsTests
         checkpoint.ApplyTo(destination);
 
         // Assert
+        Assert.Equal(checkpoint.ModelType, destination.ModelType);
         Assert.Equal(checkpoint.Steps, destination.Steps);
         Assert.Equal(checkpoint.GuidanceScale, destination.GuidanceScale);
         Assert.Equal(checkpoint.DistilledCfgScale, destination.DistilledCfgScale);
@@ -111,6 +114,7 @@ public class CheckpointSettingsTests
         checkpoint.ApplyTo(destination);
 
         // Assert
+        Assert.Equal(source.ModelType, destination.ModelType);
         Assert.Equal(source.Steps, destination.Steps);
         Assert.Equal(source.GuidanceScale, destination.GuidanceScale);
         Assert.Equal(source.DistilledCfgScale, destination.DistilledCfgScale);
@@ -127,10 +131,29 @@ public class CheckpointSettingsTests
         Assert.Equal(source.EnableTiling, destination.EnableTiling);
     }
 
+    [Fact]
+    public void ApplyTo_NullModelType_PreservesDestinationModelType()
+    {
+        // Arrange
+        var checkpoint = CreateCheckpointSettings();
+        checkpoint.ModelType = null;
+        var destination = new PromptSettings
+        {
+            ModelType = ModelType.Krea2Raw
+        };
+
+        // Act
+        checkpoint.ApplyTo(destination);
+
+        // Assert
+        Assert.Equal(ModelType.Krea2Raw, destination.ModelType);
+    }
+
     private static PromptSettings CreatePromptSettingsForCheckpointMapping()
     {
         return new PromptSettings
         {
+            ModelType = ModelType.Flux,
             Steps = 20,
             GuidanceScale = 8.0,
             DistilledCfgScale = 4.0,
@@ -152,6 +175,7 @@ public class CheckpointSettingsTests
     {
         return new CheckpointSettings
         {
+            ModelType = ModelType.ZImageTurbo,
             Steps = 21,
             GuidanceScale = 7.2,
             DistilledCfgScale = 3.6,

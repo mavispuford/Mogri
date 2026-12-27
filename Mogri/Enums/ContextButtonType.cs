@@ -7,7 +7,6 @@ public enum ContextButtonType
     ColorPicker,
     BoundingBoxSize,
     AddRemove,
-    ResetZoom,
     Noise,
     MaskPadding,
     EdgeBlend

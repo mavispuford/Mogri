@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiteDB;
 using Microsoft.Extensions.DependencyInjection;
+using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
@@ -18,6 +19,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
     private readonly IServiceProvider _serviceProvider;
     private List<IPromptStyleViewModel> _allPromptStyles = new();
     private PromptSettings? _settings;
+    private bool _hasInitializedSelection;
 
     [ObservableProperty]
     public partial string FilterText { get; set; } = string.Empty;
@@ -51,7 +53,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to load prompt styles: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load prompt styles. Please try again.");
         }
     }
 
@@ -63,7 +65,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .ToHashSet(StringComparer.Ordinal);
 
-        if (selectedStyleNames.Count == 0 && _settings?.PromptStyles?.Any() == true)
+        if (!_hasInitializedSelection && _settings?.PromptStyles?.Any() == true)
         {
             selectedStyleNames = _settings.PromptStyles
                 .Select(ps => ps.Name)
@@ -73,12 +75,13 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
 
         var entities = await _promptStyleService.GetAllAsync();
         _allPromptStyles = entities.Select(mapEntityToPromptStyleViewModel).ToList();
+        _hasInitializedSelection = true;
 
-        AvailablePromptStyles = _allPromptStyles.ToList();
+        applyFilter(FilterText);
 
         if (selectedStyleNames.Count > 0)
         {
-            var matchingStyles = AvailablePromptStyles.Where(style => selectedStyleNames.Contains(style.Name));
+            var matchingStyles = _allPromptStyles.Where(style => selectedStyleNames.Contains(style.Name));
             SelectedPromptStyles = new ObservableCollection<object>(matchingStyles);
         }
         else
@@ -123,6 +126,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
             promptSettingsParam is PromptSettings promptSettings)
         {
             _settings = promptSettings;
+            _hasInitializedSelection = false;
         }
         else
         {
@@ -143,33 +147,17 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
     {
         try
         {
-            var styleName = await _popupService.DisplayPromptAsync("Create Prompt Style", "Enter a name for this prompt style:");
+            var promptStyle = _serviceProvider.GetRequiredService<IPromptStyleViewModel>();
+            promptStyle.EntityId = null;
+            promptStyle.Name = string.Empty;
+            promptStyle.Prompt = string.Empty;
+            promptStyle.NegativePrompt = string.Empty;
 
-            if (string.IsNullOrWhiteSpace(styleName))
-            {
-                return;
-            }
-
-            var entity = new PromptStyleEntity
-            {
-                Name = styleName.Trim(),
-                Prompt = string.Empty,
-                NegativePrompt = string.Empty
-            };
-
-            await _promptStyleService.SaveAsync(entity);
-
-            var promptStyle = mapEntityToPromptStyleViewModel(entity);
-            var wasSaved = await showPromptStyleEditPopup(promptStyle);
-
-            if (!wasSaved)
-            {
-                await loadPromptStyles();
-            }
+            await showPromptStyleEditPopup(promptStyle);
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to create prompt style: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to create prompt style. Please try again.");
         }
     }
 
@@ -218,7 +206,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to delete prompt style: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to delete prompt style. Please try again.");
         }
     }
 
@@ -260,6 +248,11 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
 
     partial void OnFilterTextChanged(string value)
     {
+        applyFilter(value);
+    }
+
+    private void applyFilter(string? value)
+    {
         if (string.IsNullOrWhiteSpace(value))
         {
             AvailablePromptStyles = _allPromptStyles.ToList();
@@ -280,12 +273,19 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
             return;
         }
 
-        await showPromptStyleEditPopup(promptStyleViewModel);
+        try
+        {
+            await showPromptStyleEditPopup(promptStyleViewModel);
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to edit prompt style. Please try again.");
+        }
     }
 
     public override bool OnBackButtonPressed()
     {
-        ConfirmCommand.Execute(null);
+        CancelCommand.Execute(null);
 
         return true;
     }

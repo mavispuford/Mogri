@@ -24,9 +24,10 @@ public class CanvasWorkflowCoordinatorTests
 
         fileService
             .Setup(service => service.WriteImageFileToExternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>(), false))
-            .Returns<string, Stream, bool>(async (_, stream, _) =>
+            .Returns<string, Stream, bool>(async (name, stream, _) =>
             {
                 await stream.CopyToAsync(capturedStream);
+                return name;
             });
 
         var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
@@ -346,6 +347,114 @@ public class CanvasWorkflowCoordinatorTests
         segmentationService.Verify(service => service.UnloadModel(), Times.Once);
         patchService.Verify(service => service.UnloadModel(), Times.Once);
         actionBitmapService.Verify(service => service.CreatePatchMask(It.IsAny<IEnumerable<ICanvasRenderAction>>(), 2, 2, true), Times.Once);
+    }
+
+    [Fact]
+    public async Task SaveImageAsync_WithIncludePaintAndMasksTrue_CompositesMaskOntoSavedBitmap()
+    {
+        // Arrange
+        var actionBitmapService = new Mock<ICanvasActionBitmapService>();
+        var bitmapService = new Mock<ICanvasBitmapService>();
+        var fileService = new Mock<IFileService>();
+        var patchService = new Mock<IPatchService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var sourceBitmap = CreateBitmap(SKColors.White);
+        using var compositedBitmap = CreateBitmap(SKColors.Purple);
+        using var capturedStream = new MemoryStream();
+        var actions = new ICanvasRenderAction[] { Mock.Of<ICanvasRenderAction>() };
+
+        actionBitmapService
+            .Setup(service => service.CreateRenderedLayer(actions, 2, 2))
+            .Returns(CreateMaskBitmap());
+        bitmapService
+            .Setup(service => service.CreateMaskedBitmap(sourceBitmap, It.IsAny<SKBitmap>()))
+            .Returns(compositedBitmap.Copy());
+        fileService
+            .Setup(service => service.WriteImageFileToExternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>(), false))
+            .Returns<string, Stream, bool>(async (name, stream, _) =>
+            {
+                await stream.CopyToAsync(capturedStream);
+                return name;
+            });
+
+        var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
+
+        // Act
+        await coordinator.SaveImageAsync(sourceBitmap, actions, includePaintAndMasks: true);
+
+        // Assert
+        capturedStream.Position = 0;
+        using var savedBitmap = SKBitmap.Decode(capturedStream);
+        Assert.Equal(SKColors.Purple, savedBitmap.GetPixel(0, 0));
+        bitmapService.Verify(service => service.CreateMaskedBitmap(sourceBitmap, It.IsAny<SKBitmap>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateCropNavigationAsync_SetsIsBoundingBoxSnipTrue()
+    {
+        // Arrange
+        var actionBitmapService = new Mock<ICanvasActionBitmapService>();
+        var bitmapService = new Mock<ICanvasBitmapService>();
+        var fileService = new Mock<IFileService>();
+        var patchService = new Mock<IPatchService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var sourceBitmap = CreateBitmap(SKColors.White);
+
+        actionBitmapService
+            .Setup(service => service.CreateRenderedLayer(It.IsAny<IEnumerable<ICanvasRenderAction>>(), 2, 2))
+            .Returns(CreateMaskBitmap());
+        bitmapService
+            .Setup(service => service.GetCroppedBitmap(It.IsAny<SKBitmap>(), It.IsAny<SKRect>(), 1d, 512f))
+            .Returns(CreateBitmap(SKColors.Green));
+
+        var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
+
+        // Act
+        var result = await coordinator.CreateCropNavigationAsync(new CanvasCropWorkflowRequest
+        {
+            SourceBitmap = sourceBitmap,
+            CanvasActions = Array.Empty<ICanvasRenderAction>(),
+            CanvasUseMode = CanvasUseMode.ImageOnly,
+            HasMaskActions = false,
+            BoundingBox = new SKRect(0, 0, 2, 2),
+            BoundingBoxScale = 1d,
+            BoundingBoxSize = 512f
+        });
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.True(Assert.IsType<bool>(result!.Parameters[NavigationParams.IsBoundingBoxSnip]));
+    }
+
+    [Fact]
+    public async Task CreateImageToImageNavigationAsync_SetsIsBoundingBoxSnipFalse()
+    {
+        // Arrange
+        var actionBitmapService = new Mock<ICanvasActionBitmapService>();
+        var bitmapService = new Mock<ICanvasBitmapService>();
+        var fileService = new Mock<IFileService>();
+        var patchService = new Mock<IPatchService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var sourceBitmap = CreateBitmap(SKColors.White);
+
+        actionBitmapService
+            .Setup(service => service.CreateRenderedLayer(It.IsAny<IEnumerable<ICanvasRenderAction>>(), 2, 2))
+            .Returns(CreateMaskBitmap());
+
+        var coordinator = CreateCoordinator(actionBitmapService, bitmapService, fileService, patchService, segmentationService);
+
+        // Act
+        var result = await coordinator.CreateImageToImageNavigationAsync(new CanvasWorkflowRequest
+        {
+            SourceBitmap = sourceBitmap,
+            CanvasActions = Array.Empty<ICanvasRenderAction>(),
+            CanvasUseMode = CanvasUseMode.ImageOnly,
+            HasMaskActions = false
+        });
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.False(Assert.IsType<bool>(result!.Parameters[NavigationParams.IsBoundingBoxSnip]));
     }
 
     private static CanvasWorkflowCoordinator CreateCoordinator(

@@ -1,5 +1,3 @@
-using ColorMine.ColorSpaces.Comparisons;
-using ColorMine.ColorSpaces;
 using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using SkiaSharp;
@@ -230,33 +228,7 @@ public class ImageService : IImageService
         return null;
     }
 
-    private List<Rgb> filterColors(List<Rgb> sourceList, double minDeltaE, IColorSpaceComparison colorSpaceComparison)
-    {
-        var result = new List<Rgb>();
-
-        foreach (var rgb in sourceList)
-        {
-            bool isDistinct = true;
-
-            foreach (var existingRgb in result)
-            {
-                if (rgb.Compare(existingRgb, colorSpaceComparison) < minDeltaE)
-                {
-                    isDistinct = false;
-                    break;
-                }
-            }
-
-            if (isDistinct)
-            {
-                result.Add(rgb);
-            }
-        }
-
-        return result;
-    }
-
-    public List<Color>? ExtractColorPalette(SKBitmap? bitmap, int targetNumber = 30)
+    public List<Color>? ExtractColorPalette(SKBitmap? bitmap, int targetNumber = ColorPaletteHelper.DefaultTargetCount)
     {
         if (bitmap == null)
         {
@@ -276,70 +248,7 @@ public class ImageService : IImageService
             ? smallBitmap
             : null;
 
-        var width = smallBitmap.Width;
-        var height = smallBitmap.Height;
-
-        var allColors = new HashSet<Rgb>();
-
-        for (int row = 0; row < height; row++)
-        {
-            for (int col = 0; col < width; col++)
-            {
-                var color = smallBitmap.GetPixel(col, row);
-                allColors.Add(new Rgb
-                {
-                    R = color.Red,
-                    G = color.Green,
-                    B = color.Blue
-                });
-            }
-        }
-
-        var colorSpaceComparison = new Cie1976Comparison();
-        double minDeltaE = 10;
-
-        var distinctRgbList = allColors.ToList();
-
-        do
-        {
-            // Filter to distinct colors using an increasing Delta E each step
-            distinctRgbList = filterColors(distinctRgbList, minDeltaE++, colorSpaceComparison);
-        } while (distinctRgbList.Count > targetNumber);
-
-        distinctRgbList.Sort((firstColor, secondColor) =>
-        {
-            var step1 = ClusteredHueLumValueStep(firstColor, 8);
-            var step2 = ClusteredHueLumValueStep(secondColor, 8);
-
-            if (step1.h2 != step2.h2)
-            {
-                return step1.h2.CompareTo(step2.h2);
-            }
-            else if (step1.lum != step2.lum)
-            {
-                return step1.lum.CompareTo(step2.lum);
-            }
-            else
-            {
-                return step1.v2.CompareTo(step2.v2);
-            }
-        });
-
-        var distinctColors = distinctRgbList.Select(rgb => new Color((byte)rgb.R, (byte)rgb.G, (byte)rgb.B));
-
-        return distinctColors.ToList();
-    }
-
-    private static (int h2, double lum, int v2) ClusteredHueLumValueStep(Rgb color, int repetitions = 1)
-    {
-        var hsv = color.To<Hsv>();
-        var hsl = hsv.To<Hsl>();
-        var lum = hsl.L;
-
-        int h2 = (int)(hsv.H * repetitions);
-        int lum2 = (int)(lum * repetitions);
-        int v2 = (int)(hsv.V * repetitions);
-
-        return (h2, lum2, v2);
+        var palette = ColorPaletteHelper.ExtractPalette(smallBitmap, targetNumber);
+        return palette.Select(color => new Color(color.Red, color.Green, color.Blue)).ToList();
     }
 }

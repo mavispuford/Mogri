@@ -30,4 +30,6 @@ public interface IResultItemViewModel : IBaseViewModel
     bool IsLoading { get; set; }
 
     bool Failed { get; set; }
+
+    bool IsFromCanvasSnip { get; set; }
 }

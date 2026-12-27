@@ -41,15 +41,81 @@ public partial class PillControl : ContentView
         set => SetValue(CommandParameterProperty, value);
     }
 
+    private CancellationTokenSource? _animateCts;
+
     public PillControl()
     {
         InitializeComponent();
 
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(300);
+        Loaded += onLoaded;
+        Unloaded += onUnloaded;
+    }
 
-            await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
-        });
+    private async void onLoaded(object? sender, EventArgs e)
+    {
+        if (Scale >= 1)
+        {
+            return;
+        }
+
+        cancelAndDisposeAnimateCts();
+        var cts = new CancellationTokenSource();
+        _animateCts = cts;
+        var token = cts.Token;
+
+        try
+        {
+            await Task.Delay(300, token);
+
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                if (!token.IsCancellationRequested && Handler != null)
+                {
+                    try
+                    {
+                        await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
+                    }
+                    finally
+                    {
+                        if (!token.IsCancellationRequested && Handler != null && Scale < 1)
+                        {
+                            Scale = 1;
+                        }
+                    }
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Unloaded before animation completed; will retry on next Loaded event.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error animating PillControl: {ex}");
+        }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _animateCts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private void onUnloaded(object? sender, EventArgs e)
+    {
+        cancelAndDisposeAnimateCts();
+    }
+
+    private void cancelAndDisposeAnimateCts()
+    {
+        var cts = Interlocked.Exchange(ref _animateCts, null);
+        if (cts == null)
+        {
+            return;
+        }
+
+        cts.Cancel();
+        cts.Dispose();
     }
 }

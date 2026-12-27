@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<popups:BasePopup xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+                  xmlns:models="clr-namespace:Mogri.Models"
+                  xmlns:viewModels="clr-namespace:Mogri.Interfaces.ViewModels.Popups"
+                  xmlns:popups="clr-namespace:Mogri.Views.Popups"
+                  x:Class="Mogri.Views.Popups.CanvasSendModePopup"
+                  x:DataType="viewModels:ICanvasSendModePopupViewModel">
+    <Border Background="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Cadet}}"
+            Stroke="Transparent"
+            StrokeShape="RoundRectangle 12"
+            HorizontalOptions="Fill"
+            VerticalOptions="Center"
+            MaximumWidthRequest="460"
+            MaximumHeightRequest="620"
+            Margin="16,24"
+            Padding="16">
+        <Grid RowDefinitions="Auto, *, Auto" RowSpacing="12">
+
+            <!-- Header -->
+            <Grid Grid.Row="0" ColumnDefinitions="*, 44" ColumnSpacing="8">
+                <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                    <Label Text="{Binding Title}"
+                           FontFamily="ComfortaaBold"
+                           FontSize="17"
+                           LineBreakMode="TailTruncation" />
+                    <Label Text="{Binding Subtitle}"
+                           FontSize="12"
+                           TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                </VerticalStackLayout>
+
+                <ImageButton Grid.Column="1"
+                             WidthRequest="44"
+                             HeightRequest="44"
+                             Padding="10"
+                             BackgroundColor="Transparent"
+                             VerticalOptions="Start"
+                             Command="{Binding CancelCommand}"
+                             SemanticProperties.Description="Close">
+                    <ImageButton.Source>
+                        <FontImageSource Glyph="&#xe5cd;"
+                                         FontFamily="{StaticResource IconFontRegular}"
+                                         Size="22"
+                                         Color="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                    </ImageButton.Source>
+                </ImageButton>
+            </Grid>
+
+            <!-- Mode cards -->
+            <ScrollView Grid.Row="1">
+                <VerticalStackLayout BindableLayout.ItemsSource="{Binding Options}"
+                                     Spacing="8">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate x:DataType="models:CanvasSendModeOption">
+                            <Border Padding="12,10"
+                                    StrokeShape="RoundRectangle 10"
+                                    StrokeThickness="1"
+                                    Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetDark}}">
+                                <Border.Triggers>
+                                    <DataTrigger TargetType="Border" Binding="{Binding IsDefault}" Value="True">
+                                        <Setter Property="Stroke" Value="{StaticResource LivingCoral}" />
+                                        <Setter Property="StrokeThickness" Value="2" />
+                                        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource SoftCream}, Dark={StaticResource CadetDark}}" />
+                                    </DataTrigger>
+                                </Border.Triggers>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding SelectModeCommand, Source={x:RelativeSource AncestorType={x:Type viewModels:ICanvasSendModePopupViewModel}}}"
+                                                          CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+
+                                <Grid ColumnDefinitions="44, *" ColumnSpacing="12">
+                                    <!-- Icon or future preview thumbnail slot -->
+                                    <Border Grid.Column="0"
+                                            WidthRequest="44"
+                                            HeightRequest="44"
+                                            VerticalOptions="Center"
+                                            StrokeThickness="0"
+                                            StrokeShape="RoundRectangle 8"
+                                            BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource Cadet}}">
+                                        <Grid>
+                                            <Image Source="{Binding PreviewImage}"
+                                                   Aspect="AspectFill"
+                                                   IsVisible="{Binding HasPreviewImage}" />
+
+                                            <Label Text="{Binding IconGlyph}"
+                                                   FontFamily="{StaticResource IconFontRegular}"
+                                                   FontSize="24"
+                                                   HorizontalTextAlignment="Center"
+                                                   VerticalTextAlignment="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}">
+                                                <Label.Triggers>
+                                                    <DataTrigger TargetType="Label" Binding="{Binding HasPreviewImage}" Value="True">
+                                                        <Setter Property="IsVisible" Value="False" />
+                                                    </DataTrigger>
+                                                </Label.Triggers>
+                                            </Label>
+                                        </Grid>
+                                    </Border>
+
+                                    <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                        <Grid ColumnDefinitions="*, Auto" ColumnSpacing="6">
+                                            <Label Grid.Column="0"
+                                                   Text="{Binding Title}"
+                                                   FontFamily="ComfortaaBold"
+                                                   FontSize="14"
+                                                   VerticalTextAlignment="Center"
+                                                   TextColor="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}" />
+
+                                            <Border Grid.Column="1"
+                                                    IsVisible="{Binding IsDefault}"
+                                                    StrokeThickness="0"
+                                                    StrokeShape="RoundRectangle 8"
+                                                    BackgroundColor="{StaticResource LivingCoral}"
+                                                    Padding="7,2"
+                                                    VerticalOptions="Center">
+                                                <Label Text="Default"
+                                                       FontSize="10"
+                                                       FontFamily="ComfortaaBold"
+                                                       TextColor="White" />
+                                            </Border>
+                                        </Grid>
+
+                                        <Label Text="{Binding Description}"
+                                               FontSize="12"
+                                               LineBreakMode="WordWrap"
+                                               TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource Secondary}}" />
+
+                                        <Label Text="{Binding PayloadSummary}"
+                                               FontSize="11"
+                                               Margin="0,2,0,0"
+                                               TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray200}}" />
+                                    </VerticalStackLayout>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
+            </ScrollView>
+
+            <!-- Footer -->
+            <HorizontalStackLayout Grid.Row="2" HorizontalOptions="End">
+                <Button Text="Cancel"
+                        Command="{Binding CancelCommand}"
+                        BackgroundColor="Transparent"
+                        TextColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
+            </HorizontalStackLayout>
+
+        </Grid>
+    </Border>
+</popups:BasePopup>

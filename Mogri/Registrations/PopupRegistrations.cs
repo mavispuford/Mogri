@@ -14,10 +14,12 @@ public static class PopupRegistrations
         registerPopup<IResultItemPopupViewModel, ResultItemPopup>(builder.Services, () => new ResultItemPopup());
         registerPopup<IColorPickerPopupViewModel, ColorPickerPopup>(builder.Services, () => new ColorPickerPopup());
         registerPopup<ICanvasHistoryPopupViewModel, CanvasHistoryPopup>(builder.Services, () => new CanvasHistoryPopup());
+        registerPopup<ICanvasSendModePopupViewModel, CanvasSendModePopup>(builder.Services, () => new CanvasSendModePopup());
         registerPopup<IEditMaskItemPopupViewModel, EditMaskItemPopup>(builder.Services, () => new EditMaskItemPopup());
         registerPopup<IPromptStyleEditPopupViewModel, PromptStyleEditPopup>(builder.Services, () => new PromptStyleEditPopup());
         registerPopup<IHistoryItemPopupViewModel, HistoryItemPopup>(builder.Services, () => new HistoryItemPopup());
         registerPopup<IResolutionSelectPopupViewModel, ResolutionSelectPopup>(builder.Services, () => new ResolutionSelectPopup());
+        registerPopup<ISearchableOptionPopupViewModel, SearchableOptionPopup>(builder.Services, () => new SearchableOptionPopup());
         registerSingletonPopup<LoadingPopup>(builder.Services, () => new LoadingPopup());
 
         return builder;

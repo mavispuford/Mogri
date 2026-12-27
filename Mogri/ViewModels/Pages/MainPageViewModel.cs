@@ -38,6 +38,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     private string? _resizedMaskImage;
     private bool _initImageNeedsResize = true;
     private bool _forceReinitialize;
+    private bool _hasAttemptedConnection;
+    private bool _isConnectionConfigured = true;
+    private bool _lastInitShowedErrorAlert;
+    private bool _isCurrentSourceFromCanvasSnip;
+    private bool _lastGenerationFromCanvasSnip;
     private float _targetProgress = 0;
 
     [ObservableProperty]
@@ -64,6 +69,57 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     public partial BackendCapabilities CurrentCapabilities { get; set; } = BackendCapabilities.None;
 
     public bool ShowCancelButton => IsGenerating && CurrentCapabilities.SupportsCancellation;
+
+    [ObservableProperty]
+    public partial string ActiveBackendName { get; set; } = Constants.BackendNames.SdForgeNeo;
+
+    [ObservableProperty]
+    public partial string ModelChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasModelChip { get; set; }
+
+    [ObservableProperty]
+    public partial string SizeChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSizeChip { get; set; }
+
+    [ObservableProperty]
+    public partial string SourceChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSourceChip { get; set; }
+
+    [ObservableProperty]
+    public partial string StylesChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasStylesChip { get; set; }
+
+    [ObservableProperty]
+    public partial string LorasChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasLorasChip { get; set; }
+
+    [ObservableProperty]
+    public partial string SeedChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSeedChip { get; set; }
+
+    [ObservableProperty]
+    public partial string UpscaleChipText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasUpscaleChip { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowDisconnectedBanner { get; set; }
+
+    [ObservableProperty]
+    public partial string DisconnectedBannerMessage { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial ObservableCollection<IResultItemViewModel> Results { get; set; } = new();
@@ -96,6 +152,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         _hapticsService = hapticsService ?? throw new ArgumentNullException(nameof(hapticsService));
         _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
         _deviceDisplay = deviceDisplay;
+
+        refreshStatusSummary();
     }
 
     public override async Task OnNavigatedToAsync()
@@ -116,6 +174,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
 
         await initializeStableDiffusionService();
+        refreshStatusSummary();
     }
 
     public override async Task OnNavigatedFromAsync()
@@ -128,16 +187,46 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
     private async Task<bool> initializeStableDiffusionService()
     {
-        if (_stableDiffusionService.Initialized && !_forceReinitialize)
-        {
-            ServerConnected = true;
-            return true;
-        }
+        _lastInitShowedErrorAlert = false;
 
-        _forceReinitialize = false;
+        var selectedBackend = getSelectedBackendName();
+        var backendChanged = !string.Equals(ActiveBackendName, selectedBackend, StringComparison.Ordinal);
+        ActiveBackendName = selectedBackend;
 
         try
         {
+            _isConnectionConfigured = await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend);
+            if (!_isConnectionConfigured)
+            {
+                _forceReinitialize = false;
+                _stableDiffusionService.ResetActiveBackend();
+                ServerConnected = false;
+                CurrentCapabilities = BackendCapabilities.None;
+                _hasAttemptedConnection = true;
+                if (backendChanged)
+                {
+                    _settings.Model = null;
+                }
+
+                refreshStatusSummary();
+                return false;
+            }
+
+            if (_stableDiffusionService.Initialized && !_forceReinitialize && !backendChanged)
+            {
+                ServerConnected = true;
+                CurrentCapabilities = _stableDiffusionService.Capabilities;
+                _hasAttemptedConnection = true;
+                refreshStatusSummary();
+                return true;
+            }
+
+            _forceReinitialize = false;
+            if (backendChanged)
+            {
+                _settings.Model = null;
+            }
+
             await LoadingCoordinator.ShowAsync("Connecting...");
 
             await _stableDiffusionService.InitializeAsync();
@@ -145,6 +234,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             if (!_stableDiffusionService.Initialized)
             {
                 ServerConnected = false;
+                CurrentCapabilities = BackendCapabilities.None;
                 return false;
             }
 
@@ -268,32 +358,28 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                     _settings.TextEncoder = textEncoders.FirstOrDefault();
                 }
             }
+            ServerConnected = true;
+            CurrentCapabilities = _stableDiffusionService.Capabilities;
+            return true;
         }
         catch (Exception ex)
         {
-            var message = "Unable to connect to the configured server. Please double check your app settings/connectivity and try again.";
-
-            if (ex is not TaskCanceledException && !string.IsNullOrEmpty(ex.Message))
-            {
-                message += $"\n\nMessage: {ex.Message}";
-            }
-
-            await _popupService.DisplayAlertAsync(
-                "Connection problem",
-                message,
-                "OK");
+            _lastInitShowedErrorAlert = true;
+            await _popupService.DisplayErrorAsync(
+                ex,
+                "Unable to connect to the configured server. Check your App Settings and network connection, then try again.",
+                "Connection Error");
 
             ServerConnected = false;
+            CurrentCapabilities = BackendCapabilities.None;
             return false;
         }
         finally
         {
+            _hasAttemptedConnection = true;
+            refreshStatusSummary();
             await LoadingCoordinator.HideAsync();
         }
-
-        ServerConnected = true;
-        CurrentCapabilities = _stableDiffusionService.Capabilities;
-        return true;
     }
 
     [RelayCommand]
@@ -348,35 +434,54 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
 #endif
 
-        var selectedBackend = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
+        var selectedBackend = getSelectedBackendName();
+        ActiveBackendName = selectedBackend;
         if (!await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend))
         {
-            if (BackendConnectionHelper.IsComfyCloudBackend(selectedBackend))
-            {
-                await _popupService.DisplayAlertAsync(
+            _stableDiffusionService.ResetActiveBackend();
+            _isConnectionConfigured = false;
+            _hasAttemptedConnection = true;
+            ServerConnected = false;
+            CurrentCapabilities = BackendCapabilities.None;
+            refreshStatusSummary();
+
+            var openSettings = BackendConnectionHelper.IsComfyCloudBackend(selectedBackend)
+                ? await _popupService.DisplayAlertAsync(
                     "No API key",
                     "There is no Comfy Cloud API key configured. Please set the API key in app settings and try again.",
-                    "OK");
-            }
-            else
-            {
-                await _popupService.DisplayAlertAsync(
+                    "App Settings",
+                    "Cancel")
+                : await _popupService.DisplayAlertAsync(
                     "No server URL",
                     "There is no server URL configured. Please set the server URL in app settings and try again.",
-                    "OK");
+                    "App Settings",
+                    "Cancel");
+
+            if (openSettings)
+            {
+                await ShowAppSettings();
             }
 
             return;
         }
 
+        _isConnectionConfigured = true;
+
         if (!await initializeStableDiffusionService())
         {
-            await ShowConnectivityStatus();
+            if (!_lastInitShowedErrorAlert)
+            {
+                await ShowConnectivityStatus();
+            }
+
             return;
         }
 
         if (!await _stableDiffusionService.CheckServerAsync())
         {
+            ServerConnected = false;
+            refreshStatusSummary();
+
             await _popupService.DisplayAlertAsync(
                 "Connection Problems",
                 "Unable to connect to the server. Please verify your connectivity and try again.",
@@ -400,6 +505,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             }
 
             var expectedImageCount = settings.GetExpectedImageCount(_stableDiffusionService.Capabilities);
+            _lastGenerationFromCanvasSnip = HasInitImage && _isCurrentSourceFromCanvasSnip;
             for (var i = 0; i < expectedImageCount; i++)
             {
                 var resultItem = _serviceProvider.GetService<IResultItemViewModel>();
@@ -409,6 +515,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 }
 
                 resultItem.ParentCollection = Results;
+                resultItem.IsFromCanvasSnip = _lastGenerationFromCanvasSnip;
                 resultItem.ApplyQueryParamsFromResultItemCommand = new RelayCommand<IDictionary<string, object>>(ApplyQueryAttributes);
 
                 Results.Add(resultItem);
@@ -464,7 +571,16 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         catch (Exception e)
         {
-            await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {e.Message}", "OK");
+            foreach (var resultItem in Results)
+            {
+                if (resultItem.IsLoading)
+                {
+                    resultItem.IsLoading = false;
+                    resultItem.Failed = true;
+                }
+            }
+
+            await _popupService.DisplayErrorAsync(e, "Unable to start image generation. Please try again.");
             IsGenerating = false;
             setKeepScreenOn(false);
         }
@@ -479,71 +595,92 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     {
         try
         {
-            // If we were backgrounded and the collection was cleared, rebuild placeholders
-            if (Results.Count == 0 && result.Images.Count > 0)
+            try
             {
-                for (var i = 0; i < result.Images.Count; i++)
+                // If we were backgrounded and the collection was cleared, rebuild placeholders
+                if (Results.Count == 0 && result.Images.Count > 0)
                 {
-                    var resultItem = _serviceProvider.GetService<IResultItemViewModel>();
-                    if (resultItem != null)
+                    for (var i = 0; i < result.Images.Count; i++)
                     {
-                        resultItem.ParentCollection = Results;
-                        resultItem.ApplyQueryParamsFromResultItemCommand = new RelayCommand<IDictionary<string, object>>(ApplyQueryAttributes);
-                        Results.Add(resultItem);
+                        var resultItem = _serviceProvider.GetService<IResultItemViewModel>();
+                        if (resultItem != null)
+                        {
+                            resultItem.ParentCollection = Results;
+                            resultItem.IsFromCanvasSnip = _lastGenerationFromCanvasSnip;
+                            resultItem.ApplyQueryParamsFromResultItemCommand = new RelayCommand<IDictionary<string, object>>(ApplyQueryAttributes);
+                            Results.Add(resultItem);
+                        }
                     }
                 }
-            }
 
-            if (result.Success)
-            {
-                foreach (var image in result.Images)
+                var wasCancelled = !result.Success && string.Equals(result.ErrorMessage, "Generation cancelled.", StringComparison.Ordinal);
+
+                if (result.Success)
                 {
-                    var resultItem = Results.FirstOrDefault(r => r.ApiResponse == null);
-                    if (resultItem != null)
+                    foreach (var image in result.Images)
                     {
-                        resultItem.ApiResponse = image.Response;
-                        resultItem.Settings = image.Settings;
-                        resultItem.InternalUri = image.InternalUri;
+                        var resultItem = Results.FirstOrDefault(r => r.ApiResponse == null);
+                        if (resultItem != null)
+                        {
+                            resultItem.ApiResponse = image.Response;
+                            resultItem.Settings = image.Settings;
+                            resultItem.InternalUri = image.InternalUri;
 
-                        await retrieveResultImageAsync(resultItem, image.InternalUri);
+                            try
+                            {
+                                await retrieveResultImageAsync(resultItem, image.InternalUri);
+                            }
+                            catch (Exception ex)
+                            {
+                                System.Diagnostics.Debug.WriteLine($"Error retrieving result image '{image.InternalUri}': {ex}");
+                                resultItem.IsLoading = false;
+                                resultItem.Failed = true;
+                            }
+                        }
                     }
                 }
-            }
-            else
-            {
-                if (result.ErrorMessage?.Contains("network error", StringComparison.OrdinalIgnoreCase) == true ||
-                    result.ErrorMessage?.Contains("SocketException", StringComparison.OrdinalIgnoreCase) == true)
+                else if (!wasCancelled)
                 {
-                    await _popupService.DisplayAlertAsync("Connection Error", $"A network error occurred: {result.ErrorMessage}", "OK");
-                }
-                else if (result.ErrorMessage?.Contains("web error", StringComparison.OrdinalIgnoreCase) == true ||
-                         result.ErrorMessage?.Contains("WebException", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    await _popupService.DisplayAlertAsync("Web Error", $"A web error occurred: {result.ErrorMessage}", "OK");
-                }
-                else if (result.ErrorMessage != "Generation cancelled.")
-                {
-                    await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {result.ErrorMessage}", "OK");
-                }
-            }
+                    var userError = !string.IsNullOrWhiteSpace(result.ErrorTitle) && !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? new UserErrorMessage(result.ErrorTitle, result.ErrorMessage, result.ErrorDetails)
+                        : UserErrorMessageHelper.FromErrorMessage(result.ErrorMessage, "Image generation failed.");
 
-            // Any remaining results that weren't set have failed
-            foreach (var resultItem in Results)
-            {
-                if (resultItem.IsLoading)
-                {
-                    resultItem.IsLoading = false;
-                    resultItem.Failed = true;
+                    await _popupService.DisplayErrorAsync(userError);
                 }
-            }
 
-            vibrate(HapticType.LongPress);
+                if (wasCancelled)
+                {
+                    var pendingItems = Results.Where(item => item.IsLoading).ToList();
+                    foreach (var pendingItem in pendingItems)
+                    {
+                        Results.Remove(pendingItem);
+                    }
+                }
+                else
+                {
+                    // Any remaining results that weren't set have failed
+                    foreach (var resultItem in Results)
+                    {
+                        if (resultItem.IsLoading)
+                        {
+                            resultItem.IsLoading = false;
+                            resultItem.Failed = true;
+                        }
+                    }
+                }
+
+                vibrate(HapticType.LongPress);
+            }
+            finally
+            {
+                IsGenerating = false;
+                setKeepScreenOn(false);
+                _generationTaskCoordinator.ClearLastResult();
+            }
         }
-        finally
+        catch (Exception ex)
         {
-            IsGenerating = false;
-            setKeepScreenOn(false);
-            _generationTaskCoordinator.ClearLastResult();
+            System.Diagnostics.Debug.WriteLine($"Error handling generation completion: {ex}");
         }
     }
 
@@ -651,20 +788,14 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     {
         if (!_stableDiffusionService.Initialized)
         {
-            await LoadingCoordinator.ShowAsync("Initializing...");
-
-            try
+            if (!await initializeStableDiffusionService())
             {
-                if (!await initializeStableDiffusionService())
+                if (!_lastInitShowedErrorAlert)
                 {
                     await ShowConnectivityStatus();
-
-                    return;
                 }
-            }
-            finally
-            {
-                await LoadingCoordinator.HideAsync();
+
+                return;
             }
         }
 
@@ -675,11 +806,56 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
 
     [RelayCommand]
+    private async Task RetryConnection()
+    {
+        _forceReinitialize = true;
+        await initializeStableDiffusionService();
+    }
+
+    [RelayCommand]
+    private void ClearSourceImage()
+    {
+        _settings.InitImage = null;
+        _settings.InitImageThumbnail = null;
+        _settings.Mask = null;
+        _resizedInitImage = null;
+        _resizedMaskImage = null;
+        _isCurrentSourceFromCanvasSnip = false;
+        updateHasInitImage();
+        refreshStatusSummary();
+    }
+
+    [RelayCommand]
+    private void ClearSeed()
+    {
+        _settings.Seed = -1;
+        refreshStatusSummary();
+    }
+
+    [RelayCommand]
     private async Task ShowConnectivityStatus()
     {
-        var message = ServerConnected ? "Server connected" : "No connection to server";
-        
-        await _popupService.DisplayAlertAsync("Connection Status", message, "OK");
+        if (ServerConnected)
+        {
+            await _popupService.DisplayAlertAsync("Connection Status", $"Connected to {ActiveBackendName}.", "OK");
+            return;
+        }
+
+        var action = await _popupService.DisplayActionSheetAsync(
+            $"Not connected to {ActiveBackendName}",
+            "Cancel",
+            null,
+            "Retry",
+            "App Settings");
+
+        if (action == "Retry")
+        {
+            await RetryConnection();
+        }
+        else if (action == "App Settings")
+        {
+            await ShowAppSettings();
+        }
     }
 
     [RelayCommand]
@@ -702,12 +878,24 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 _forceReinitialize = true;
             }
 
+            Dictionary<string, object>? pendingCanvasParameters = null;
+            string? pendingResolutionUndoMessage = null;
+            string? pendingResolutionToastMessage = null;
+            double? undoPreviousWidth = null;
+            double? undoPreviousHeight = null;
+            double? undoTargetWidth = null;
+            double? undoTargetHeight = null;
+            PromptSettings? undoSettingsRef = null;
+            string? pendingShareUri = null;
+            string pendingShareContentType = "image/png";
+
             if (query.TryGetValue(NavigationParams.PromptSettings, out var promptSettings) &&
                 promptSettings is PromptSettings settings)
             {
                 // Validate that the model/resources exist in the current backend
                 _ = validateSettingsResourcesAsync(settings);
 
+                var previousInitImage = _settings?.InitImage;
                 _settings = settings;
                 if (_settings.Model != null && !string.IsNullOrEmpty(_settings.Model.Key))
                 {
@@ -718,6 +906,12 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 Prompt = string.IsNullOrEmpty(settings.Prompt) ? _defaultPrompt : settings.Prompt;
                 NegativePrompt = settings.NegativePrompt;
 
+                if (string.IsNullOrEmpty(settings.InitImage) ||
+                    !string.Equals(previousInitImage, settings.InitImage, StringComparison.Ordinal))
+                {
+                    _isCurrentSourceFromCanvasSnip = false;
+                }
+
                 updateHasInitImage();
             }
 
@@ -727,6 +921,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 _resizedInitImage = null;
                 _settings.Mask = null;
                 _resizedMaskImage = null;
+                _isCurrentSourceFromCanvasSnip = query.TryGetValue(NavigationParams.IsBoundingBoxSnip, out var isSnipObj) && isSnipObj is true;
 
                 if (query.TryGetValue(NavigationParams.InitImgThumbnail, out var initImageThumbnailParam))
                 {
@@ -747,17 +942,17 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 updateHasInitImage();
             }
 
-            if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageParam))
+            if (query.TryGetValue(NavigationParams.CanvasImageString, out var canvasImageParam) &&
+                canvasImageParam is string imageString)
             {
-                var imageString = canvasImageParam as string;
-                if (imageString != null)
+                pendingCanvasParameters = new Dictionary<string, object>
                 {
-                    var parameters = new Dictionary<string, object>
-                    {
-                        {NavigationParams.CanvasImageString, imageString}
-                    };
+                    { NavigationParams.CanvasImageString, imageString }
+                };
 
-                    await NavigationService.PopToRootAndGoToAsync("///CanvasPageTab", parameters);
+                if (query.TryGetValue(NavigationParams.IsBoundingBoxSnip, out var isSnipObj) && isSnipObj is true)
+                {
+                    pendingCanvasParameters[NavigationParams.IsBoundingBoxSnip] = true;
                 }
             }
 
@@ -792,14 +987,23 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                 if (requestedWidth.Value != _settings.Width ||
                     requestedHeight.Value != _settings.Height)
                 {
-                    var resChangeMessage = $"Would you like keep the resolution at {_settings.Width}x{_settings.Height} or CHANGE it to {requestedWidth.Value}x{requestedHeight.Value}?";
-                    var resChangeResult = await _popupService.DisplayAlertAsync("Confirm Resolution Change", resChangeMessage, "CHANGE", "Keep");
+                    undoPreviousWidth = _settings.Width;
+                    undoPreviousHeight = _settings.Height;
+                    undoTargetWidth = requestedWidth.Value;
+                    undoTargetHeight = requestedHeight.Value;
+                    undoSettingsRef = _settings;
 
-                    if (resChangeResult)
-                    {
-                        _settings.Width = requestedWidth.Value;
-                        _settings.Height = requestedHeight.Value;
-                    }
+                    _settings.Width = undoTargetWidth.Value;
+                    _settings.Height = undoTargetHeight.Value;
+                    _initImageNeedsResize = true;
+
+                    pendingResolutionUndoMessage = _isCurrentSourceFromCanvasSnip
+                        ? $"Section cropped • Resolution set to {undoTargetWidth:F0}×{undoTargetHeight:F0}"
+                        : $"Resolution matched to {undoTargetWidth:F0}×{undoTargetHeight:F0}";
+                }
+                else if (_isCurrentSourceFromCanvasSnip)
+                {
+                    pendingResolutionToastMessage = "Section cropped and set as source image.";
                 }
             }
 
@@ -814,9 +1018,65 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             if (query.TryGetValue(NavigationParams.AppShareFileUri, out var appShareFileUriParam) &&
                 appShareFileUriParam is string imageUri)
             {
-                query.TryGetValue(NavigationParams.AppShareContentType, out var appShareContentTypeParam);
+                pendingShareUri = imageUri;
+                if (query.TryGetValue(NavigationParams.AppShareContentType, out var appShareContentTypeParam) &&
+                    appShareContentTypeParam is string shareContentType)
+                {
+                    pendingShareContentType = shareContentType;
+                }
+            }
 
-                await LoadSharedImage(imageUri, appShareContentTypeParam as string ?? "image/png");
+            // Apply all synchronous state updates and clear query before awaiting so async void
+            // suspension cannot interleave with OnNavigatedToAsync.
+            refreshStatusSummary();
+            if (!query.IsReadOnly)
+            {
+                // Workaround for https://github.com/dotnet/maui/issues/10294
+                query.Clear();
+            }
+
+            if (pendingCanvasParameters != null)
+            {
+                await NavigationService.PopToRootAndGoToAsync("///CanvasPageTab", pendingCanvasParameters);
+                return;
+            }
+
+            if (pendingResolutionUndoMessage != null && undoSettingsRef != null &&
+                undoPreviousWidth.HasValue && undoPreviousHeight.HasValue &&
+                undoTargetWidth.HasValue && undoTargetHeight.HasValue)
+            {
+                var capturedSettings = undoSettingsRef;
+                var prevW = undoPreviousWidth.Value;
+                var prevH = undoPreviousHeight.Value;
+                var targetW = undoTargetWidth.Value;
+                var targetH = undoTargetHeight.Value;
+
+                await _toastService.ShowActionAsync(
+                    pendingResolutionUndoMessage,
+                    "Undo",
+                    () =>
+                    {
+                        if (ReferenceEquals(_settings, capturedSettings) &&
+                            _settings.Width == targetW &&
+                            _settings.Height == targetH)
+                        {
+                            _settings.Width = prevW;
+                            _settings.Height = prevH;
+                            _initImageNeedsResize = true;
+                            refreshStatusSummary();
+                        }
+
+                        return Task.CompletedTask;
+                    });
+            }
+            else if (pendingResolutionToastMessage != null)
+            {
+                await _toastService.ShowAsync(pendingResolutionToastMessage);
+            }
+
+            if (pendingShareUri != null)
+            {
+                await LoadSharedImage(pendingShareUri, pendingShareContentType);
             }
         }
         catch (Exception ex)
@@ -825,7 +1085,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
 
             try
             {
-                await _popupService.DisplayAlertAsync("Error", $"An unexpected error occurred: {ex.Message}", "OK");
+                await _popupService.DisplayErrorAsync(ex, "Unable to open the requested item. Please try again.");
             }
             catch (Exception alertEx)
             {
@@ -834,6 +1094,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         finally
         {
+            refreshStatusSummary();
+
             if (!query.IsReadOnly)
             {
                 // Workaround for https://github.com/dotnet/maui/issues/10294
@@ -948,9 +1210,10 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             var formattedImageString = string.Format(Constants.ImageDataFormat, contentType ?? "image/png", imageString);
 
             _settings.InitImage = formattedImageString;
+            _isCurrentSourceFromCanvasSnip = false;
 
             memoryStream.Seek(0, SeekOrigin.Begin);
-            var bitmap = _imageService.GetSkBitmapFromStream(memoryStream);
+            using var bitmap = _imageService.GetSkBitmapFromStream(memoryStream);
 
             if (bitmap != null)
             {
@@ -965,6 +1228,7 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         finally
         {
             updateHasInitImage();
+            refreshStatusSummary();
         }
     }
 
@@ -972,6 +1236,39 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     {
         HasInitImage = !string.IsNullOrEmpty(_settings?.InitImage);
         _initImageNeedsResize = true;
+    }
+
+    private string getSelectedBackendName()
+    {
+        var selectedBackend = _connectionSettingsService.GetSelectedBackend(Constants.BackendNames.SdForgeNeo);
+        return string.IsNullOrWhiteSpace(selectedBackend)
+            ? Constants.BackendNames.SdForgeNeo
+            : selectedBackend;
+    }
+
+    private void refreshStatusSummary()
+    {
+        ActiveBackendName = getSelectedBackendName();
+        ModelChipText = MainPageStatusHelper.FormatModelChipName(_settings.Model?.DisplayName, _settings.Model?.Key);
+        HasModelChip = !string.IsNullOrEmpty(ModelChipText);
+        SizeChipText = MainPageStatusHelper.FormatSizeChip(_settings.Width, _settings.Height);
+        HasSizeChip = !string.IsNullOrEmpty(SizeChipText);
+        SourceChipText = MainPageStatusHelper.FormatSourceChip(HasInitImage, !string.IsNullOrEmpty(_settings.Mask));
+        HasSourceChip = !string.IsNullOrEmpty(SourceChipText);
+        StylesChipText = MainPageStatusHelper.FormatStylesChip(_settings.PromptStyles?.Count ?? 0);
+        HasStylesChip = !string.IsNullOrEmpty(StylesChipText);
+        LorasChipText = MainPageStatusHelper.FormatLorasChip(_settings.Loras?.Count ?? 0);
+        HasLorasChip = !string.IsNullOrEmpty(LorasChipText);
+        SeedChipText = MainPageStatusHelper.FormatSeedChip(_settings.Seed);
+        HasSeedChip = !string.IsNullOrEmpty(SeedChipText);
+        UpscaleChipText = MainPageStatusHelper.FormatUpscaleChip(_settings.EnableUpscaling, CurrentCapabilities, _settings.UpscaleLevel);
+        HasUpscaleChip = !string.IsNullOrEmpty(UpscaleChipText);
+        ShowDisconnectedBanner = !ServerConnected && _hasAttemptedConnection;
+        DisconnectedBannerMessage = !_isConnectionConfigured
+            ? BackendConnectionHelper.IsComfyCloudBackend(ActiveBackendName)
+                ? "No Comfy Cloud API key configured."
+                : $"No server URL configured for {ActiveBackendName}."
+            : $"Not connected to {ActiveBackendName}.";
     }
 
     private void vibrate(HapticType type)

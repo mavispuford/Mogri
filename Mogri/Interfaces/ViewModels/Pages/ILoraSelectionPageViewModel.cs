@@ -3,23 +3,56 @@ using System.Collections.ObjectModel;
 
 namespace Mogri.Interfaces.ViewModels.Pages;
 
+/// <summary>
+/// Defines the bindable contract for the searchable LoRA selection and strength configuration page.
+/// </summary>
 public interface ILoraSelectionPageViewModel : IPageViewModel
 {
-    List<ILoraViewModel> AvailableLoras { get; set; }
+    List<ILoraCatalogItemViewModel> AvailableLoras { get; set; }
 
-    ObservableCollection<ILoraViewModel> SelectedLoras { get; set; }
+    ObservableCollection<ISelectedLoraItemViewModel> SelectedLoras { get; set; }
 
-    ILoraViewModel? LoraToAdd { get; set; }
+    string SearchText { get; set; }
+
+    bool HasSearchText { get; }
 
     bool ShowAllLoras { get; set; }
+
+    bool IsShowAllLorasVisible { get; }
+
+    string FilterSubtitle { get; }
+
+    string BrowseCountSummary { get; }
+
+    bool IsBrowseTabSelected { get; set; }
+
+    bool IsSelectedTabSelected { get; }
+
+    bool HasSelectedLoras { get; }
+
+    string SelectedTabLabel { get; }
+
+    string BrowseTabLabel { get; }
+
+    string EmptyBrowseMessage { get; }
+
+    bool CanOfferShowAllInEmptyState { get; }
 
     IAsyncRelayCommand CancelCommand { get; }
 
     IAsyncRelayCommand ConfirmCommand { get; }
 
-    IRelayCommand<ILoraViewModel?> CommitLoraCommand { get; }
+    IRelayCommand<ILoraCatalogItemViewModel?> ToggleLoraCommand { get; }
 
-    IRelayCommand<ILoraViewModel> RemoveCommand { get; }
+    IRelayCommand<ISelectedLoraItemViewModel?> RemoveCommand { get; }
 
     IRelayCommand ResetCommand { get; }
+
+    IRelayCommand ClearSearchCommand { get; }
+
+    IRelayCommand ShowSelectedTabCommand { get; }
+
+    IRelayCommand ShowBrowseTabCommand { get; }
+
+    IRelayCommand EnableShowAllLorasCommand { get; }
 }

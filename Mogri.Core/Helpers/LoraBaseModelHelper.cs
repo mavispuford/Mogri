@@ -11,6 +11,23 @@ namespace Mogri.Helpers;
 public static partial class LoraBaseModelHelper
 {
     /// <summary>
+    /// Returns the user-facing display name for a <see cref="LoraBaseModel"/>.
+    /// </summary>
+    public static string GetDisplayName(LoraBaseModel baseModel)
+    {
+        return baseModel switch
+        {
+            LoraBaseModel.SD15 => "SD 1.5",
+            LoraBaseModel.SDXL => "SDXL",
+            LoraBaseModel.ZImage => "Z-Image",
+            LoraBaseModel.Flux => "FLUX",
+            LoraBaseModel.Krea2 => "Krea 2",
+            LoraBaseModel.Unknown => "Unknown",
+            _ => baseModel.ToString()
+        };
+    }
+
+    /// <summary>
     /// Detects a LoRA base model from metadata entries using case-insensitive keys in priority order.
     /// </summary>
     public static LoraBaseModel DetectFromMetadata(IReadOnlyDictionary<string, string?>? metadata)

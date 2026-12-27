@@ -90,15 +90,18 @@ public class IosGenerationTaskCoordinator : IGenerationTaskCoordinator
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             result.Success = false;
             result.ErrorMessage = "Generation cancelled.";
         }
         catch (Exception ex)
         {
+            var userError = UserErrorMessageHelper.FromException(ex, "Image generation failed.");
             result.Success = false;
-            result.ErrorMessage = ex.Message;
+            result.ErrorTitle = userError.Title;
+            result.ErrorMessage = userError.Message;
+            result.ErrorDetails = userError.TechnicalDetails;
         }
         finally
         {

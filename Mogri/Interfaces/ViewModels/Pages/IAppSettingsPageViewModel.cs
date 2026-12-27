@@ -23,6 +23,16 @@ public interface IAppSettingsPageViewModel : IPageViewModel
     
     string CustomAuthHeaderValue { get; set; }
 
+    bool IsTestingConnection { get; }
+
+    string? ConnectionTestMessage { get; }
+
+    bool HasConnectionTestResult { get; }
+
+    bool IsConnectionTestSuccess { get; }
+
+    IAsyncRelayCommand TestConnectionCommand { get; }
+
     IAsyncRelayCommand ResetValuesCommand { get; }
 
     IAsyncRelayCommand CancelCommand { get; }

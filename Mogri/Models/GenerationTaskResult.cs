@@ -9,7 +9,9 @@ namespace Mogri.Models
     public class GenerationTaskResult
     {
         public bool Success { get; set; }
+        public string? ErrorTitle { get; set; }
         public string? ErrorMessage { get; set; }
+        public string? ErrorDetails { get; set; }
         public List<GenerationResultImage> Images { get; set; } = new();
     }
 }

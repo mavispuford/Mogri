@@ -209,6 +209,32 @@ public class GenerationTaskCoordinatorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task StartAsync_WhenHttpTimeoutOccurs_ReportsTimedOutErrorInsteadOfCancelled(bool useIosCoordinator)
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var generationCoordinator = new Mock<IImageGenerationCoordinator>();
+        generationCoordinator
+            .Setup(c => c.SubmitImageRequestAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Returns(ThrowTimeoutAsync());
+        var coordinator = CreateCoordinator(useIosCoordinator, generationCoordinator.Object, savedFiles);
+        var request = CreateRequest(seed: 1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("Request Timed Out", result.ErrorTitle);
+        Assert.NotEqual("Generation cancelled.", result.ErrorMessage);
+        Assert.Empty(savedFiles);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task StartAsync_WhenBackendReturnsAllSeeds_UsesExactReturnedSeeds(bool useIosCoordinator)
     {
         // Arrange
@@ -233,13 +259,26 @@ public class GenerationTaskCoordinatorTests
     [Fact]
     public void ResolveImageSeed_WhenIncrementWouldOverflowLongMaxValue_ReturnsBaseSeedWithoutOverflow()
     {
-        // Arrange & Act
-        var fromReturnedSeed = GenerationTaskResultHelper.ResolveImageSeed([long.MaxValue], 0, responseImageIndex: 2, overallImageIndex: 2);
-        var fromRequestSeed = GenerationTaskResultHelper.ResolveImageSeed(null, long.MaxValue, responseImageIndex: 1, overallImageIndex: 1);
+        // Arrange
+        var fromReturnedSeed = 0L;
+        var fromRequestSeed = 0L;
+
+        // Act
+        fromReturnedSeed = GenerationTaskResultHelper.ResolveImageSeed([long.MaxValue], 0, responseImageIndex: 2, overallImageIndex: 2);
+        fromRequestSeed = GenerationTaskResultHelper.ResolveImageSeed(null, long.MaxValue, responseImageIndex: 1, overallImageIndex: 1);
 
         // Assert
         Assert.Equal(long.MaxValue, fromReturnedSeed);
         Assert.Equal(long.MaxValue, fromRequestSeed);
+    }
+
+    private static async IAsyncEnumerable<ApiResponse> ThrowTimeoutAsync()
+    {
+        await Task.Yield();
+        throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
     }
 
     private static IGenerationTaskCoordinator CreateCoordinator(

@@ -10,12 +10,12 @@
         <Style TargetType="Label">
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontFamily" Value="ComfortaaBold"/>
-            <Setter Property="TextColor" Value="{StaticResource Tertiary}"/>
+            <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}"/>
             <Setter Property="VerticalTextAlignment" Value="Center"/>
         </Style>
     </ContentView.Resources>
 
-    <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource MutedPeach}}"
+    <Border BackgroundColor="{AppThemeBinding Light={StaticResource MutedPeach}, Dark={StaticResource Cadet}}"
             HeightRequest="56"
             StrokeShape="RoundRectangle 28"
             Stroke="Transparent"
@@ -31,7 +31,7 @@
                     <FontImageSource Glyph="{Binding Glyph, Source={x:Reference ThisControl}}" FontFamily="{StaticResource IconFontLight}" Size="24" />
                 </Image.Source>
                 <Image.Behaviors>
-                    <behaviors:ThemeAwareIconTintColorBehavior Light="{StaticResource Primary}" />
+                    <behaviors:ThemeAwareIconTintColorBehavior Light="{StaticResource Primary}" Dark="{StaticResource White}" />
                 </Image.Behaviors>
                 
             </Image>

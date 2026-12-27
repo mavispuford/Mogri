@@ -1,3 +1,4 @@
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using SkiaSharp;
 
@@ -28,34 +29,79 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
         return bitmap;
     }
 
-    public SKBitmap CreatePatchMask(IEnumerable<ICanvasRenderAction>? actions, int width, int height, bool useLastOnly)
+    public SKBitmap? CreatePatchMask(IEnumerable<ICanvasRenderAction>? actions, int width, int height, bool useLastOnly)
     {
+        var maskActions = (actions ?? Enumerable.Empty<ICanvasRenderAction>())
+            .Where(action => action is ICanvasMaskStrokeAction or ICanvasBitmapMaskAction)
+            .ToList();
+
+        if (maskActions.Count == 0)
+        {
+            return null;
+        }
+
+        IEnumerable<ICanvasRenderAction> actionsToRender;
+        if (useLastOnly)
+        {
+            var lastAdditiveIndex = maskActions.FindLastIndex(action =>
+                action is ICanvasBitmapMaskAction { Bitmap: not null } ||
+                action is ICanvasMaskStrokeAction { AddsToMask: true });
+
+            if (lastAdditiveIndex < 0)
+            {
+                return null;
+            }
+
+            // Include trailing erase strokes applied after the last additive mask so erased regions stay excluded.
+            actionsToRender = maskActions.Skip(lastAdditiveIndex);
+        }
+        else
+        {
+            actionsToRender = maskActions;
+        }
+
         var mask = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 
-        using var canvas = new SKCanvas(mask);
-
-        // Background is black (keep original)
-        canvas.Clear(SKColors.Black);
-
-        var actionList = actions?.ToList() ?? new List<ICanvasRenderAction>();
-        var actionsToRender = useLastOnly
-            ? actionList.TakeLast(1)
-            : actionList;
-
-        foreach (var action in actionsToRender)
+        using (var canvas = new SKCanvas(mask))
         {
-            switch (action)
+            // Background is black (keep original)
+            canvas.Clear(SKColors.Black);
+
+            foreach (var action in actionsToRender)
             {
-                case ICanvasMaskStrokeAction strokeAction:
-                    DrawMaskStroke(canvas, strokeAction);
-                    break;
-                case ICanvasBitmapMaskAction bitmapMaskAction when bitmapMaskAction.Bitmap != null:
-                    DrawBitmapMask(canvas, bitmapMaskAction.Bitmap, width, height);
-                    break;
+                switch (action)
+                {
+                    case ICanvasMaskStrokeAction strokeAction:
+                        DrawMaskStroke(canvas, strokeAction);
+                        break;
+                    case ICanvasBitmapMaskAction bitmapMaskAction when bitmapMaskAction.Bitmap != null:
+                        DrawBitmapMask(canvas, bitmapMaskAction.Bitmap, width, height);
+                        break;
+                }
             }
         }
 
+        if (!hasMaskPixels(mask))
+        {
+            mask.Dispose();
+            return null;
+        }
+
         return mask;
+    }
+
+    private static bool hasMaskPixels(SKBitmap mask)
+    {
+        ReadOnlySpan<byte> pixels = mask.GetPixelSpan();
+        for (var i = 0; i + 3 < pixels.Length; i += 4)
+        {
+            if (pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void DrawMaskStroke(SKCanvas canvas, ICanvasMaskStrokeAction strokeAction)
@@ -80,20 +126,12 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
             paint.Color = SKColors.Black;
         }
 
-        if (strokeAction.Points.Count == 0)
+        using var path = MaskStrokePathHelper.BuildStrokePath(strokeAction.Points);
+        if (path == null)
         {
             return;
         }
 
-        using var pathBuilder = new SKPathBuilder();
-        pathBuilder.MoveTo(strokeAction.Points[0]);
-
-        for (var index = 1; index < strokeAction.Points.Count; index++)
-        {
-            pathBuilder.ConicTo(strokeAction.Points[index - 1], strokeAction.Points[index], .5f);
-        }
-
-        using var path = pathBuilder.Detach();
         canvas.DrawPath(path, paint);
     }
 

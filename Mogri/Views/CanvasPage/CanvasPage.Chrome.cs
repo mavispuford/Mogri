@@ -1,4 +1,5 @@
 using Mogri.Enums;
+using Mogri.Interfaces.ViewModels.Pages;
 
 namespace Mogri.Views;
 
@@ -18,8 +19,12 @@ public partial class CanvasPage
         EdgeBlend
     }
 
+    private const string SliderFadeAnimationName = "FadeInOutActiveSlider";
+    private const uint SliderFadeDurationMs = 120;
+
     private ContextSliderType _activeSliderType = ContextSliderType.None;
     private bool _isConfiguringSlider;
+    private bool _isSliderShown;
     private Timer? _sliderTimer;
 
     // Page-level chrome state.
@@ -103,19 +108,20 @@ public partial class CanvasPage
         {
             vibrate(HapticFeedbackType.Click);
 
-            if (_activeSliderType == type && ActiveSliderContainer.IsVisible)
+            if (_activeSliderType == type && _isSliderShown)
             {
                 ShowHideActiveSlider(false);
                 return;
             }
 
+            (BindingContext as ICanvasPageViewModel)?.ResetSelectedTextStyleUndoCapture();
             _activeSliderType = type;
             ConfigureActiveSlider(type);
 
             var sliderWidth = ActiveSliderContainer.Width > 0 ? ActiveSliderContainer.Width : 230;
             var targetX = calculateSliderTargetX(anchorButton, sliderWidth);
 
-            if (!ActiveSliderContainer.IsVisible)
+            if (!_isSliderShown)
             {
                 ActiveSliderContainer.TranslationX = targetX;
                 ShowHideActiveSlider(true);
@@ -135,25 +141,28 @@ public partial class CanvasPage
 
     private double calculateSliderTargetX(VisualElement button, double sliderWidth)
     {
-        var buttonCenter = ContextButtonsLayout.X + button.X + (button.Width / 2);
+        var buttonCenter = ContextButtonsScrollView.X + ContextButtonsLayout.X + button.X + (button.Width / 2) - ContextButtonsScrollView.ScrollX;
         var targetX = buttonCenter - (sliderWidth / 2);
-        var minX = 10 - getTotalHeirarchicalSidePadding(ContextButtonsLayout, true);
-        var totalRightPadding = getTotalHeirarchicalSidePadding(ContextButtonsLayout, false);
+        var minX = 10 - getTotalHierarchicalSidePadding(ContextButtonsLayout, true);
+        var totalRightPadding = getTotalHierarchicalSidePadding(ContextButtonsLayout, false);
         var maxX = Math.Max(minX, Width - sliderWidth - 10 - totalRightPadding);
 
         return Math.Clamp(targetX, minX, maxX);
     }
 
-    private double getTotalHeirarchicalSidePadding(Layout? layout, bool left, double currentTotal = 0, int iteration = 0)
+    private double getTotalHierarchicalSidePadding(Element? element, bool left, double currentTotal = 0, int iteration = 0)
     {
-        if (layout == null || iteration > 10)
+        if (element == null || iteration > 10)
         {
             return currentTotal;
         }
 
-        currentTotal += left ? layout.Padding.Left : layout.Padding.Right;
+        if (element is Layout layout)
+        {
+            currentTotal += left ? layout.Padding.Left : layout.Padding.Right;
+        }
 
-        return getTotalHeirarchicalSidePadding(layout.Parent as Layout, left, currentTotal, iteration + 1);
+        return getTotalHierarchicalSidePadding(element.Parent, left, currentTotal, iteration + 1);
     }
 
     private void ConfigureActiveSlider(ContextSliderType type)
@@ -245,19 +254,66 @@ public partial class CanvasPage
         ResetSliderTimer();
     }
 
-    private void ShowHideActiveSlider(bool show)
+    private void ShowHideActiveSlider(bool show, bool animate = true)
     {
+        ActiveSliderContainer.AbortAnimation(SliderFadeAnimationName);
+
         if (show)
         {
-            ActiveSliderContainer.Opacity = 1;
-            ActiveSliderContainer.IsVisible = true;
+            _isSliderShown = true;
+
+            if (!ActiveSliderContainer.IsVisible)
+            {
+                ActiveSliderContainer.Opacity = 0;
+                ActiveSliderContainer.IsVisible = true;
+            }
+
+            ActiveSliderContainer.InputTransparent = false;
             ResetSliderTimer();
+
+            if (!animate)
+            {
+                ActiveSliderContainer.Opacity = 1;
+                return;
+            }
+
+            ActiveSliderContainer.Animate(
+                SliderFadeAnimationName,
+                value => ActiveSliderContainer.Opacity = value,
+                ActiveSliderContainer.Opacity,
+                1,
+                length: SliderFadeDurationMs,
+                easing: Easing.CubicOut);
         }
         else
         {
-            ActiveSliderContainer.Opacity = 0;
-            ActiveSliderContainer.IsVisible = false;
+            _isSliderShown = false;
             _activeSliderType = ContextSliderType.None;
+            _sliderTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            ActiveSliderContainer.InputTransparent = true;
+            (BindingContext as ICanvasPageViewModel)?.ResetSelectedTextStyleUndoCapture();
+
+            if (!animate || !ActiveSliderContainer.IsVisible)
+            {
+                ActiveSliderContainer.Opacity = 0;
+                ActiveSliderContainer.IsVisible = false;
+                return;
+            }
+
+            ActiveSliderContainer.Animate(
+                SliderFadeAnimationName,
+                value => ActiveSliderContainer.Opacity = value,
+                ActiveSliderContainer.Opacity,
+                0,
+                length: SliderFadeDurationMs,
+                easing: Easing.CubicIn,
+                finished: (_, cancelled) =>
+                {
+                    if (!cancelled && !_isSliderShown)
+                    {
+                        ActiveSliderContainer.IsVisible = false;
+                    }
+                });
         }
     }
 
@@ -285,10 +341,9 @@ public partial class CanvasPage
     public void AutoHideMaskPaddingSlider() => ResetSliderTimer();
     public void AutoHideEdgeBlendSlider() => ResetSliderTimer();
 
-    private void HideSliders()
+    private void HideSliders(bool animate = true)
     {
-        ActiveSliderContainer.IsVisible = false;
-        _activeSliderType = ContextSliderType.None;
+        ShowHideActiveSlider(false, animate);
     }
 
     private void UpdateMaskLayer()
@@ -318,6 +373,21 @@ public partial class CanvasPage
 
     private void OnCurrentToolChanged()
     {
+        if (_currentLine != null)
+        {
+            _currentLine.Dispose();
+            _currentLine = null;
+            MaskCanvasView.InvalidateSurface();
+        }
+
+        if (_segmentationLine != null)
+        {
+            _segmentationLine.Dispose();
+            _segmentationLine = null;
+        }
+
+        resetCanvasMultiTouchState();
+
         if (CurrentTool?.ContextButtons == null)
         {
             resetTextInteractionState(clearSelection: true, clearTapState: true);
@@ -333,22 +403,6 @@ public partial class CanvasPage
 
         ShowBoundingBox = CurrentTool.Type == ToolType.BoundingBox;
 
-        if (ShowBoundingBox && !ShowActions)
-        {
-            Dispatcher.Dispatch(async () =>
-            {
-                try
-                {
-                    await ShowActionsButton.ScaleToAsync(1.25, 200, Easing.CubicOut);
-                    await ShowActionsButton.ScaleToAsync(1.0, 200, Easing.CubicIn);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Error animating show actions button: {ex}");
-                }
-            });
-        }
-
         HideSliders();
 
         BrushSizeButton.IsVisible = false;
@@ -357,7 +411,6 @@ public partial class CanvasPage
         BoundingBoxSizeButton.IsVisible = false;
         BoundingBoxEdgeBlendButton.IsVisible = false;
         AddRemoveButton.IsVisible = false;
-        ResetZoomButton.IsVisible = false;
         NoiseButton.IsVisible = false;
         MaskPaddingButton.IsVisible = false;
 
@@ -382,9 +435,6 @@ public partial class CanvasPage
                     break;
                 case ContextButtonType.AddRemove:
                     AddRemoveButton.IsVisible = true;
-                    break;
-                case ContextButtonType.ResetZoom:
-                    ResetZoomButton.IsVisible = true;
                     break;
                 case ContextButtonType.Noise:
                     NoiseButton.IsVisible = true;

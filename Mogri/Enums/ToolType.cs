@@ -7,6 +7,5 @@ public enum ToolType
     MagicWand,
     Eyedropper,
     BoundingBox,
-    Zoom,
     Text
 }

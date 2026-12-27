@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiteDB;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Popups;
@@ -13,7 +14,7 @@ public partial class PromptStyleEditPopupViewModel : PopupBaseViewModel, IPrompt
     private readonly IPromptStyleService _promptStyleService;
 
     [ObservableProperty]
-    public partial IPromptStyleViewModel PromptStyle { get; set; }
+    public partial IPromptStyleViewModel PromptStyle { get; set; } = null!;
 
     [ObservableProperty]
     public partial string EditName { get; set; } = string.Empty;
@@ -96,14 +97,21 @@ public partial class PromptStyleEditPopupViewModel : PopupBaseViewModel, IPrompt
             entity.Id = existingId;
         }
 
-        await _promptStyleService.SaveAsync(entity);
+        try
+        {
+            await _promptStyleService.SaveAsync(entity);
 
-        PromptStyle.EntityId = entity.Id;
-        PromptStyle.Name = entity.Name;
-        PromptStyle.Prompt = entity.Prompt;
-        PromptStyle.NegativePrompt = entity.NegativePrompt;
+            PromptStyle.EntityId = entity.Id;
+            PromptStyle.Name = entity.Name;
+            PromptStyle.Prompt = entity.Prompt;
+            PromptStyle.NegativePrompt = entity.NegativePrompt;
 
-        await ClosePopupAsync(true);
+            await ClosePopupAsync(true);
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to save prompt style. Please try again.");
+        }
     }
 
 }

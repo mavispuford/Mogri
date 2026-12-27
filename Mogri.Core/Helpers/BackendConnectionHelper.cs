@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using Mogri.Models;
@@ -9,6 +10,8 @@ namespace Mogri.Helpers;
 /// </summary>
 public static class BackendConnectionHelper
 {
+    public const string ConnectionTestHttpClientName = "ConnectionTest";
+
     private const string ApiKeyHeaderName = "X-API-Key";
 
     public static string NormalizeBackendKey(string backendName)
@@ -227,6 +230,137 @@ public static class BackendConnectionHelper
         return string.Equals(baseUri.Scheme, targetUri.Scheme, StringComparison.OrdinalIgnoreCase)
             && string.Equals(baseUri.Host, targetUri.Host, StringComparison.OrdinalIgnoreCase)
             && baseUri.Port == targetUri.Port;
+    }
+
+    public static Uri BuildNormalizedBaseUri(Uri baseUri)
+    {
+        ArgumentNullException.ThrowIfNull(baseUri);
+
+        return new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/");
+    }
+
+    public static async Task<BackendConnectionTestResult> ProbeConnectionAsync(
+        HttpClient client,
+        Uri baseUri,
+        string primaryRelativePath,
+        string? fallbackOn404RelativePath,
+        string backendName,
+        bool isComfyCloud,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(baseUri);
+        ArgumentException.ThrowIfNullOrWhiteSpace(primaryRelativePath);
+
+        try
+        {
+            client.BaseAddress = BuildNormalizedBaseUri(baseUri);
+            client.Timeout = timeout;
+
+            if (client.DefaultRequestHeaders.UserAgent.Count == 0)
+            {
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("MogriApp/1.0");
+            }
+
+            if (client.DefaultRequestHeaders.Accept.Count == 0)
+            {
+                client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            }
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(timeout);
+
+            using var primaryResponse = await client.GetAsync(
+                primaryRelativePath.TrimStart('/'),
+                HttpCompletionOption.ResponseHeadersRead,
+                cts.Token);
+
+            var finalResponse = primaryResponse;
+            HttpResponseMessage? fallbackResponse = null;
+
+            try
+            {
+                if (fallbackOn404RelativePath != null &&
+                    primaryResponse.StatusCode is HttpStatusCode.NotFound
+                        or HttpStatusCode.MethodNotAllowed
+                        or HttpStatusCode.NotImplemented)
+                {
+                    fallbackResponse = await client.GetAsync(
+                        fallbackOn404RelativePath.TrimStart('/'),
+                        HttpCompletionOption.ResponseHeadersRead,
+                        cts.Token);
+                    finalResponse = fallbackResponse;
+                }
+
+                if ((int)finalResponse.StatusCode is >= 300 and < 400)
+                {
+                    return BackendConnectionTestResult.Failure(
+                        "Server redirected the request. Verify the exact server URL in App Settings.");
+                }
+
+                if (finalResponse.IsSuccessStatusCode)
+                {
+                    var mediaType = finalResponse.Content.Headers.ContentType?.MediaType;
+                    if (!string.IsNullOrWhiteSpace(mediaType) &&
+                        !string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase) &&
+                        !mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return BackendConnectionTestResult.Failure(
+                            "Server returned an unexpected web page instead of the API. Check your server URL or proxy authentication.");
+                    }
+
+                    return BackendConnectionTestResult.Success($"Connected to {backendName}.");
+                }
+
+                return BackendConnectionTestResult.Failure(
+                    FormatConnectionTestHttpFailure(
+                        finalResponse.StatusCode,
+                        finalResponse.ReasonPhrase,
+                        isComfyCloud));
+            }
+            finally
+            {
+                fallbackResponse?.Dispose();
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return BackendConnectionTestResult.Failure(isComfyCloud
+                ? "Connection to Comfy Cloud timed out. Check your network connection and try again."
+                : "Connection timed out. Check the server URL and network.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return BackendConnectionTestResult.Failure(
+                UserErrorMessageHelper.FromException(
+                    ex,
+                    "Unable to reach the server. Check your URL and network connection in App Settings.").Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return BackendConnectionTestResult.Failure(
+                UserErrorMessageHelper.FromException(ex, "Connection test failed.").Message);
+        }
+    }
+
+    public static string FormatConnectionTestHttpFailure(HttpStatusCode statusCode, string? reasonPhrase, bool isComfyCloud)
+    {
+        if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return isComfyCloud
+                ? "Authentication failed. Check your Comfy Cloud API key."
+                : "Authentication failed. Check your auth header settings.";
+        }
+
+        if (statusCode == HttpStatusCode.NotFound)
+        {
+            return "Server reachable, but the expected API endpoint was not found (404). Verify the selected backend and URL.";
+        }
+
+        return string.IsNullOrWhiteSpace(reasonPhrase)
+            ? $"Server responded with HTTP {(int)statusCode}."
+            : $"Server responded with HTTP {(int)statusCode} ({reasonPhrase}).";
     }
 
     private static bool containsControlCharacters(string value)

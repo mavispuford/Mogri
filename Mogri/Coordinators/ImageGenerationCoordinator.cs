@@ -89,6 +89,8 @@ public class ImageGenerationCoordinator : IImageGenerationCoordinator
         await ActiveBackend.InitializeAsync(cancellationToken);
     }
 
+    public void ResetActiveBackend() => _activeBackend = null;
+
     public Task RefreshResourcesAsync(CancellationToken cancellationToken = default) => ActiveBackend.RefreshResourcesAsync(cancellationToken);
 
     public Task<Dictionary<string, string>> GetSamplersAsync(CancellationToken cancellationToken = default) => ActiveBackend.GetSamplersAsync(cancellationToken);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Helpers;
@@ -10,6 +11,9 @@ using SkiaSharp.Views.Maui.Controls;
 
 namespace Mogri.ViewModels;
 
+/// <summary>
+/// Coordinates image-to-image denoising strength, source/mask image selection, mask blur, and client-side resize preferences.
+/// </summary>
 public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageToImageSettingsPageViewModel
 {
     private readonly IFileService _fileService;
@@ -23,11 +27,11 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
     private CancellationTokenSource? _maskCancellationTokenSource;
 
-    [ObservableProperty]
-    public partial bool FitImageServerSide { get; set; }
+    private bool _isSyncingStrength;
+    private bool _isNavigatedAway;
 
     [ObservableProperty]
-    public partial bool FitImageClientSide { get; set; }
+    public partial bool FitImageClientSide { get; set; } = true;
 
     [ObservableProperty]
     public partial bool IsLoadingInitImage { get; set; }
@@ -36,16 +40,40 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
     public partial bool IsLoadingMaskImage { get; set; }
 
     [ObservableProperty]
-    public partial string? Strength { get; set; }
+    public partial double Strength { get; set; } = 0.5;
 
     [ObservableProperty]
-    public partial string? StrengthPlaceholder { get; set; }
+    public partial string StrengthText { get; set; } = "0.50";
+
+    [ObservableProperty]
+    public partial bool IsOriginalStrength { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanDecrementStrength { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool CanIncrementStrength { get; set; } = true;
 
     [ObservableProperty]
     public partial string? MaskBlur { get; set; }
 
     [ObservableProperty]
     public partial string? MaskBlurPlaceholder { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasInitImage { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasMaskImage { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsMaskSectionVisible { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsAdvancedExpanded { get; set; }
+
+    [ObservableProperty]
+    public partial string AdvancedSummaryText { get; set; } = "Auto-resize before upload: On";
 
     [ObservableProperty]
     public partial ImageSource? InitImageSource { get; set; }
@@ -65,6 +93,55 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
         _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
+
+        var defaultSettings = new PromptSettings();
+        MaskBlurPlaceholder = defaultSettings.MaskBlur.ToString();
+        updateStrengthState(Strength, updateText: true);
+        updateAdvancedSummaryText(FitImageClientSide);
+    }
+
+    partial void OnStrengthChanged(double value)
+    {
+        var clamped = Math.Clamp(Math.Round(value, 2), 0.0, 1.0);
+        if (Math.Abs(value - clamped) > 1e-9)
+        {
+            Strength = clamped;
+            return;
+        }
+
+        updateStrengthState(clamped, updateText: !_isSyncingStrength);
+    }
+
+    partial void OnStrengthTextChanged(string value)
+    {
+        if (_isSyncingStrength || string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var trimmed = value.Trim();
+        var parsedValid = double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ||
+            double.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out parsed);
+
+        if (!parsedValid || !double.IsFinite(parsed))
+        {
+            return;
+        }
+
+        _isSyncingStrength = true;
+        try
+        {
+            Strength = Math.Clamp(Math.Round(parsed, 2), 0.0, 1.0);
+        }
+        finally
+        {
+            _isSyncingStrength = false;
+        }
+    }
+
+    partial void OnFitImageClientSideChanged(bool value)
+    {
+        updateAdvancedSummaryText(value);
     }
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -100,8 +177,10 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         cancelMaskImageLoading();
 
         var defaultSettings = new PromptSettings();
-        Strength = defaultSettings.DenoisingStrength.ToString();
+        Strength = defaultSettings.DenoisingStrength;
+        updateStrengthState(Strength, updateText: true);
         MaskBlur = defaultSettings.MaskBlur.ToString();
+        FitImageClientSide = defaultSettings.FitClientSide;
         _settings.InitImage = null;
         _settings.InitImageThumbnail = null;
         _settings.Mask = null;
@@ -109,6 +188,83 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
         IsLoadingMaskImage = false;
         replaceInitImageSource(null);
         replaceMaskImageSource(null);
+        updateImagePresenceState();
+    }
+
+    [RelayCommand]
+    private void ClearInitImage()
+    {
+        if (_settings == null)
+        {
+            return;
+        }
+
+        cancelInitImageLoading();
+        _settings.InitImage = null;
+        _settings.InitImageThumbnail = null;
+        IsLoadingInitImage = false;
+        replaceInitImageSource(null);
+        updateImagePresenceState();
+    }
+
+    [RelayCommand]
+    private void ClearMaskImage()
+    {
+        if (_settings == null)
+        {
+            return;
+        }
+
+        cancelMaskImageLoading();
+        _settings.Mask = null;
+        IsLoadingMaskImage = false;
+        replaceMaskImageSource(null);
+        updateImagePresenceState();
+    }
+
+    [RelayCommand]
+    private async Task EditOnCanvas()
+    {
+        if (_settings == null || string.IsNullOrEmpty(_settings.InitImage))
+        {
+            return;
+        }
+
+        mapPropertiesToSettings();
+        cancelInitImageLoading();
+        cancelMaskImageLoading();
+
+        var parameters = new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, _settings },
+            { NavigationParams.CanvasImageString, _settings.InitImage }
+        };
+
+        await NavigationService.GoBackAsync(parameters);
+    }
+
+    [RelayCommand]
+    private void ToggleAdvanced()
+    {
+        IsAdvancedExpanded = !IsAdvancedExpanded;
+    }
+
+    [RelayCommand]
+    private void DecrementStrength()
+    {
+        Strength = Math.Clamp(Math.Round(Strength - 0.01, 2), 0.0, 1.0);
+    }
+
+    [RelayCommand]
+    private void IncrementStrength()
+    {
+        Strength = Math.Clamp(Math.Round(Strength + 0.01, 2), 0.0, 1.0);
+    }
+
+    [RelayCommand]
+    private void CommitStrengthText()
+    {
+        updateStrengthState(Strength, updateText: true);
     }
 
     [RelayCommand]
@@ -137,23 +293,24 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
     public override bool OnBackButtonPressed()
     {
-        ConfirmSettingsCommand.Execute(null);
+        CancelCommand.Execute(null);
 
         return true;
     }
 
-    private async Task mapSettingsToProperties()
+    private async Task mapSettingsToPropertiesAsync()
     {
         if (_settings == null)
         {
             return;
         }
 
-        Strength = _settings.DenoisingStrength.ToString();
+        Strength = Math.Clamp(_settings.DenoisingStrength, 0.0, 1.0);
         MaskBlur = _settings.MaskBlur.ToString();
-
-        FitImageServerSide = _settings.EnableFitServerSide;
         FitImageClientSide = _settings.FitClientSide;
+        updateStrengthState(Strength, updateText: true);
+        updateAdvancedSummaryText(FitImageClientSide);
+        updateImagePresenceState();
 
         cancelInitImageLoading();
         cancelMaskImageLoading();
@@ -293,20 +450,51 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
     {
         if (_settings == null) return;
 
-        if (double.TryParse(Strength, out var strength) ||
-            double.TryParse(StrengthPlaceholder, out strength))
-        {
-            _settings.DenoisingStrength = strength;
-        }
+        _settings.DenoisingStrength = Math.Clamp(Math.Round(Strength, 2), 0.0, 1.0);
 
         if (int.TryParse(MaskBlur, out var maskBlur) ||
             int.TryParse(MaskBlurPlaceholder, out maskBlur))
         {
-            _settings.MaskBlur = maskBlur;
+            _settings.MaskBlur = Math.Max(0, maskBlur);
         }
 
-        _settings.EnableFitServerSide = FitImageServerSide;
         _settings.FitClientSide = FitImageClientSide;
+    }
+
+    private void updateStrengthState(double strength, bool updateText = true)
+    {
+        IsOriginalStrength = strength <= 0;
+        CanDecrementStrength = strength > 0;
+        CanIncrementStrength = strength < 1;
+
+        if (!updateText)
+        {
+            return;
+        }
+
+        _isSyncingStrength = true;
+        try
+        {
+            StrengthText = strength.ToString("0.00", CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            _isSyncingStrength = false;
+        }
+    }
+
+    private void updateAdvancedSummaryText(bool autoResize)
+    {
+        AdvancedSummaryText = autoResize
+            ? "Auto-resize before upload: On"
+            : "Auto-resize before upload: Off";
+    }
+
+    private void updateImagePresenceState()
+    {
+        HasInitImage = !string.IsNullOrEmpty(_settings?.InitImage);
+        HasMaskImage = !string.IsNullOrEmpty(_settings?.Mask);
+        IsMaskSectionVisible = HasInitImage || HasMaskImage;
     }
 
     [RelayCommand]
@@ -351,75 +539,99 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
             if (forInitImage)
             {
-                _settings.InitImage = formattedImageString;
-
                 memoryStream.Seek(0, SeekOrigin.Begin);
                 var bitmap = _imageService.GetSkBitmapFromStream(memoryStream);
-
-                if (bitmap != null)
+                if (bitmap == null)
                 {
-                    var ownershipTransferred = false;
-                    try
+                    await _popupService.DisplayAlertAsync("Error", "Could not decode the selected image.", "OK");
+                    return;
+                }
+
+                if (_isNavigatedAway)
+                {
+                    bitmap.Dispose();
+                    return;
+                }
+
+                var ownershipTransferred = false;
+                try
+                {
+                    _settings.InitImage = formattedImageString;
+                    _settings.InitImageThumbnail = _imageService.GetThumbnailString(bitmap, contentType);
+
+                    // Attempt to match the aspect ratio of the image within the resolution constraints
+                    var constrainedDimensions = MathHelper.GetAspectCorrectConstrainedDimensions(bitmap.Width, bitmap.Height, 0, 0, MathHelper.DimensionConstraint.ClosestMatch);
+
+                    _settings.Width = constrainedDimensions.Width;
+                    _settings.Height = constrainedDimensions.Height;
+
+                    replaceInitImageSource(new SKBitmapImageSource
                     {
-                        _settings.InitImageThumbnail = _imageService.GetThumbnailString(bitmap, contentType);
-
-                        // Attempt to match the aspect ratio of the image within the resolution constraints
-                        var constrainedDimensions = MathHelper.GetAspectCorrectConstrainedDimensions(bitmap.Width, bitmap.Height, 0, 0, MathHelper.DimensionConstraint.ClosestMatch);
-
-                        _settings.Width = constrainedDimensions.Width;
-                        _settings.Height = constrainedDimensions.Height;
-
-                        replaceInitImageSource(new SKBitmapImageSource
-                        {
-                            Bitmap = bitmap
-                        });
-                        ownershipTransferred = true;
-                    }
-                    finally
+                        Bitmap = bitmap
+                    });
+                    ownershipTransferred = true;
+                    updateImagePresenceState();
+                }
+                finally
+                {
+                    if (!ownershipTransferred)
                     {
-                        if (!ownershipTransferred)
-                        {
-                            bitmap.Dispose();
-                        }
+                        bitmap.Dispose();
                     }
                 }
             }
             else
             {
-                _settings.Mask = formattedImageString;
-
                 memoryStream.Seek(0, SeekOrigin.Begin);
                 var maskBitmap = _imageService.GetSkBitmapFromStream(memoryStream);
-
-                if (maskBitmap != null)
+                if (maskBitmap == null)
                 {
-                    replaceMaskImageSource(new SKBitmapImageSource
-                    {
-                        Bitmap = maskBitmap
-                    });
+                    await _popupService.DisplayAlertAsync("Error", "Could not decode the selected image.", "OK");
+                    return;
                 }
+
+                if (_isNavigatedAway)
+                {
+                    maskBitmap.Dispose();
+                    return;
+                }
+
+                _settings.Mask = formattedImageString;
+                replaceMaskImageSource(new SKBitmapImageSource
+                {
+                    Bitmap = maskBitmap
+                });
+                updateImagePresenceState();
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", "Failed to load image", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load image. Please try again.");
         }
         finally
         {
-            IsLoadingInitImage = false;
-            IsLoadingMaskImage = false;
+            if (forInitImage)
+            {
+                IsLoadingInitImage = false;
+            }
+            else
+            {
+                IsLoadingMaskImage = false;
+            }
         }
     }
 
     public override async Task OnNavigatedToAsync()
     {
+        _isNavigatedAway = false;
         await base.OnNavigatedToAsync();
 
-        await mapSettingsToProperties();
+        await mapSettingsToPropertiesAsync();
     }
 
     public override async Task OnNavigatedFromAsync()
     {
+        _isNavigatedAway = true;
         cancelInitImageLoading();
         cancelMaskImageLoading();
         IsLoadingInitImage = false;

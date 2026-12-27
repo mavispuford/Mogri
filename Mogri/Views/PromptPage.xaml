@@ -36,7 +36,7 @@
         <ToolbarItem Command="{Binding ResetPageCommand}"
                      Text="Reset">
             <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
+                <FontImageSource Glyph="&#xf053;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
     </views:BasePage.ToolbarItems>
@@ -54,7 +54,7 @@
                         Text="{Binding Prompt}"
                         Placeholder="{Binding PromptPlaceholder}"
                         AutoSize="TextChanges"
-                        TextColor="{StaticResource Cadet}"
+                        TextColor="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource White}}"
                         FontSize="14"/>
             </Border>
 
@@ -66,7 +66,7 @@
             <Border Style="{StaticResource PromptBorderStyle}">
                 <Editor x:Name="NegativePromptEditor"
                         Text="{Binding NegativePrompt}"
-                        TextColor="{StaticResource Cadet}"
+                        TextColor="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource White}}"
                         AutoSize="TextChanges"
                         FontSize="14"/>
             </Border>
@@ -80,21 +80,26 @@
                        VerticalTextAlignment="Center"
                        FontSize="18" />
 
-                <ImageButton Grid.Column="1"
+                <Button Grid.Column="1"
+                        Text="Bake into prompt"
+                        Command="{Binding ShowPromptStyleExtractionPromptCommand}"
+                        IsVisible="{Binding HasSelectedPromptStyles}"
+                        FontSize="12"
+                        Padding="12,5"
+                        MinimumHeightRequest="40"
+                        CornerRadius="12"
+                        VerticalOptions="Center"
+                        BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}"
+                        BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Secondary}}"
+                        BorderWidth="1"
+                        TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource White}}" />
+
+                <ImageButton Grid.Column="2"
                              Command="{Binding ShowPromptStyleSelectionPageCommand}"
                              VerticalOptions="Center"
                              ToolTipProperties.Text="Select a style to add">
                     <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe03b;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
-                    </ImageButton.Source>
-                </ImageButton>
-
-                <ImageButton Grid.Column="2"
-                             Command="{Binding ShowPromptStyleExtractionPromptCommand}"
-                             VerticalOptions="Center"
-                             ToolTipProperties.Text="Extract the prompt(s) from the selected styles">
-                    <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe5d8;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xe03b;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </ImageButton.Source>
                 </ImageButton>
             </Grid>
@@ -131,7 +136,7 @@
                              VerticalOptions="Center"
                              ToolTipProperties.Text="Select a LoRA to add">
                     <ImageButton.Source>
-                        <FontImageSource Glyph="&#xe03b;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xe03b;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </ImageButton.Source>
                 </ImageButton>
             </Grid>

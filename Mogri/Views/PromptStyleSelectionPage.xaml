@@ -67,13 +67,13 @@
                Grid.Row="0"
                Margin="16,0,0,0">
             <Image.Source>
-                <FontImageSource Glyph="&#xe8b6;" FontFamily="{StaticResource IconFontRegular}" Color="{StaticResource Cadet}" />
+                <FontImageSource Glyph="&#xe8b6;" FontFamily="{StaticResource IconFontRegular}" Color="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
             </Image.Source>
         </Image>
 
         <Border Grid.Row="0"
                 Grid.Column="1"
-                BackgroundColor="White"
+                BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray900}}"
                 StrokeShape="RoundRectangle 10"
                 Margin="0,0,16,0">
             <Entry HorizontalOptions="Fill"
@@ -124,7 +124,7 @@
                                      Command="{Binding Source={x:Reference StyleCollectionView}, Path=BindingContext.EditPromptStyleCommand}"
                                      CommandParameter="{Binding .}">
                             <ImageButton.Source>
-                                <FontImageSource Glyph="&#xe3c9;" FontFamily="{StaticResource IconFontRegular}" Size="30" Color="{StaticResource Cadet}" />
+                                <FontImageSource Glyph="&#xe3c9;" FontFamily="{StaticResource IconFontRegular}" Size="30" Color="{AppThemeBinding Light={StaticResource Cadet}, Dark={StaticResource Secondary}}" />
                             </ImageButton.Source>
                         </ImageButton>
 

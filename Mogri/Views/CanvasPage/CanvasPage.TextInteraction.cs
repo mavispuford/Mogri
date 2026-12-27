@@ -249,9 +249,10 @@ public partial class CanvasPage
         setSelectedTextElement(tappedTextElement);
 
         var now = DateTime.UtcNow;
+        var maxTapMovement = MaxTapMovementInViewPixels / Math.Max(1f, (float)MaskGrid.Scale);
         var isDoubleTap = _textInteraction.LastTapElementId == tappedTextElement.Id
             && (now - _textInteraction.LastTapTimestampUtc).TotalMilliseconds <= DoubleTapThresholdMilliseconds
-            && getPointDistance(_textInteraction.LastTapViewLocation, viewLocation) <= MaxTapMovementInViewPixels;
+            && getPointDistance(_textInteraction.LastTapViewLocation, viewLocation) <= maxTapMovement;
 
         if (isDoubleTap)
         {
@@ -283,7 +284,8 @@ public partial class CanvasPage
             return false;
         }
 
-        return getPointDistance(startPoint, viewLocation) <= MaxTapMovementInViewPixels;
+        var maxTapMovement = MaxTapMovementInViewPixels / Math.Max(1f, (float)MaskGrid.Scale);
+        return getPointDistance(startPoint, viewLocation) <= maxTapMovement;
     }
 
     private bool tryGetActiveTransformPoints(out SKPoint firstPoint, out SKPoint secondPoint)
@@ -311,6 +313,11 @@ public partial class CanvasPage
                 _textInteraction.SelectedTextElement.IsSelected = true;
             }
 
+            if (!ReferenceEquals(SelectedTextElement, textElement))
+            {
+                SelectedTextElement = textElement;
+            }
+
             return;
         }
 
@@ -326,7 +333,30 @@ public partial class CanvasPage
             _textInteraction.SelectedTextElement.IsSelected = true;
         }
 
+        if (!ReferenceEquals(SelectedTextElement, textElement))
+        {
+            SelectedTextElement = textElement;
+        }
+
         updateTextFlipButtonsVisibility();
+    }
+
+    private void onSelectedTextElementPropertyChanged(TextElementViewModel? oldValue, TextElementViewModel? newValue)
+    {
+        if (ReferenceEquals(_textInteraction.SelectedTextElement, newValue))
+        {
+            return;
+        }
+
+        if (newValue == null)
+        {
+            resetTextInteractionState(clearSelection: true, clearTapState: true);
+        }
+        else
+        {
+            setSelectedTextElement(newValue);
+            TemporaryCanvasView.InvalidateSurface();
+        }
     }
 
     private void resetTextInteractionState(bool clearSelection, bool clearTapState)
@@ -386,14 +416,6 @@ public partial class CanvasPage
 
     private void updateTextFlipButtonsVisibility()
     {
-        if (TextFlipButtonsLayout == null)
-        {
-            return;
-        }
-
-        TextFlipButtonsLayout.IsVisible = CurrentTool?.Type == ToolType.Text
-            && _textInteraction.SelectedTextElement != null;
-
         FlipSelectedTextHorizontallyCommand?.NotifyCanExecuteChanged();
         FlipSelectedTextVerticallyCommand?.NotifyCanExecuteChanged();
     }

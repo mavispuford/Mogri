@@ -9,7 +9,7 @@ This page describes the SD Forge Neo-specific setup, supported features, and kno
 1. Install SD Forge Neo and the model resources required by the model family you want to use.
 2. Start the server with `--listen` so the phone can reach it over the local network. Use `--port` if you need a port other than the default `7860`.
 3. On Windows, these arguments can be added to the `set COMMANDLINE_ARGS=` line in `webui-user.bat`.
-4. In Mogri, open Settings, select **SD Forge Neo**, and enter the server URL, for example `http://192.168.1.x:7860`.
+4. In Mogri, open Settings, select **SD Forge Neo**, and enter the server URL, for example `http://192.168.1.x:7860`. Tap **Test Connection** to verify reachability without saving or replacing the active connection (Mogri probes `/sdapi/v1/options`).
 5. Use Mogri's resource refresh action after installing or changing models, LoRAs, VAEs, text encoders, or upscalers.
 
 Mogri can send an optional custom authentication header with its requests (including the connectivity probe and resource discovery endpoints). Connection settings are saved per backend, and custom auth header values are stored in platform secure storage. Make sure the server firewall allows connections from the phone and that both devices are on a network that permits local traffic.

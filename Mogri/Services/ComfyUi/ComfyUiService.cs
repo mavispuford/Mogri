@@ -93,12 +93,15 @@ public class ComfyUiService : IImageGenerationBackend
         SupportsSamplerList = true,
         SupportsCancellation = true,
         SupportsLoras = true,
+        SupportsLoraMetadata = SupportsLoraMetadataEndpoint,
         SupportsSchedulers = true,
         SupportsVaes = true,
         SupportsTextEncoders = true,
         SupportsBatchCount = true,
         SupportsImg2ImgBatchSize = true,
-        UsesDirectSourceOnZeroDenoise = true
+        UsesDirectSourceOnZeroDenoise = true,
+        ReloadsGlobalCheckpointOnModelChange = false,
+        UsesModelSamplingShift = true
     };
 
     public ComfyUiService(
@@ -393,6 +396,58 @@ public class ComfyUiService : IImageGenerationBackend
             
             throw;
         }
+    }
+
+    public async Task<BackendConnectionTestResult> TestConnectionAsync(
+        BackendConnectionSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        Uri baseUri;
+        if (UsesComfyCloudApiKey)
+        {
+            if (string.IsNullOrWhiteSpace(settings.ComfyCloudApiKey))
+            {
+                return BackendConnectionTestResult.Failure("Comfy Cloud API key is required.");
+            }
+
+            if (!BackendConnectionHelper.TryValidateApiKey(settings.ComfyCloudApiKey, out var apiKeyError))
+            {
+                return BackendConnectionTestResult.Failure(apiKeyError ?? "Invalid Comfy Cloud API key.");
+            }
+
+            baseUri = new Uri(Constants.BackendUrls.ComfyCloud);
+        }
+        else
+        {
+            if (!BackendConnectionHelper.TryValidateServerUrl(settings.ServerUrl, out var parsedUri, out var urlError))
+            {
+                return BackendConnectionTestResult.Failure(urlError ?? "Invalid server URL.");
+            }
+
+            if (!BackendConnectionHelper.TryValidateCustomAuthHeader(settings.AuthHeaderName, settings.AuthHeaderValue, out var authError))
+            {
+                return BackendConnectionTestResult.Failure(authError ?? "Invalid auth header settings.");
+            }
+
+            baseUri = parsedUri!;
+        }
+
+        using var client = _httpClientFactory.CreateClient(BackendConnectionHelper.ConnectionTestHttpClientName);
+        BackendConnectionHelper.ConfigureComfyClientHeaders(client, UsesComfyCloudApiKey, settings);
+
+        var timeout = UsesComfyCloudApiKey ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(5);
+
+        return await BackendConnectionHelper.ProbeConnectionAsync(
+            client,
+            baseUri,
+            "api/system_stats",
+            "api/object_info",
+            Name,
+            UsesComfyCloudApiKey,
+            timeout,
+            cancellationToken);
     }
 
     public async Task<bool> CheckServerAsync(CancellationToken cancellationToken = default)
@@ -1022,7 +1077,7 @@ public class ComfyUiService : IImageGenerationBackend
         => Task.FromResult(_textEncoders);
 
     public Task<List<IModelViewModel>> GetModelsAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_models);
+        => Task.FromResult(_models.ToList());
 
     public Task<List<ILoraViewModel>> GetLorasAsync(CancellationToken cancellationToken = default)
     {

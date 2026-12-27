@@ -12,6 +12,12 @@
     <Border Background="{StaticResource Gray200TwentySixPercent}"
             StrokeThickness="0"
             StrokeShape="RoundRectangle 10">
+        <Border.Triggers>
+            <DataTrigger TargetType="Border" Binding="{Binding Failed}" Value="True">
+                <Setter Property="Stroke" Value="{StaticResource SteelRed}" />
+                <Setter Property="StrokeThickness" Value="1" />
+            </DataTrigger>
+        </Border.Triggers>
         <Grid HorizontalOptions="Fill"
           VerticalOptions="Fill">
             <Grid.GestureRecognizers>
@@ -32,6 +38,27 @@
                                IsVisible="{Binding IsLoading}"
                                IsRunning="{Binding IsLoading}"
                                Scale="{OnPlatform Android=1, iOS=1.5}"/>
+
+            <VerticalStackLayout HorizontalOptions="Center"
+                                 VerticalOptions="Center"
+                                 Spacing="6"
+                                 Padding="12"
+                                 IsVisible="{Binding Failed}">
+                <Image HorizontalOptions="Center"
+                       WidthRequest="36"
+                       HeightRequest="36">
+                    <Image.Source>
+                        <FontImageSource Glyph="&#xe000;"
+                                         FontFamily="{StaticResource IconFontRegular}"
+                                         Size="36"
+                                         Color="{StaticResource SteelRed}" />
+                    </Image.Source>
+                </Image>
+                <Label Text="Generation failed"
+                       FontSize="12"
+                       HorizontalTextAlignment="Center"
+                       TextColor="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource Gray200}}" />
+            </VerticalStackLayout>
         </Grid>
     </Border>
     

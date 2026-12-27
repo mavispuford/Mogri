@@ -13,6 +13,7 @@ public static class ViewModelRegistrations
     {
         builder.Services.AddTransient<IColorPickerPopupViewModel, ColorPickerPopupViewModel>();
         builder.Services.AddTransient<ICanvasHistoryPopupViewModel, CanvasHistoryPopupViewModel>();
+        builder.Services.AddTransient<ICanvasSendModePopupViewModel, CanvasSendModePopupViewModel>();
         builder.Services.AddTransient<IEditMaskItemPopupViewModel, EditMaskItemPopupViewModel>();
         builder.Services.AddTransient<ICanvasHistoryItemViewModel, CanvasHistoryItemViewModel>();
         builder.Services.AddTransient<IImageToImageSettingsPageViewModel, ImageToImageSettingsPageViewModel>();
@@ -29,7 +30,10 @@ public static class ViewModelRegistrations
         builder.Services.AddTransient<IHistoryItemViewModel, HistoryItemViewModel>();
         builder.Services.AddTransient<IHistoryItemPopupViewModel, HistoryItemPopupViewModel>();
         builder.Services.AddTransient<IResolutionSelectPopupViewModel, ResolutionSelectPopupViewModel>();
+        builder.Services.AddTransient<ISearchableOptionPopupViewModel, SearchableOptionPopupViewModel>();
         builder.Services.AddTransient<ILoraSelectionPageViewModel, LoraSelectionPageViewModel>();
+        builder.Services.AddTransient<ILoraCatalogItemViewModel, LoraCatalogItemViewModel>();
+        builder.Services.AddTransient<ISelectedLoraItemViewModel, SelectedLoraItemViewModel>();
         builder.Services.AddTransient<ILoraViewModel, LoraViewModel>();
         builder.Services.AddTransient<IModelViewModel, ModelViewModel>();
         builder.Services.AddTransient<IUpscalerViewModel, UpscalerViewModel>();

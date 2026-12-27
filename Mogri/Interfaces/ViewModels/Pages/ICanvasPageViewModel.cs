@@ -40,9 +40,25 @@ public interface ICanvasPageViewModel : IPageViewModel
 
     bool ShowMaskLayer { get; set; }
 
+    bool HasMaskActions { get; set; }
+
     SKBitmap? SourceBitmap { get; set; }
 
     bool SegmentationAdd { get; }
+
+    string SegmentationModeLabel { get; }
+
+    string AlphaLabel { get; }
+
+    bool IsNoiseActive { get; }
+
+    string NoiseLabel { get; }
+
+    bool HasCommittedMagicWandFill { get; set; }
+
+    bool ShowMagicWandHint { get; }
+
+    string MagicWandHintText { get; }
 
     SKBitmap? SegmentationBitmap { get; set; }
 
@@ -52,17 +68,27 @@ public interface ICanvasPageViewModel : IPageViewModel
 
     bool HasSegmentationImage { get; set; }
 
+    TextElementViewModel? SelectedTextElement { get; set; }
+
+    bool HasSelectedText { get; }
+
+    bool CanUndo { get; }
+
+    bool CanRedo { get; }
+
     IAsyncRelayCommand UndoCommand { get; }
 
-    IAsyncRelayCommand ClearCommand { get; }
+    IAsyncRelayCommand RedoCommand { get; }
 
-    bool ShowContextMenu { get; set; }
+    IAsyncRelayCommand ClearCommand { get; }
 
     bool GettingColorPalette { get; set; }
 
     bool ShowActions { get; set; }
 
     IAsyncRelayCommand BeginCropImageRectCommand { get; }
+
+    IAsyncRelayCommand BeginCropImageRectWithOptionsCommand { get; }
 
     IRelayCommand ChangeBoundingBoxSizeCommand { get; }
 
@@ -81,6 +107,8 @@ public interface ICanvasPageViewModel : IPageViewModel
     IAsyncRelayCommand SaveCommand { get; }
 
     IAsyncRelayCommand SendToImageToImageCommand { get; }
+
+    IAsyncRelayCommand SendToImageToImageWithOptionsCommand { get; }
 
     IRelayCommand ToggleMaskLayerVisibilityCommand { get; }
 
@@ -104,7 +132,11 @@ public interface ICanvasPageViewModel : IPageViewModel
 
     IRelayCommand? FlipSelectedTextVerticallyCommand { get; set; }
 
-    bool IsZoomMode { get; }
+    double ZoomScale { get; set; }
+
+    bool IsZoomed { get; }
+
+    string ZoomLabel { get; }
 
     IAsyncRelayCommand SetResolutionCommand { get; }
 
@@ -118,7 +150,13 @@ public interface ICanvasPageViewModel : IPageViewModel
 
     IAsyncRelayCommand<TextElementViewModel> EditTextCommand { get; }
 
+    IAsyncRelayCommand EditSelectedTextCommand { get; }
+
+    IRelayCommand DeleteSelectedTextCommand { get; }
+
     IAsyncRelayCommand PatchCommand { get; }
 
     bool PreserveZoomOnNextBitmapChange { get; set; }
+
+    void ResetSelectedTextStyleUndoCapture();
 }

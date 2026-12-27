@@ -359,6 +359,126 @@ public class CanvasSegmentationCoordinatorTests
         Assert.Null(result);
     }
 
+    [Fact]
+    public async Task WaitForPendingSetImageAsync_WhenSetImageInProgress_WaitsUntilComplete()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var bitmap = CreateBitmap(SKColors.Red);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        segmentationService
+            .Setup(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns<SKBitmap, CancellationToken>(async (_, _) =>
+            {
+                started.TrySetResult(true);
+                await release.Task;
+                return true;
+            });
+
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var setImageTask = coordinator.SetImageAsync(bitmap);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        var waitTask = coordinator.WaitForPendingSetImageAsync(CancellationToken.None);
+        Assert.False(waitTask.IsCompleted);
+
+        release.TrySetResult(true);
+        await waitTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await setImageTask;
+
+        // Assert
+        Assert.True(waitTask.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task WaitForPendingSetImageAsync_WhenCancelled_ThrowsOperationCanceledException()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var bitmap = CreateBitmap(SKColors.Red);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        segmentationService
+            .Setup(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns<SKBitmap, CancellationToken>(async (_, _) =>
+            {
+                started.TrySetResult(true);
+                await release.Task;
+                return true;
+            });
+
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var setImageTask = coordinator.SetImageAsync(bitmap);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // Act & Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => coordinator.WaitForPendingSetImageAsync(cts.Token));
+
+        release.TrySetResult(true);
+        await setImageTask;
+    }
+
+    [Fact]
+    public async Task DoSegmentationAsync_AddThenSubtractWithoutReset_PreservesRawMaskWithoutDoublePadding()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var firstMask = CreateBitmap(SKColors.Transparent);
+        firstMask.SetPixel(0, 0, SKColors.Red);
+        using var secondMask = CreateBitmap(SKColors.Transparent);
+        secondMask.SetPixel(1, 1, SKColors.Red);
+        var paddedInputs = new List<SKColor>();
+        var callCount = 0;
+
+        segmentationService
+            .Setup(service => service.DoSegmentation(It.IsAny<SKPoint[]>(), false))
+            .ReturnsAsync(() => ++callCount == 1 ? firstMask.Copy() : secondMask.Copy());
+
+        canvasBitmapService
+            .Setup(service => service.ApplyMaskPadding(It.IsAny<SKBitmap>(), 2))
+            .Returns<SKBitmap, int>((raw, _) =>
+            {
+                // Record a sentinel pixel at (1, 0) that padding adds, so double-padding would carry it into the next call.
+                paddedInputs.Add(raw.GetPixel(1, 0));
+                var padded = raw.Copy();
+                padded.SetPixel(1, 0, SKColors.Red);
+                return padded;
+            });
+
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+
+        // Act
+        using var firstResult = (await coordinator.DoSegmentationAsync(new CanvasSegmentationRequest
+        {
+            Points = [new SKPoint(0, 0)],
+            SegmentationAdd = true,
+            Padding = 2
+        }))!.SegmentationBitmap;
+
+        using var secondResult = (await coordinator.DoSegmentationAsync(new CanvasSegmentationRequest
+        {
+            Points = [new SKPoint(1, 1)],
+            CurrentSegmentationBitmap = firstResult,
+            SegmentationAdd = false,
+            Padding = 2
+        }))!.SegmentationBitmap;
+
+        // Assert
+        Assert.Equal(2, paddedInputs.Count);
+        Assert.Equal((byte)0, paddedInputs[0].Alpha);
+        Assert.Equal((byte)0, paddedInputs[1].Alpha);
+    }
+
     private static SKBitmap CreateBitmap(SKColor color)
     {
         var bitmap = new SKBitmap(2, 2);

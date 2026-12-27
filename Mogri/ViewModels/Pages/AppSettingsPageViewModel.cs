@@ -18,6 +18,7 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
     private readonly IPopupService _popupService;
     private readonly Dictionary<string, BackendConnectionSettings> _initialSettingsByBackend = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BackendConnectionSettings> _draftSettingsByBackend = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _testConnectionCts;
     private bool _isLoaded;
 
     [ObservableProperty]
@@ -39,6 +40,18 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
 
     [ObservableProperty]
     public partial string CustomAuthHeaderValue { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsTestingConnection { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasConnectionTestResult))]
+    public partial string? ConnectionTestMessage { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsConnectionTestSuccess { get; set; }
+
+    public bool HasConnectionTestResult => !string.IsNullOrWhiteSpace(ConnectionTestMessage);
 
     public bool IsComfyCloudSelected => BackendConnectionHelper.IsComfyCloudBackend(SelectedBackend);
     public bool IsServerUrlVisible => !IsComfyCloudSelected;
@@ -71,8 +84,16 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         await loadAllSettingsAsync();
     }
 
+    public override async Task OnNavigatedFromAsync()
+    {
+        cancelConnectionTest();
+        await base.OnNavigatedFromAsync();
+    }
+
     partial void OnSelectedBackendChanged(string oldValue, string newValue)
     {
+        clearConnectionTestResult();
+
         if (!_isLoaded)
         {
             return;
@@ -86,15 +107,131 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         loadFieldsFromDraft(newValue);
     }
 
+    partial void OnServerUrlChanged(string value)
+    {
+        clearConnectionTestResult();
+    }
+
+    partial void OnComfyCloudApiKeyChanged(string value)
+    {
+        clearConnectionTestResult();
+    }
+
+    partial void OnCustomAuthHeaderNameChanged(string value)
+    {
+        clearConnectionTestResult();
+    }
+
+    partial void OnCustomAuthHeaderValueChanged(string value)
+    {
+        clearConnectionTestResult();
+    }
+
     [RelayCommand]
     private async Task Cancel()
     {
+        cancelConnectionTest();
         await NavigationService.GoBackAsync();
+    }
+
+    public override bool OnBackButtonPressed()
+    {
+        CancelCommand.Execute(null);
+        return true;
+    }
+
+    [RelayCommand]
+    private async Task TestConnection()
+    {
+        cancelConnectionTest();
+
+        var draft = new BackendConnectionSettings
+        {
+            ServerUrl = ServerUrl,
+            AuthHeaderName = CustomAuthHeaderName,
+            AuthHeaderValue = CustomAuthHeaderValue,
+            ComfyCloudApiKey = ComfyCloudApiKey
+        };
+
+        string? validationError;
+        if (BackendConnectionHelper.IsComfyCloudBackend(SelectedBackend))
+        {
+            if (string.IsNullOrWhiteSpace(draft.ComfyCloudApiKey))
+            {
+                setConnectionTestResult(false, "Comfy Cloud API key is required.");
+                return;
+            }
+
+            if (!BackendConnectionHelper.TryValidateApiKey(draft.ComfyCloudApiKey, out validationError))
+            {
+                setConnectionTestResult(false, validationError ?? "Invalid Comfy Cloud API key.");
+                return;
+            }
+        }
+        else
+        {
+            if (!BackendConnectionHelper.TryValidateServerUrl(draft.ServerUrl, out _, out validationError))
+            {
+                setConnectionTestResult(false, validationError ?? "Invalid server URL.");
+                return;
+            }
+
+            if (!BackendConnectionHelper.TryValidateCustomAuthHeader(draft.AuthHeaderName, draft.AuthHeaderValue, out validationError))
+            {
+                setConnectionTestResult(false, validationError ?? "Invalid auth header settings.");
+                return;
+            }
+        }
+
+        var backend = _backendRegistry.GetBackend(SelectedBackend);
+        if (backend == null)
+        {
+            setConnectionTestResult(false, "Selected backend is not available.");
+            return;
+        }
+
+        using var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        var previousCts = Interlocked.Exchange(ref _testConnectionCts, cts);
+        previousCts?.Cancel();
+
+        IsTestingConnection = true;
+        ConnectionTestMessage = null;
+        IsConnectionTestSuccess = false;
+
+        try
+        {
+            var result = await backend.TestConnectionAsync(draft, token);
+            if (!token.IsCancellationRequested)
+            {
+                setConnectionTestResult(result.IsSuccess, result.Message);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another test, input edit, or navigation.
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                setConnectionTestResult(false, UserErrorMessageHelper.FromException(ex, "Connection test failed.").Message);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _testConnectionCts, null, cts), cts))
+            {
+                IsTestingConnection = false;
+            }
+        }
     }
 
     [RelayCommand]
     private async Task ConfirmSettings()
     {
+        cancelConnectionTest();
+
         if (!_isLoaded && !await loadAllSettingsAsync())
         {
             return;
@@ -158,7 +295,7 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Save Error", $"Failed to save connection settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to save connection settings. Please try again.", "Save Error");
             return;
         }
 
@@ -185,6 +322,7 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         ComfyCloudApiKey = string.Empty;
         CustomAuthHeaderName = string.Empty;
         CustomAuthHeaderValue = string.Empty;
+        clearConnectionTestResult();
 
         if (!string.IsNullOrEmpty(SelectedBackend))
         {
@@ -216,7 +354,7 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Load Error", $"Failed to load connection settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load connection settings. Please try again.", "Load Error");
             return false;
         }
     }
@@ -263,5 +401,38 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
         }
 
         return draft;
+    }
+
+    private void setConnectionTestResult(bool isSuccess, string message)
+    {
+        IsConnectionTestSuccess = isSuccess;
+        ConnectionTestMessage = message;
+    }
+
+    private void clearConnectionTestResult()
+    {
+        cancelConnectionTest();
+        IsConnectionTestSuccess = false;
+        ConnectionTestMessage = null;
+    }
+
+    private void cancelConnectionTest()
+    {
+        // Disposal is owned by TestConnection's `using` block so in-flight linked CTS calls never hit ObjectDisposedException.
+        var cts = Interlocked.Exchange(ref _testConnectionCts, null);
+        IsTestingConnection = false;
+        if (cts == null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed by TestConnection's using block.
+        }
     }
 }

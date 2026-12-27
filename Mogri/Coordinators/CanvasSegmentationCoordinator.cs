@@ -15,6 +15,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
     private readonly ISegmentationService _segmentationService;
 
     private CancellationTokenSource? _setSegmentationImageCancellationTokenSource;
+    private TaskCompletionSource<bool>? _setImageIdleTcs;
     private int _setSegmentationImageRequestCount;
     private int _setSegmentationImageVersion;
     private int _doingSegmentation;
@@ -46,6 +47,11 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             if (_disposed)
             {
                 return;
+            }
+
+            if (_setSegmentationImageRequestCount == 0)
+            {
+                _setImageIdleTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             }
 
             _setSegmentationImageRequestCount++;
@@ -93,6 +99,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             var shouldRaiseStateChanged = false;
             var isSettingImage = false;
             var publishedHasSegmentationImage = false;
+            TaskCompletionSource<bool>? idleTcsToComplete = null;
 
             lock (_setSegmentationImageLock)
             {
@@ -104,6 +111,12 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
                 _setSegmentationImageRequestCount--;
                 isSettingImage = _setSegmentationImageRequestCount > 0;
+                if (!isSettingImage)
+                {
+                    idleTcsToComplete = _setImageIdleTcs;
+                    _setImageIdleTcs = null;
+                }
+
                 publishedHasSegmentationImage = _hasSegmentationImage;
 
                 if (ReferenceEquals(_setSegmentationImageCancellationTokenSource, currentSetSegmentationImageCancellationTokenSource))
@@ -112,6 +125,8 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                     shouldDisposeCurrentSetSegmentationImageCancellationTokenSource = true;
                 }
             }
+
+            idleTcsToComplete?.TrySetResult(true);
 
             if (shouldDisposeCurrentSetSegmentationImageCancellationTokenSource)
             {
@@ -123,6 +138,22 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                 RaiseImageStateChanged(isSettingImage, publishedHasSegmentationImage);
             }
         }
+    }
+
+    public Task WaitForPendingSetImageAsync(CancellationToken cancellationToken = default)
+    {
+        Task? pendingTask;
+        lock (_setSegmentationImageLock)
+        {
+            pendingTask = _setImageIdleTcs?.Task;
+        }
+
+        if (pendingTask == null || pendingTask.IsCompleted)
+        {
+            return Task.CompletedTask;
+        }
+
+        return pendingTask.WaitAsync(cancellationToken);
     }
 
     public async Task<CanvasSegmentationMaskUpdateResult?> DoSegmentationAsync(CanvasSegmentationRequest request)
@@ -141,6 +172,12 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         try
         {
+            int generation;
+            lock (_rawMaskLock)
+            {
+                generation = _maskGeneration;
+            }
+
             var maskBitmap = await _segmentationService.DoSegmentation(request.Points);
             if (maskBitmap == null)
             {
@@ -150,7 +187,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             SKBitmap paddedBitmap;
             lock (_rawMaskLock)
             {
-                if (_disposed)
+                if (_disposed || _maskGeneration != generation)
                 {
                     maskBitmap.Dispose();
                     return null;
@@ -182,6 +219,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                     _rawSegmentationBitmap = mergedBitmap;
                 }
 
+                _maskGeneration++;
                 paddedBitmap = _canvasBitmapService.ApplyMaskPadding(_rawSegmentationBitmap, request.Padding)
                     ?? _rawSegmentationBitmap.Copy();
             }
@@ -341,6 +379,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
     public void Dispose()
     {
         CancellationTokenSource? ctsToDispose;
+        TaskCompletionSource<bool>? idleTcsToComplete;
 
         lock (_setSegmentationImageLock)
         {
@@ -354,6 +393,8 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             _hasSegmentationImage = false;
             ctsToDispose = _setSegmentationImageCancellationTokenSource;
             _setSegmentationImageCancellationTokenSource = null;
+            idleTcsToComplete = _setImageIdleTcs;
+            _setImageIdleTcs = null;
 
             lock (_rawMaskLock)
             {
@@ -362,6 +403,8 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                 _rawSegmentationBitmap = null;
             }
         }
+
+        idleTcsToComplete?.TrySetResult(true);
 
         if (ctsToDispose != null)
         {

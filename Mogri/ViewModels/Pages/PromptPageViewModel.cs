@@ -7,6 +7,7 @@ using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
 using Mogri.Models;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Mogri.Helpers;
 
 namespace Mogri.ViewModels;
@@ -20,6 +21,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     private readonly IMainThreadService _mainThreadService;
 
     private PromptSettings? _settings;
+    private int _loadVersion;
 
     [ObservableProperty]
     public partial string? Prompt { get; set; }
@@ -42,6 +44,8 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [ObservableProperty]
     public partial ObservableCollection<IPromptStyleViewModel> SelectedPromptStyles { get; set; } = new();
 
+    public bool HasSelectedPromptStyles => SelectedPromptStyles.Count > 0;
+
     public PromptPageViewModel(
         IImageGenerationCoordinator stableDiffusionService,
         ILoadingCoordinator loadingCoordinator,
@@ -56,11 +60,36 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
         _promptStyleService = promptStyleService ?? throw new ArgumentNullException(nameof(promptStyleService));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
         _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
+
+        SelectedPromptStyles.CollectionChanged += onSelectedPromptStylesCollectionChanged;
+    }
+
+    partial void OnSelectedPromptStylesChanged(
+        ObservableCollection<IPromptStyleViewModel> oldValue,
+        ObservableCollection<IPromptStyleViewModel> newValue)
+    {
+        if (oldValue != null)
+        {
+            oldValue.CollectionChanged -= onSelectedPromptStylesCollectionChanged;
+        }
+
+        if (newValue != null)
+        {
+            newValue.CollectionChanged += onSelectedPromptStylesCollectionChanged;
+        }
+
+        OnPropertyChanged(nameof(HasSelectedPromptStyles));
+    }
+
+    private void onSelectedPromptStylesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasSelectedPromptStyles));
     }
 
     [RelayCommand]
     private void ResetPage()
     {
+        Interlocked.Increment(ref _loadVersion);
         Prompt = string.Empty;
         NegativePrompt = string.Empty;
         SelectedPromptStyles.Clear();
@@ -75,6 +104,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
     {
+        Interlocked.Increment(ref _loadVersion);
         if (query.TryGetValue(NavigationParams.PromptSettings, out var promptSettings) &&
             promptSettings is PromptSettings settings)
         {
@@ -105,6 +135,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
             return;
         }
 
+        var loadVersion = Volatile.Read(ref _loadVersion);
         var configuredStyles = _settings.PromptStyles?.ToList();
         var configuredLoras = _settings.Loras?.ToList();
 
@@ -132,8 +163,17 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
                     await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
+                        if (loadVersion != Volatile.Read(ref _loadVersion))
+                        {
+                            return;
+                        }
+
                         AvailablePromptStyles = availablePromptStyles;
                         reconcileCollection(SelectedPromptStyles, matchingStyles, style => style.Name);
+                        if (_settings != null)
+                        {
+                            _settings.PromptStyles = SelectedPromptStyles.Distinct().ToList();
+                        }
                     });
                 }),
                 Task.Run(async () =>
@@ -148,20 +188,30 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
                     await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
+                        if (loadVersion != Volatile.Read(ref _loadVersion))
+                        {
+                            return;
+                        }
+
                         AvailableLoras = availableLoras;
                         reconcileCollection(SelectedLoras, matchingLoras, lora => lora.Name);
+                        if (_settings != null)
+                        {
+                            _settings.Loras = SelectedLoras.Distinct().ToList();
+                        }
                     });
                 }));
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Failed to load settings: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Failed to load prompt settings. Please try again.");
         }
     }
 
     [RelayCommand]
     private void RemovePromptStyle(IPromptStyleViewModel promptStyleViewModel)
     {
+        Interlocked.Increment(ref _loadVersion);
         SelectedPromptStyles.Remove(promptStyleViewModel);
 
         if (_settings != null)
@@ -173,6 +223,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [RelayCommand]
     private void RemoveLora(ILoraViewModel loraViewModel)
     {
+        Interlocked.Increment(ref _loadVersion);
         SelectedLoras.Remove(loraViewModel);
 
         if (_settings != null)
@@ -185,7 +236,16 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [RelayCommand]
     private async Task ShowPromptStyleExtractionPrompt()
     {
-        var accepted = await _popupService.DisplayAlertAsync("Extract Style?", "Would you like to extract the prompts from the selected styles?", "OK", "Cancel");
+        if (!SelectedPromptStyles.Any())
+        {
+            return;
+        }
+
+        var accepted = await _popupService.DisplayAlertAsync(
+            "Bake Styles into Prompt?",
+            "Combine the selected styles into your prompt text and clear the style pills?",
+            "Bake",
+            "Cancel");
 
         if (accepted && SelectedPromptStyles.Any())
         {

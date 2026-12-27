@@ -17,7 +17,10 @@ public static class NavigationParams
     public const string ImageWidth = nameof(ImageWidth);
     public const string InitImgString = nameof(InitImgString);
     public const string InitImgThumbnail = nameof(InitImgThumbnail);
+    public const string SourceImgString = nameof(SourceImgString);
+    public const string IsBoundingBoxSnip = nameof(IsBoundingBoxSnip);
     public const string MaskImgString = nameof(MaskImgString);
+    public const string ModelType = nameof(ModelType);
     public const string PromptPlaceholder = nameof(PromptPlaceholder);
     public const string PromptSettings = nameof(PromptSettings);
     public const string PromptStyle = nameof(PromptStyle);
@@ -25,4 +28,9 @@ public static class NavigationParams
     public const string Width = nameof(Width);
     public const string Height = nameof(Height);
     public const string LoadingMessage = nameof(LoadingMessage);
+    public const string OptionTitle = nameof(OptionTitle);
+    public const string OptionPlaceholder = nameof(OptionPlaceholder);
+    public const string OptionItems = nameof(OptionItems);
+    public const string SelectedOptionKey = nameof(SelectedOptionKey);
+    public const string OptionEmptyMessage = nameof(OptionEmptyMessage);
 }

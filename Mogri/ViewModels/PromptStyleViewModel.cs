@@ -10,11 +10,11 @@ public partial class PromptStyleViewModel : BaseViewModel, IPromptStyleViewModel
     public partial object? EntityId { get; set; }
 
     [ObservableProperty]
-    public partial string Name { get; set; }
+    public partial string Name { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string Prompt { get; set; }
+    public partial string Prompt { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string NegativePrompt { get; set; }
+    public partial string NegativePrompt { get; set; } = string.Empty;
 }

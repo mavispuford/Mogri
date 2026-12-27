@@ -42,11 +42,31 @@ public static class ComfyUiSamplingHelper
             return exactMatch;
         }
 
-        if (!string.IsNullOrWhiteSpace(requestedSampler) &&
-            SamplerAliases.TryGetValue(requestedSampler.Trim(), out var alias))
+        if (!string.IsNullOrWhiteSpace(requestedSampler))
         {
-            return samplers.FirstOrDefault(sampler =>
-                string.Equals(sampler, alias, StringComparison.OrdinalIgnoreCase));
+            var trimmed = requestedSampler.Trim();
+            if (SamplerAliases.TryGetValue(trimmed, out var alias))
+            {
+                var forwardMatch = samplers.FirstOrDefault(sampler =>
+                    string.Equals(sampler, alias, StringComparison.OrdinalIgnoreCase));
+                if (forwardMatch != null)
+                {
+                    return forwardMatch;
+                }
+            }
+
+            foreach (var (displayLabel, serverName) in SamplerAliases)
+            {
+                if (string.Equals(serverName, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    var reverseMatch = samplers.FirstOrDefault(sampler =>
+                        string.Equals(sampler, displayLabel, StringComparison.OrdinalIgnoreCase));
+                    if (reverseMatch != null)
+                    {
+                        return reverseMatch;
+                    }
+                }
+            }
         }
 
         return null;

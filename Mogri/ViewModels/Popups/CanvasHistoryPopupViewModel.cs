@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Popups;
@@ -32,10 +33,30 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
     private Action<CanvasActionViewModel>? _onActionDuplicateCallback;
     private Func<TextElementViewModel, Task>? _onTextDeleteCallback;
     private Action<TextElementViewModel>? _onTextDuplicateCallback;
+    private Action? _onClearMasksCallback;
     private Func<Task>? _onClearAllCallback;
 
     [ObservableProperty]
     private ObservableCollection<ICanvasHistoryItemViewModel> _items = new();
+
+    [ObservableProperty]
+    private ObservableCollection<ICanvasHistoryItemViewModel> _layerItems = new();
+
+    [ObservableProperty]
+    private ObservableCollection<ICanvasHistoryItemViewModel> _checkpointItems = new();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSectionDivider))]
+    private bool _hasLayers;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSectionDivider))]
+    private bool _hasCheckpoints;
+
+    public bool ShowSectionDivider => HasLayers && HasCheckpoints;
+
+    [ObservableProperty]
+    private bool _isEmpty = true;
 
     public CanvasHistoryPopupViewModel(IPopupService popupService, IServiceProvider serviceProvider, ICanvasHistoryService canvasHistoryService) : base(popupService)
     {
@@ -104,6 +125,11 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
             _onTextDuplicateCallback = textDuplicateCallback;
         }
 
+        if (query.TryGetValue("OnClearMasks", out var clearMasksObj) && clearMasksObj is Action clearMasksCallback)
+        {
+            _onClearMasksCallback = clearMasksCallback;
+        }
+
         if (query.TryGetValue("OnClearAll", out var clearAllObj) && clearAllObj is Func<Task> clearAllCallback)
         {
             _onClearAllCallback = clearAllCallback;
@@ -120,6 +146,11 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
         }
 
         Items.Clear();
+        LayerItems.Clear();
+        CheckpointItems.Clear();
+        HasLayers = false;
+        HasCheckpoints = false;
+        IsEmpty = true;
     }
 
     private void LoadActions()
@@ -179,7 +210,20 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
             }
 
             Items.Add(item);
+
+            if (item.IsSnapshot)
+            {
+                CheckpointItems.Add(item);
+            }
+            else
+            {
+                LayerItems.Add(item);
+            }
         }
+
+        HasLayers = LayerItems.Count > 0;
+        HasCheckpoints = CheckpointItems.Count > 0;
+        IsEmpty = !HasLayers && !HasCheckpoints;
     }
 
     private void OnDuplicateItem(ICanvasHistoryItemViewModel item)
@@ -302,7 +346,12 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
     private async Task ClearAll()
     {
         var result = await _popupService.DisplayAlertAsync("Clear all?", "This will clear all items including image undo checkpoints. Continue?", "YES", "Cancel");
-        if (result)
+        if (!result)
+        {
+            return;
+        }
+
+        try
         {
             if (_onClearAllCallback != null)
             {
@@ -321,10 +370,14 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
                 }
                 await _canvasHistoryService.ClearAllAsync();
             }
-            
+
             disposeItems();
 
             await ClosePopupAsync();
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to clear canvas items. Please try again.");
         }
     }
 
@@ -345,6 +398,8 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
                 }
             }
             
+            _onClearMasksCallback?.Invoke();
+
             LoadActions();
         }
     }
@@ -366,6 +421,7 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
         _onActionDuplicateCallback = null;
         _onTextDeleteCallback = null;
         _onTextDuplicateCallback = null;
+        _onClearMasksCallback = null;
         _onClearAllCallback = null;
 
         return base.OnDisappearingAsync();

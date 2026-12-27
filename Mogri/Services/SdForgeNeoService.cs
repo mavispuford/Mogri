@@ -128,6 +128,36 @@ namespace Mogri.Services
             Initialized = true;
         }
 
+        public async Task<BackendConnectionTestResult> TestConnectionAsync(
+            BackendConnectionSettings settings,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+
+            if (!BackendConnectionHelper.TryValidateServerUrl(settings.ServerUrl, out var baseUri, out var urlError) || baseUri == null)
+            {
+                return BackendConnectionTestResult.Failure(urlError ?? "Invalid server URL.");
+            }
+
+            if (!BackendConnectionHelper.TryValidateCustomAuthHeader(settings.AuthHeaderName, settings.AuthHeaderValue, out var authError))
+            {
+                return BackendConnectionTestResult.Failure(authError ?? "Invalid auth header settings.");
+            }
+
+            using var client = _httpClientFactory.CreateClient(BackendConnectionHelper.ConnectionTestHttpClientName);
+            BackendConnectionHelper.ApplyCustomAuthHeader(client, settings.AuthHeaderName, settings.AuthHeaderValue);
+
+            return await BackendConnectionHelper.ProbeConnectionAsync(
+                client,
+                baseUri,
+                "sdapi/v1/options",
+                fallbackOn404RelativePath: null,
+                Name,
+                isComfyCloud: false,
+                TimeSpan.FromSeconds(5),
+                cancellationToken);
+        }
+
         public async Task<bool> CheckServerAsync(CancellationToken cancellationToken = default)
         {
             if (_client == null)

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 using SkiaSharp;
@@ -12,6 +13,7 @@ namespace Mogri.ViewModels;
 public partial class CanvasPageViewModel
 {
     private const string PngContentType = "image/png";
+    private bool _includePaintAndMasksOnSave;
 
     [RelayCommand]
     private async Task Save()
@@ -28,33 +30,60 @@ public partial class CanvasPageViewModel
             return;
         }
 
+        if (hasMaskActions())
+        {
+            const string includeOverlays = "Include Paint & Masks";
+            var baseOnly = TextElements.Count > 0 ? "Image & Text Only" : "Base Image Only";
+
+            var selection = await _popupService.DisplayActionSheetAsync(
+                "Unflattened Paint/Masks",
+                "Cancel",
+                null,
+                includeOverlays,
+                baseOnly);
+
+            if (selection == includeOverlays)
+            {
+                _includePaintAndMasksOnSave = true;
+            }
+            else if (selection == baseOnly)
+            {
+                _includePaintAndMasksOnSave = false;
+            }
+            else
+            {
+                return;
+            }
+        }
+        else
+        {
+            _includePaintAndMasksOnSave = false;
+        }
+
         await (PrepareForSavingCommand?.ExecuteAsync(FinishSavingCommand) ?? Task.CompletedTask);
     }
 
-    private async Task<bool> AskUseCanvasMode()
+    private async Task<bool> askUseCanvasModeAsync(string title, bool isSnip)
     {
-        var hasMaskActions = CanvasActions != null
-            && CanvasActions.Any(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask);
-
-        if (!hasMaskActions)
+        if (!hasMaskActions())
         {
             _currentCanvasUseMode = CanvasUseMode.ImageOnly;
             return true;
         }
 
-        const string inpaint = "Paint and Mask (inpainting)";
-        const string paintOnly = "Paint only (NO mask)";
-        const string maskOnly = "Mask only (NO Paint)";
-        const string imageOnly = "Image only";
+        var parameters = new Dictionary<string, object>
+        {
+            { NavigationParams.OptionTitle, title },
+            { NavigationParams.IsBoundingBoxSnip, isSnip }
+        };
 
-        var selection = await _popupService.DisplayActionSheetAsync("Image Mode", "Cancel", null, inpaint, paintOnly, maskOnly, imageOnly);
+        var result = await _popupService.ShowPopupForResultAsync("CanvasSendModePopup", parameters);
+        if (result is not CanvasUseMode selectedMode)
+        {
+            return false;
+        }
 
-        if (selection == inpaint) _currentCanvasUseMode = CanvasUseMode.Inpaint;
-        else if (selection == paintOnly) _currentCanvasUseMode = CanvasUseMode.PaintOnly;
-        else if (selection == maskOnly) _currentCanvasUseMode = CanvasUseMode.MaskOnly;
-        else if (selection == imageOnly) _currentCanvasUseMode = CanvasUseMode.ImageOnly;
-        else return false;
-
+        _currentCanvasUseMode = selectedMode;
         return true;
     }
 
@@ -70,12 +99,39 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        if (!await AskUseCanvasMode())
+        _currentCanvasUseMode = hasMaskActions() ? CanvasUseMode.Inpaint : CanvasUseMode.ImageOnly;
+        _pendingBoundingBoxSnip = null;
+
+        await (PrepareForSavingCommand?.ExecuteAsync(FinishSendingToImageToImageCommand) ?? Task.CompletedTask);
+    }
+
+    [RelayCommand]
+    private async Task SendToImageToImageWithOptionsAsync()
+    {
+        ShowActions = false;
+
+        if (SourceBitmap == null)
         {
+            await _toastService.ShowAsync("There is no image to send.");
+
             return;
         }
 
-        await (PrepareForSavingCommand?.ExecuteAsync(FinishSendingToImageToImageCommand) ?? Task.CompletedTask);
+        try
+        {
+            if (!await askUseCanvasModeAsync("Send Canvas As", isSnip: false))
+            {
+                return;
+            }
+
+            _pendingBoundingBoxSnip = null;
+
+            await (PrepareForSavingCommand?.ExecuteAsync(FinishSendingToImageToImageCommand) ?? Task.CompletedTask);
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Unable to send canvas image. Please try again.");
+        }
     }
 
     [RelayCommand]
@@ -90,12 +146,39 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        if (!await AskUseCanvasMode())
+        _currentCanvasUseMode = hasMaskActions() ? CanvasUseMode.Inpaint : CanvasUseMode.ImageOnly;
+        capturePendingBoundingBoxSnip();
+
+        await (PrepareForSavingCommand?.ExecuteAsync(FinishCroppingWithBoundingBoxCommand) ?? Task.CompletedTask);
+    }
+
+    [RelayCommand]
+    private async Task BeginCropImageRectWithOptionsAsync()
+    {
+        ShowActions = false;
+
+        if (SourceBitmap == null)
         {
+            await _toastService.ShowAsync("There is no image data to crop.");
+
             return;
         }
 
-        await (PrepareForSavingCommand?.ExecuteAsync(FinishCroppingWithBoundingBoxCommand) ?? Task.CompletedTask);
+        try
+        {
+            if (!await askUseCanvasModeAsync("Snip Selection As", isSnip: true))
+            {
+                return;
+            }
+
+            capturePendingBoundingBoxSnip();
+
+            await (PrepareForSavingCommand?.ExecuteAsync(FinishCroppingWithBoundingBoxCommand) ?? Task.CompletedTask);
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Unable to snip selection. Please try again.");
+        }
     }
 
     [RelayCommand]
@@ -105,7 +188,10 @@ public partial class CanvasPageViewModel
         {
             try
             {
-                var fileName = await _canvasWorkflowCoordinator.SaveImageAsync(sourceBitmap);
+                var actionsToComposite = _includePaintAndMasksOnSave
+                    ? CanvasActions.Where(a => a.CanvasActionType == CanvasActionType.Mask).Cast<ICanvasRenderAction>().ToArray()
+                    : null;
+                var fileName = await _canvasWorkflowCoordinator.SaveImageAsync(sourceBitmap, actionsToComposite, _includePaintAndMasksOnSave);
                 await _toastService.ShowAsync($"{fileName} saved.");
             }
             catch (Exception)
@@ -150,13 +236,9 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        var result = await _popupService.DisplayAlertAsync("Flatten Canvas?",
-            "This will apply the paint/masks and replace the current canvas image. This can be undone.\n\nContinue?",
-            "YES",
-            "NO");
-
-        if (!result)
+        if (!hasMaskActions() && TextElements.Count == 0)
         {
+            await _toastService.ShowAsync("Nothing to flatten.");
             return;
         }
 
@@ -168,29 +250,50 @@ public partial class CanvasPageViewModel
     {
         await ExecuteWithPreparedSourceBitmapAsync(result, async (sourceBitmap, preparedSourceBitmap) =>
         {
-            var snapshotId = await pushSnapshotAsync("Flatten", true);
+            string? snapshotId = null;
             var transferredPreparedSourceBitmapOwnership = false;
+            var committed = false;
 
-            var flattenResult = await _canvasWorkflowCoordinator.ApplyPaintAndMasksAsync(CreateFlattenWorkflowRequest(sourceBitmap, preparedSourceBitmap));
-            if (flattenResult != null)
+            try
             {
-                await _mainThreadService.InvokeOnMainThreadAsync(() =>
+                snapshotId = await pushSnapshotAsync("Flatten", true);
+
+                var flattenResult = await _canvasWorkflowCoordinator.ApplyPaintAndMasksAsync(CreateFlattenWorkflowRequest(sourceBitmap, preparedSourceBitmap));
+                if (flattenResult != null)
                 {
-                    replaceSourceBitmap(flattenResult.MergedBitmap);
-
-                    clearCanvasActions();
-                    TextElements.Clear();
-                    ClearSegmentationMask();
-
-                    transferredPreparedSourceBitmapOwnership = flattenResult.TransfersPreparedSourceBitmapOwnership;
-
-                    if (snapshotId != null)
+                    await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
-                        insertSnapshotMarker(snapshotId, "Flatten", true);
-                    }
-                });
+                        clearRedoStack();
+                        PreserveZoomOnNextBitmapChange = true;
+                        replaceSourceBitmap(flattenResult.MergedBitmap);
 
-                await _toastService.ShowAsync("Paint and Masks applied.");
+                        clearCanvasActions();
+                        TextElements.Clear();
+                        SelectedTextElement = null;
+                        ClearSegmentationMask();
+
+                        transferredPreparedSourceBitmapOwnership = flattenResult.TransfersPreparedSourceBitmapOwnership;
+
+                        if (snapshotId != null)
+                        {
+                            insertSnapshotMarker(snapshotId, "Flatten", true);
+                        }
+                    });
+
+                    committed = true;
+                    await _toastService.ShowAsync("Canvas flattened. Tap Undo to revert.");
+                }
+            }
+            catch (Exception ex)
+            {
+                await _popupService.DisplayErrorAsync(ex, "Failed to flatten canvas. Please try again.");
+            }
+            finally
+            {
+                if (!committed && snapshotId != null)
+                {
+                    await deleteSnapshotSafelyAsync(snapshotId);
+                }
             }
 
             return !transferredPreparedSourceBitmapOwnership;
@@ -208,7 +311,6 @@ public partial class CanvasPageViewModel
                 if (navigationResult != null)
                 {
                     await NavigationService.GoToAsync("///MainPageTab", navigationResult.Parameters);
-                    await _toastService.ShowAsync("Section has been cropped and set as source image.");
                 }
             }
             catch
@@ -257,7 +359,7 @@ public partial class CanvasPageViewModel
             SourceBitmap = sourceBitmap,
             CanvasActions = CanvasActions.Cast<ICanvasRenderAction>().ToArray(),
             CanvasUseMode = _currentCanvasUseMode,
-            HasMaskActions = HasMaskActions()
+            HasMaskActions = hasMaskActions()
         };
     }
 
@@ -268,7 +370,7 @@ public partial class CanvasPageViewModel
             SourceBitmap = sourceBitmap,
             CanvasActions = CanvasActions.Cast<ICanvasRenderAction>().ToArray(),
             CanvasUseMode = _currentCanvasUseMode,
-            HasMaskActions = HasMaskActions(),
+            HasMaskActions = hasMaskActions(),
             BoundingBox = BoundingBox,
             BoundingBoxScale = BoundingBoxScale,
             BoundingBoxSize = BoundingBoxSize
@@ -282,7 +384,7 @@ public partial class CanvasPageViewModel
             SourceBitmap = sourceBitmap,
             PreparedSourceBitmap = preparedSourceBitmap,
             CanvasActions = CanvasActions.Cast<ICanvasRenderAction>().ToArray(),
-            HasMaskActions = HasMaskActions()
+            HasMaskActions = hasMaskActions()
         };
     }
 
@@ -291,14 +393,17 @@ public partial class CanvasPageViewModel
         return new CanvasPatchWorkflowRequest
         {
             SourceBitmap = sourceBitmap,
-            CanvasActions = CanvasActions.Cast<ICanvasRenderAction>().ToArray(),
+            CanvasActions = CanvasActions
+                .Where(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask)
+                .Cast<ICanvasRenderAction>()
+                .ToArray(),
             UseLastOnly = useLastOnly
         };
     }
 
-    private bool HasMaskActions()
+    private bool hasMaskActions()
     {
-        return CanvasActions.Any(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask);
+        return CanvasActions != null && CanvasActions.Any(canvasAction => canvasAction.CanvasActionType == CanvasActionType.Mask);
     }
 
     [RelayCommand]
@@ -307,21 +412,23 @@ public partial class CanvasPageViewModel
         ShowActions = false;
 
         var sourceBitmap = SourceBitmap;
-        if (sourceBitmap == null || CanvasActions.Count == 0)
+        var additiveMaskCount = CanvasActions.Count(ca =>
+            ca.CanvasActionType == CanvasActionType.Mask &&
+            ca is ICanvasMaskStrokeAction { AddsToMask: true } or ICanvasBitmapMaskAction { Bitmap: not null });
+        if (sourceBitmap == null || additiveMaskCount == 0)
         {
-            await _popupService.DisplayAlertAsync("Info", "Nothing to patch!", "OK");
+            await _popupService.DisplayAlertAsync("Info", "Nothing to remove! Paint or select a mask first.", "OK");
             return;
         }
 
         bool useLastOnly = false;
-        var maskCount = CanvasActions.Count(ca => ca.CanvasActionType == CanvasActionType.Mask);
 
-        if (maskCount > 1)
+        if (additiveMaskCount > 1)
         {
             const string useLastMaskOnlyOption = "Use Last Mask Only";
             const string useAllMasksOption = "Use All Masks";
 
-            var action = await _popupService.DisplayActionSheetAsync("Patch", "Cancel", null, useLastMaskOnlyOption, useAllMasksOption);
+            var action = await _popupService.DisplayActionSheetAsync("Smart Remove", "Cancel", null, useLastMaskOnlyOption, useAllMasksOption);
 
             if (action == "Cancel" || string.IsNullOrEmpty(action))
                 return;
@@ -329,16 +436,22 @@ public partial class CanvasPageViewModel
             useLastOnly = action == useLastMaskOnlyOption;
         }
 
-        var snapshotId = await pushSnapshotAsync("Patch", false);
+        string? snapshotId = null;
+        var committed = false;
 
         try
         {
             IsBusy = true;
-            await Task.Delay(100);
+            snapshotId = await pushSnapshotAsync("Smart Remove", false);
 
-            while (SettingSegmentationImage)
+            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
             {
-                await Task.Delay(100);
+                await _canvasSegmentationCoordinator.WaitForPendingSetImageAsync(waitCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Bounded wait expired; proceed with Smart Remove.
             }
 
             var patchResult = await _canvasWorkflowCoordinator.PatchAsync(CreatePatchWorkflowRequest(sourceBitmap, useLastOnly));
@@ -347,19 +460,29 @@ public partial class CanvasPageViewModel
             {
                 if (snapshotId != null)
                 {
-                    insertSnapshotMarker(snapshotId, "Patch", false);
+                    insertSnapshotMarker(snapshotId, "Smart Remove", false);
                 }
 
+                committed = true;
                 PreserveZoomOnNextBitmapChange = true;
                 replaceSourceBitmap(patchResult.PatchedBitmap);
+            }
+            else
+            {
+                await _toastService.ShowAsync("Nothing to remove — the mask is empty.");
             }
         }
         catch (Exception ex)
         {
-            await _popupService.DisplayAlertAsync("Error", $"Patching failed: {ex.Message}", "OK");
+            await _popupService.DisplayErrorAsync(ex, "Smart Remove failed. Please try again.");
         }
         finally
         {
+            if (!committed && snapshotId != null)
+            {
+                await deleteSnapshotSafelyAsync(snapshotId);
+            }
+
             IsBusy = false;
         }
     }
@@ -392,6 +515,7 @@ public partial class CanvasPageViewModel
                     double.TryParse(heightParam.ToString(), out var height))
                 {
                     ClearSegmentationMask();
+                    _pendingBoundingBoxSnip = null;
                     await clearAllActionsAndHistoryAsync();
 
                     var blankBitmap = new SKBitmap((int)width, (int)height);
@@ -426,6 +550,7 @@ public partial class CanvasPageViewModel
                     if (resized != null)
                     {
                         ClearSegmentationMask();
+                        _pendingBoundingBoxSnip = null;
                         await clearAllActionsAndHistoryAsync();
                         replaceSourceBitmap(resized);
                     }

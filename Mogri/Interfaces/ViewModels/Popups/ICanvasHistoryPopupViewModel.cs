@@ -11,6 +11,12 @@ namespace Mogri.Interfaces.ViewModels.Popups;
 public interface ICanvasHistoryPopupViewModel : IPopupBaseViewModel
 {
     ObservableCollection<ICanvasHistoryItemViewModel> Items { get; }
+    ObservableCollection<ICanvasHistoryItemViewModel> LayerItems { get; }
+    ObservableCollection<ICanvasHistoryItemViewModel> CheckpointItems { get; }
+    bool HasLayers { get; }
+    bool HasCheckpoints { get; }
+    bool ShowSectionDivider { get; }
+    bool IsEmpty { get; }
     IAsyncRelayCommand ClearAllCommand { get; }
     IAsyncRelayCommand ClearMasksCommand { get; }
     IAsyncRelayCommand CloseCommand { get; }
