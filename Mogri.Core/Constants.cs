@@ -38,5 +38,6 @@ public static class Constants
         public const string SelectedBackend = nameof(SelectedBackend);
         public const string AuthHeaderName = nameof(AuthHeaderName);
         public const string AuthHeaderValue = nameof(AuthHeaderValue);
+        public const string NotificationPermissionDenied = nameof(NotificationPermissionDenied);
     }
 }

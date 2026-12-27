@@ -98,8 +98,11 @@ public partial class CanvasPageViewModel
 
     private async Task ApplyCanvasResultAsync(string byteString, bool resolveTextLayers)
     {
-        using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
-        var resultBitmap = SKBitmap.Decode(stream);
+        var resultBitmap = await Task.Run(async () =>
+        {
+            using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
+            return stream == null ? null : SKBitmap.Decode(stream);
+        });
 
         if (resultBitmap == null)
         {
@@ -146,22 +149,48 @@ public partial class CanvasPageViewModel
         {
             snapshotId = await pushSnapshotAsync("Stitch", false);
 
-            using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
-
-            using var stitchBitmap = SKBitmap.Decode(stream);
-            if (stitchBitmap == null)
-            {
-                return;
-            }
-
             var targetRect = getCanvasResultTargetRect(pendingSnip.BoundingBox, pendingSnip.BoundingBoxScale);
+            var sourceCopy = SourceBitmap?.Copy();
+            var edgeBlend = BoundingBoxEdgeBlend;
 
-            var finalBitmap = _canvasBitmapService.StitchBitmapIntoSource(
-                SourceBitmap,
-                stitchBitmap,
-                pendingSnip.BoundingBox,
-                pendingSnip.BoundingBoxScale,
-                BoundingBoxEdgeBlend);
+            var finalBitmap = await Task.Run(async () =>
+            {
+                var ownsSourceCopy = true;
+                try
+                {
+                    using var stream = await _imageService.GetStreamFromContentTypeStringAsync(byteString, CancellationToken.None);
+                    if (stream == null)
+                    {
+                        return null;
+                    }
+
+                    using var stitchBitmap = SKBitmap.Decode(stream);
+                    if (stitchBitmap == null)
+                    {
+                        return null;
+                    }
+
+                    var stitched = _canvasBitmapService.StitchBitmapIntoSource(
+                        sourceCopy,
+                        stitchBitmap,
+                        pendingSnip.BoundingBox,
+                        pendingSnip.BoundingBoxScale,
+                        edgeBlend);
+                    if (ReferenceEquals(stitched, sourceCopy))
+                    {
+                        ownsSourceCopy = false;
+                    }
+
+                    return stitched;
+                }
+                finally
+                {
+                    if (ownsSourceCopy)
+                    {
+                        sourceCopy?.Dispose();
+                    }
+                }
+            });
 
             if (finalBitmap == null)
             {

@@ -4,6 +4,7 @@ using Moq;
 using Mogri.Enums;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
+using Mogri.Messages;
 using Mogri.Models;
 using Mogri.ViewModels;
 using SkiaSharp;
@@ -612,6 +613,309 @@ public class CanvasPageViewModelTests
         Assert.Equal(Colors.White, snapshot.TextElementsSnapshot[0].Color);
     }
 
+    [Fact]
+    public async Task ShowColorPickerCommand_ExtractsPaletteLazilyAndCachesPerSourceBitmapVersion()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var extractedPalette = new List<Color> { Colors.Red, Colors.Blue };
+        List<Color>? passedPalette = null;
+
+        ctx.ImageService
+            .Setup(s => s.ExtractColorPalette(It.IsAny<SKBitmap>(), It.IsAny<int>()))
+            .Returns(extractedPalette);
+        ctx.PopupService
+            .Setup(p => p.ShowPopupForResultAsync("ColorPickerPopup", It.IsAny<IDictionary<string, object>>()))
+            .Callback<string, IDictionary<string, object>>((_, parameters) =>
+            {
+                passedPalette = parameters[NavigationParams.ColorPalette] as List<Color>;
+            })
+            .ReturnsAsync((object?)null);
+
+        // Assert: SourceBitmap set during constructor must not trigger eager extraction.
+        ctx.ImageService.Verify(s => s.ExtractColorPalette(It.IsAny<SKBitmap>(), It.IsAny<int>()), Times.Never);
+
+        // Act: first open extracts once.
+        await ctx.ViewModel.ShowColorPickerCommand.ExecuteAsync(null);
+        // Second open on same SourceBitmap reuses cached palette.
+        await ctx.ViewModel.ShowColorPickerCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.ImageService.Verify(s => s.ExtractColorPalette(It.IsAny<SKBitmap>(), It.IsAny<int>()), Times.Once);
+        Assert.Same(extractedPalette, passedPalette);
+
+        // Act: replacing SourceBitmap invalidates cache; next open re-extracts.
+        var previousBitmap = ctx.ViewModel.SourceBitmap;
+        ctx.ViewModel.SourceBitmap = CreateBitmap(SKColors.Green);
+        previousBitmap?.Dispose();
+        ctx.ImageService.Verify(s => s.ExtractColorPalette(It.IsAny<SKBitmap>(), It.IsAny<int>()), Times.Once);
+
+        await ctx.ViewModel.ShowColorPickerCommand.ExecuteAsync(null);
+
+        // Assert
+        ctx.ImageService.Verify(s => s.ExtractColorPalette(It.IsAny<SKBitmap>(), It.IsAny<int>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public void MaskLineViewModel_IncrementalPointAppend_MatchesFullPathAndDisposesCleanly()
+    {
+        // Arrange
+        var points = new List<SKPoint>
+        {
+            new(5, 10),
+            new(20, 15),
+            new(35, 30),
+            new(48, 22),
+            new(58, 45)
+        };
+
+        using var incrementalLine = new MaskLineViewModel
+        {
+            CanvasActionType = CanvasActionType.Mask,
+            Alpha = 1f,
+            BrushSize = 6f,
+            Color = Colors.Red,
+            MaskEffect = MaskEffect.Paint
+        };
+
+        var info = new SKImageInfo(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var incrementalBitmap = new SKBitmap(info);
+        using var incrementalCanvas = new SKCanvas(incrementalBitmap);
+
+        // Act: append incrementally and render after each point, then finalize.
+        incrementalCanvas.Clear(SKColors.Transparent);
+        incrementalLine.Path.Add(points[0]);
+        incrementalLine.Execute(incrementalCanvas, info, isSaving: true);
+        incrementalLine.Path.Add(points[1]);
+        incrementalLine.Execute(incrementalCanvas, info, isSaving: true);
+        incrementalLine.Path.Add(points[2]);
+        incrementalLine.Execute(incrementalCanvas, info, isSaving: true);
+        incrementalLine.Path.Add(points[3]);
+        incrementalLine.Execute(incrementalCanvas, info, isSaving: true);
+        incrementalLine.Path.Add(points[4]);
+        incrementalLine.FinalizePath();
+
+        incrementalCanvas.Clear(SKColors.Transparent);
+        incrementalLine.Execute(incrementalCanvas, info, isSaving: true);
+
+        using var referenceBitmap = new SKBitmap(info);
+        using var referenceCanvas = new SKCanvas(referenceBitmap);
+        referenceCanvas.Clear(SKColors.Transparent);
+        using var referencePath = Mogri.Helpers.MaskStrokePathHelper.BuildStrokePath(points);
+        using var referencePaint = new SKPaint
+        {
+            IsAntialias = false,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 6f,
+            StrokeCap = SKStrokeCap.Round,
+            StrokeMiter = 0,
+            StrokeJoin = SKStrokeJoin.Round,
+            BlendMode = SKBlendMode.SrcOver,
+            Color = new SKColor(255, 0, 0, 255)
+        };
+        referenceCanvas.DrawPath(referencePath!, referencePaint);
+
+        // Assert
+        Assert.Equal(referenceBitmap.GetPixelSpan().ToArray(), incrementalBitmap.GetPixelSpan().ToArray());
+    }
+
+    [Fact]
+    public void SegmentationMaskViewModel_SolidTintFastPath_TintsOpaquePixelsAndDisposesBitmap()
+    {
+        // Arrange
+        var maskBitmap = new SKBitmap(8, 8, SKColorType.Rgba8888, SKAlphaType.Premul);
+        maskBitmap.Erase(SKColors.Transparent);
+        maskBitmap.SetPixel(2, 2, SKColors.White);
+
+        using var target = new SKBitmap(8, 8, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(target);
+        canvas.Clear(SKColors.Transparent);
+
+        var viewModel = new SegmentationMaskViewModel
+        {
+            CanvasActionType = CanvasActionType.Mask,
+            Alpha = 1f,
+            Color = Colors.Red,
+            Noise = 0d,
+            Bitmap = maskBitmap
+        };
+
+        // Act
+        viewModel.Execute(canvas, target.Info, isSaving: true);
+        var tintedPixel = target.GetPixel(2, 2);
+        var emptyPixel = target.GetPixel(0, 0);
+        viewModel.Dispose();
+
+        // Assert
+        Assert.Equal((byte)255, tintedPixel.Red);
+        Assert.Equal((byte)0, tintedPixel.Green);
+        Assert.Equal((byte)0, tintedPixel.Blue);
+        Assert.Equal((byte)255, tintedPixel.Alpha);
+        Assert.Equal((byte)0, emptyPixel.Alpha);
+        Assert.Equal(IntPtr.Zero, maskBitmap.Handle);
+    }
+
+    [Fact]
+    public void Constructor_WithDefaultPaintBrushTool_DoesNotStartSegmentationOnBlankCanvas()
+    {
+        // Arrange & Act
+        using var ctx = CreateViewModel();
+
+        // Assert
+        Assert.Equal(ToolType.PaintBrush, ctx.ViewModel.CurrentTool.Type);
+        ctx.SegmentationCoordinator.Verify(c => c.SetImageAsync(It.IsAny<SKBitmap>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SelectTool_MagicWandOnBlankCanvas_TriggersSetImage()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var setImageCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.SetImageAsync(It.IsAny<SKBitmap>()))
+            .Callback(() => setImageCalled.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+        var magicWandTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.MagicWand);
+
+        // Act
+        ctx.ViewModel.SelectToolCommand.Execute(magicWandTool);
+        await setImageCalled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.SetImageAsync(It.IsAny<SKBitmap>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SelectTool_SwitchAwayAndBackWithoutBitmapChange_DoesNotReEncode()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var setImageCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.SetImageAsync(It.IsAny<SKBitmap>()))
+            .Returns(() =>
+            {
+                ctx.SegmentationCoordinator.Raise(
+                    c => c.ImageStateChanged += null,
+                    new CanvasSegmentationImageStateChangedEventArgs(isSettingImage: false, hasSegmentationImage: true));
+                setImageCalled.TrySetResult(true);
+                return Task.CompletedTask;
+            });
+
+        var magicWandTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.MagicWand);
+        var brushTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.PaintBrush);
+
+        // Act
+        ctx.ViewModel.SelectToolCommand.Execute(magicWandTool);
+        await setImageCalled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        ctx.ViewModel.SelectToolCommand.Execute(brushTool);
+        ctx.ViewModel.SelectToolCommand.Execute(magicWandTool);
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.SetImageAsync(It.IsAny<SKBitmap>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OnNavigatedFromAsync_UnloadsSegmentationCoordinator()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        ctx.SegmentationCoordinator
+            .Setup(c => c.UnloadAsync())
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await ctx.ViewModel.OnNavigatedFromAsync();
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.UnloadAsync(), Times.Once);
+    }
+
+    [Fact]
+    public void AppLifecycleMessage_WhenBackgrounded_UnloadsSegmentationCoordinator()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        ctx.SegmentationCoordinator
+            .Setup(c => c.UnloadAsync())
+            .Returns(Task.CompletedTask);
+
+        // Act
+        WeakReferenceMessenger.Default.Send(new AppLifecycleMessage(false));
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.UnloadAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task DoSegmentationCommand_WhileSettingImage_WaitsAndSegmentsWithoutAlert()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var isReady = false;
+        ctx.ViewModel.SettingSegmentationImage = true;
+        ctx.SegmentationCoordinator
+            .SetupGet(c => c.HasSegmentationImage)
+            .Returns(() => isReady);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                isReady = true;
+                ctx.ViewModel.HasSegmentationImage = true;
+                ctx.ViewModel.SettingSegmentationImage = false;
+            })
+            .Returns(Task.CompletedTask);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.DoSegmentationAsync(It.IsAny<CanvasSegmentationRequest>()))
+            .ReturnsAsync(new CanvasSegmentationMaskUpdateResult(CreateBitmap(SKColors.Red)));
+
+        // Act
+        await ctx.ViewModel.DoSegmentationCommand.ExecuteAsync([new SKPoint(5, 5)]);
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()), Times.Once);
+        ctx.SegmentationCoordinator.Verify(c => c.DoSegmentationAsync(It.IsAny<CanvasSegmentationRequest>()), Times.Once);
+        ctx.PopupService.Verify(p => p.DisplayAlertAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task MaskAndSegmentationActions_ConcurrentExecute_CompletesWithoutException()
+    {
+        // Arrange
+        using var maskLine = new MaskLineViewModel
+        {
+            Alpha = 1f,
+            BrushSize = 4f,
+            Color = Colors.White,
+            MaskEffect = MaskEffect.Paint,
+            Path = [new SKPoint(0, 0), new SKPoint(10, 10), new SKPoint(20, 5), new SKPoint(30, 15)]
+        };
+        using var segMask = new SegmentationMaskViewModel
+        {
+            Alpha = 0.8f,
+            Color = Colors.Red,
+            Bitmap = CreateBitmap(SKColors.White)
+        };
+        var info = new SKImageInfo(32, 32, SKColorType.Rgba8888, SKAlphaType.Premul);
+
+        // Act
+        var tasks = Enumerable.Range(0, 8)
+            .Select(_ => Task.Run(() =>
+            {
+                using var surface = SKSurface.Create(info);
+                maskLine.Execute(surface.Canvas, info, isSaving: false);
+                segMask.Execute(surface.Canvas, info, isSaving: true);
+            }))
+            .ToArray();
+
+        var exception = await Record.ExceptionAsync(() => Task.WhenAll(tasks));
+
+        // Assert
+        Assert.Null(exception);
+    }
+
     private sealed class TestContext(
         CanvasPageViewModel viewModel,
         Mock<ICanvasSegmentationCoordinator> segmentationCoordinator,
@@ -639,6 +943,8 @@ public class CanvasPageViewModelTests
                 (action as IDisposable)?.Dispose();
             }
 
+            ViewModel.SegmentationBitmap?.Dispose();
+            ViewModel.SegmentationBitmap = null;
             ViewModel.SourceBitmap?.Dispose();
             ViewModel.SourceBitmap = null;
         }

@@ -55,6 +55,10 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     private readonly IMainThreadService _mainThreadService;
 
     private List<Color> _colorPalette = new();
+    private long _sourceBitmapVersion;
+    private long _segmentationBitmapVersion = -1;
+    private long _colorPaletteVersion = -1;
+    private bool _isPageActive;
     private Color _paletteIconDarkColor = Colors.Black;
     private string? _sourceFileName;
     private double _maskToolAlpha = DefaultMaskToolAlpha;
@@ -141,9 +145,11 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
 
     public bool ShowMagicWandHint => CurrentTool?.Type == ToolType.MagicWand && !HasCommittedMagicWandFill;
 
-    public string MagicWandHintText => SegmentationBitmap == null
-        ? "Tap or drag to select an area"
-        : "Tap Fill to apply selection as a mask";
+    public string MagicWandHintText => SettingSegmentationImage && SegmentationBitmap == null
+        ? "Preparing Magic Wand..."
+        : SegmentationBitmap == null
+            ? "Tap or drag to select an area"
+            : "Tap Fill to apply selection as a mask";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(MagicWandHintText))]
@@ -165,6 +171,7 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     public partial bool ShowMaskLayer { get; set; } = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MagicWandHintText))]
     public partial bool SettingSegmentationImage { get; set; } = false;
 
     [ObservableProperty]
@@ -338,6 +345,11 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
         {
             _ = ((CanvasPageViewModel)r).autoSaveOrDeleteMaskAsync();
         });
+
+        WeakReferenceMessenger.Default.Register<AppLifecycleMessage>(this, (r, m) =>
+        {
+            ((CanvasPageViewModel)r).onAppLifecycleChanged(m.Value);
+        });
     }
 
     partial void OnBoundingBoxEdgeBlendChanged(double value)
@@ -433,9 +445,16 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
     [RelayCommand]
     private async Task ShowColorPicker()
     {
+        if (GettingColorPalette)
+        {
+            return;
+        }
+
         try
         {
             _hapticsService.Perform(HapticType.Click);
+
+            await ensureColorPaletteAsync();
 
             var parameters = new Dictionary<string, object> {
                 { NavigationParams.Color, CurrentColor },
@@ -523,6 +542,11 @@ public partial class CanvasPageViewModel : PageViewModel, ICanvasPageViewModel
         OnPropertyChanged(nameof(HasSelectedText));
         EditSelectedTextCommand.NotifyCanExecuteChanged();
         DeleteSelectedTextCommand.NotifyCanExecuteChanged();
+
+        if (value.Type == ToolType.MagicWand)
+        {
+            ensureSegmentationImageForCurrentSourceBitmap();
+        }
     }
 
     partial void OnCurrentAlphaChanged(double value)

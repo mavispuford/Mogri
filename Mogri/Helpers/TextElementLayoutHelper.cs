@@ -7,10 +7,153 @@ using System.Text;
 namespace Mogri.Helpers;
 
 /// <summary>
-/// Provides shared text layout and bounds calculations for editable text elements.
+/// Provides shared text layout, HarfBuzz shaping cache, and bounds calculations for editable text elements.
 /// </summary>
 public static class TextElementLayoutHelper
 {
+    private const int MaxCachedLayouts = 64;
+
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<LayoutCacheKey, LinkedListNode<CacheEntry>> LayoutCache = new();
+    private static readonly LinkedList<CacheEntry> LruOrder = new();
+
+    private readonly record struct LayoutCacheKey(string Text, float BaseFontSize);
+
+    private sealed class CacheEntry(LayoutCacheKey key, ShapedTextLayout layout)
+    {
+        public LayoutCacheKey Key { get; } = key;
+
+        public ShapedTextLayout Layout { get; } = layout;
+    }
+
+    /// <summary>
+    /// Represents a single shaped text run with a cached <see cref="SKTextBlob"/> and measured bounds.
+    /// </summary>
+    internal sealed class ShapedTextRun(SKTextBlob? textBlob, SKRect bounds, bool preserveIntrinsicGlyphDetails) : IDisposable
+    {
+        public SKTextBlob? TextBlob { get; } = textBlob;
+
+        public SKRect Bounds { get; } = bounds;
+
+        public bool PreserveIntrinsicGlyphDetails { get; } = preserveIntrinsicGlyphDetails;
+
+        public void Dispose()
+        {
+            TextBlob?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Represents a reference-counted shaped text layout shared safely across UI and background readers.
+    /// </summary>
+    internal sealed class ShapedTextLayout
+    {
+        private int _refCount = 1;
+
+        public ShapedTextLayout(SKRect combinedBounds, IReadOnlyList<ShapedTextRun> runs)
+        {
+            CombinedBounds = combinedBounds;
+            Runs = runs;
+        }
+
+        public SKRect CombinedBounds { get; }
+
+        public IReadOnlyList<ShapedTextRun> Runs { get; }
+
+        public bool TryAcquire()
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _refCount);
+                if (current == 0)
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _refCount, current + 1, current) == current)
+                {
+                    return true;
+                }
+            }
+        }
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+            {
+                foreach (var run in Runs)
+                {
+                    run.Dispose();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Scoped reference lease keeping a cached <see cref="ShapedTextLayout"/> alive while drawing or measuring.
+    /// </summary>
+    internal readonly struct ShapedTextLayoutLease(ShapedTextLayout? layout) : IDisposable
+    {
+        public ShapedTextLayout? Layout { get; } = layout;
+
+        public void Dispose()
+        {
+            Layout?.Release();
+        }
+    }
+
+    internal static ShapedTextLayoutLease AcquireShapedTextLayout(string? text, float baseFontSize)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return new ShapedTextLayoutLease(null);
+        }
+
+        var key = new LayoutCacheKey(text, baseFontSize);
+
+        lock (CacheLock)
+        {
+            if (LayoutCache.TryGetValue(key, out var existingNode) && existingNode.Value.Layout.TryAcquire())
+            {
+                LruOrder.Remove(existingNode);
+                LruOrder.AddFirst(existingNode);
+                return new ShapedTextLayoutLease(existingNode.Value.Layout);
+            }
+        }
+
+        var builtLayout = buildShapedTextLayout(text, baseFontSize);
+        ShapedTextLayout? evictedLayout = null;
+
+        lock (CacheLock)
+        {
+            if (LayoutCache.TryGetValue(key, out var existingNode) && existingNode.Value.Layout.TryAcquire())
+            {
+                LruOrder.Remove(existingNode);
+                LruOrder.AddFirst(existingNode);
+                builtLayout.Release();
+                return new ShapedTextLayoutLease(existingNode.Value.Layout);
+            }
+
+            // Retain one reference for the cache and one for the returned lease.
+            builtLayout.TryAcquire();
+
+            var node = new LinkedListNode<CacheEntry>(new CacheEntry(key, builtLayout));
+            LruOrder.AddFirst(node);
+            LayoutCache[key] = node;
+
+            if (LayoutCache.Count > MaxCachedLayouts && LruOrder.Last != null)
+            {
+                var lastNode = LruOrder.Last;
+                LruOrder.RemoveLast();
+                LayoutCache.Remove(lastNode.Value.Key);
+                evictedLayout = lastNode.Value.Layout;
+            }
+        }
+
+        evictedLayout?.Release();
+        return new ShapedTextLayoutLease(builtLayout);
+    }
+
     public static SKRect GetTextBoundsWithFallback(string text, float baseFontSize)
     {
         if (string.IsNullOrEmpty(text))
@@ -18,22 +161,8 @@ public static class TextElementLayoutHelper
             return SKRect.Empty;
         }
 
-        var combinedBounds = SKRect.Empty;
-        var hasBounds = false;
-
-        ProcessTextRunsWithFallback(text, baseFontSize, SKColors.White, (_, _, _, _, runBounds, _) =>
-        {
-            if (!hasBounds)
-            {
-                combinedBounds = runBounds;
-                hasBounds = true;
-                return;
-            }
-
-            combinedBounds = UnionRects(combinedBounds, runBounds);
-        });
-
-        return combinedBounds;
+        using var layoutLease = AcquireShapedTextLayout(text, baseFontSize);
+        return layoutLease.Layout?.CombinedBounds ?? SKRect.Empty;
     }
 
     public static SKRect GetAxisAlignedBounds(TextElementViewModel textElement)
@@ -54,23 +183,20 @@ public static class TextElementLayoutHelper
         var cos = MathF.Cos(radians);
         var sin = MathF.Sin(radians);
 
-        var transformedCorners = new[]
-        {
-            TransformCorner(bounds.Left, bounds.Top, center, textElement, cos, sin),
-            TransformCorner(bounds.Right, bounds.Top, center, textElement, cos, sin),
-            TransformCorner(bounds.Right, bounds.Bottom, center, textElement, cos, sin),
-            TransformCorner(bounds.Left, bounds.Bottom, center, textElement, cos, sin)
-        };
+        var c0 = transformCorner(bounds.Left, bounds.Top, center, textElement, cos, sin);
+        var c1 = transformCorner(bounds.Right, bounds.Top, center, textElement, cos, sin);
+        var c2 = transformCorner(bounds.Right, bounds.Bottom, center, textElement, cos, sin);
+        var c3 = transformCorner(bounds.Left, bounds.Bottom, center, textElement, cos, sin);
 
-        var left = transformedCorners.Min(point => point.X);
-        var top = transformedCorners.Min(point => point.Y);
-        var right = transformedCorners.Max(point => point.X);
-        var bottom = transformedCorners.Max(point => point.Y);
+        var left = MathF.Min(MathF.Min(c0.X, c1.X), MathF.Min(c2.X, c3.X));
+        var top = MathF.Min(MathF.Min(c0.Y, c1.Y), MathF.Min(c2.Y, c3.Y));
+        var right = MathF.Max(MathF.Max(c0.X, c1.X), MathF.Max(c2.X, c3.X));
+        var bottom = MathF.Max(MathF.Max(c0.Y, c1.Y), MathF.Max(c2.Y, c3.Y));
 
         return new SKRect(left, top, right, bottom);
     }
 
-    private static SKPoint TransformCorner(
+    private static SKPoint transformCorner(
         float localX,
         float localY,
         SKPoint center,
@@ -87,18 +213,12 @@ public static class TextElementLayoutHelper
         return new SKPoint(textElement.X + rotatedX, textElement.Y + rotatedY);
     }
 
-    private static void ProcessTextRunsWithFallback(
-        string text,
-        float baseFontSize,
-        SKColor color,
-        Action<string, SKFont, SKPaint, SKShaper, SKRect, float> processRun)
+    private static ShapedTextLayout buildShapedTextLayout(string text, float baseFontSize)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        var textRuns = BuildTextRunsWithFallback(text);
+        var textRuns = buildTextRunsWithFallback(text);
+        var shapedRuns = new List<ShapedTextRun>(textRuns.Count);
+        var combinedBounds = SKRect.Empty;
+        var hasBounds = false;
 
         try
         {
@@ -114,14 +234,20 @@ public static class TextElementLayoutHelper
                 };
                 using var paint = new SKPaint
                 {
-                    Color = color,
+                    Color = SKColors.White,
                     IsAntialias = true,
                     Style = SKPaintStyle.Fill
                 };
                 using var shaper = new SKShaper(textRun.Typeface);
 
                 var shapedText = shaper.Shape(textRun.Text, currentX, 0f, font);
-                var glyphs = shapedText.Codepoints.Select(static codepoint => (ushort)codepoint).ToArray();
+                var codepoints = shapedText.Codepoints;
+                var glyphs = new ushort[codepoints.Length];
+                for (var i = 0; i < codepoints.Length; i++)
+                {
+                    glyphs[i] = (ushort)codepoints[i];
+                }
+
                 var glyphWidths = new float[glyphs.Length];
                 var glyphBounds = new SKRect[glyphs.Length];
 
@@ -130,11 +256,39 @@ public static class TextElementLayoutHelper
                     font.GetGlyphWidths(glyphs, glyphWidths, glyphBounds, paint);
                 }
 
-                var runBounds = GetRunBounds(font, shapedText.Points, glyphBounds, glyphWidths, currentX);
-                processRun(textRun.Text, font, paint, shaper, runBounds, currentX);
+                var runBounds = getRunBounds(font, shapedText.Points, glyphBounds, glyphWidths, currentX);
+                SKTextBlob? textBlob = null;
+                var positionedCount = Math.Min(glyphs.Length, shapedText.Points.Length);
+                if (positionedCount > 0)
+                {
+                    using var builder = new SKTextBlobBuilder();
+                    builder.AddPositionedRun(glyphs.AsSpan(0, positionedCount), font, shapedText.Points.AsSpan(0, positionedCount));
+                    textBlob = builder.Build();
+                }
 
-                currentX += GetRunAdvance(shapedText.Points, glyphWidths, currentX);
+                shapedRuns.Add(new ShapedTextRun(textBlob, runBounds, textRun.PreserveIntrinsicGlyphDetails));
+
+                if (!hasBounds)
+                {
+                    combinedBounds = runBounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combinedBounds = unionRects(combinedBounds, runBounds);
+                }
+
+                currentX += getRunAdvance(shapedText.Points, glyphWidths, currentX);
             }
+        }
+        catch
+        {
+            foreach (var shapedRun in shapedRuns)
+            {
+                shapedRun.Dispose();
+            }
+
+            throw;
         }
         finally
         {
@@ -143,9 +297,11 @@ public static class TextElementLayoutHelper
                 textRun.Dispose();
             }
         }
+
+        return new ShapedTextLayout(combinedBounds, shapedRuns);
     }
 
-    private static List<TextRun> BuildTextRunsWithFallback(string text)
+    private static List<TextRun> buildTextRunsWithFallback(string text)
     {
         var textRuns = new List<TextRun>();
         if (string.IsNullOrEmpty(text))
@@ -154,62 +310,80 @@ public static class TextElementLayoutHelper
         }
 
         var primaryTypeface = SKTypeface.Default;
+        using var primaryFont = new SKFont(primaryTypeface, 12f);
         var currentText = new StringBuilder();
         SKTypeface? currentTypeface = null;
         var currentOwnsTypeface = false;
+        var currentPreserveIntrinsicGlyphDetails = false;
 
         var textElementEnumerator = StringInfo.GetTextElementEnumerator(text);
-        while (textElementEnumerator.MoveNext())
+        try
         {
-            var textElement = textElementEnumerator.GetTextElement();
-            var (typeface, ownsTypeface) = GetTypefaceForTextElement(primaryTypeface, textElement);
-
-            if (currentTypeface == null)
+            while (textElementEnumerator.MoveNext())
             {
+                var textElement = textElementEnumerator.GetTextElement();
+                var (typeface, ownsTypeface) = TextElementTypefaceHelper.GetTypefaceForTextElement(primaryTypeface, primaryFont, textElement);
+                var preserveIntrinsicGlyphDetails = EmojiPresentationHelper.ShouldPreserveIntrinsicGlyphDetails(textElement);
+
+                if (currentTypeface == null)
+                {
+                    currentText.Append(textElement);
+                    currentTypeface = typeface;
+                    currentOwnsTypeface = ownsTypeface;
+                    currentPreserveIntrinsicGlyphDetails = preserveIntrinsicGlyphDetails;
+                    continue;
+                }
+
+                if (currentPreserveIntrinsicGlyphDetails == preserveIntrinsicGlyphDetails
+                    && areEquivalentTypefaces(currentTypeface, typeface))
+                {
+                    currentText.Append(textElement);
+
+                    if (ownsTypeface && !ReferenceEquals(typeface, currentTypeface))
+                    {
+                        typeface.Dispose();
+                    }
+
+                    continue;
+                }
+
+                textRuns.Add(new TextRun(currentText.ToString(), currentTypeface, currentOwnsTypeface, currentPreserveIntrinsicGlyphDetails));
+                currentText.Clear();
                 currentText.Append(textElement);
                 currentTypeface = typeface;
                 currentOwnsTypeface = ownsTypeface;
-                continue;
+                currentPreserveIntrinsicGlyphDetails = preserveIntrinsicGlyphDetails;
             }
-
-            if (AreEquivalentTypefaces(currentTypeface, typeface))
+        }
+        catch
+        {
+            if (currentOwnsTypeface)
             {
-                currentText.Append(textElement);
-
-                if (ownsTypeface && !ReferenceEquals(typeface, currentTypeface))
-                {
-                    typeface.Dispose();
-                }
-
-                continue;
+                currentTypeface?.Dispose();
             }
 
-            textRuns.Add(new TextRun(currentText.ToString(), currentTypeface, currentOwnsTypeface));
-            currentText.Clear();
-            currentText.Append(textElement);
-            currentTypeface = typeface;
-            currentOwnsTypeface = ownsTypeface;
+            foreach (var textRun in textRuns)
+            {
+                textRun.Dispose();
+            }
+
+            throw;
         }
 
         if (currentTypeface != null && currentText.Length > 0)
         {
-            textRuns.Add(new TextRun(currentText.ToString(), currentTypeface, currentOwnsTypeface));
+            textRuns.Add(new TextRun(currentText.ToString(), currentTypeface, currentOwnsTypeface, currentPreserveIntrinsicGlyphDetails));
         }
 
         return textRuns;
     }
 
-    private static (SKTypeface Typeface, bool OwnsTypeface) GetTypefaceForTextElement(SKTypeface primaryTypeface, string textElement)
-    {
-        return TextElementTypefaceHelper.GetTypefaceForTextElement(primaryTypeface, textElement);
-    }
-
-    private static bool AreEquivalentTypefaces(SKTypeface left, SKTypeface right)
+    private static bool areEquivalentTypefaces(SKTypeface left, SKTypeface right)
     {
         return left.FamilyName == right.FamilyName && left.FontStyle == right.FontStyle;
     }
 
-    private static SKRect GetRunBounds(SKFont font, SKPoint[] glyphPoints, SKRect[] glyphBounds, float[] glyphWidths, float originX)
+    private static SKRect getRunBounds(SKFont font, SKPoint[] glyphPoints, SKRect[] glyphBounds, float[] glyphWidths, float originX)
     {
         var hasBounds = false;
         var runBounds = SKRect.Empty;
@@ -233,7 +407,7 @@ public static class TextElementLayoutHelper
                 continue;
             }
 
-            runBounds = UnionRects(runBounds, positionedBounds);
+            runBounds = unionRects(runBounds, positionedBounds);
         }
 
         if (hasBounds)
@@ -241,12 +415,12 @@ public static class TextElementLayoutHelper
             return runBounds;
         }
 
-        var advance = GetRunAdvance(glyphPoints, glyphWidths, originX);
+        var advance = getRunAdvance(glyphPoints, glyphWidths, originX);
         var metrics = font.Metrics;
         return new SKRect(originX, metrics.Ascent, originX + advance, metrics.Descent);
     }
 
-    private static float GetRunAdvance(SKPoint[] glyphPoints, float[] glyphWidths, float originX)
+    private static float getRunAdvance(SKPoint[] glyphPoints, float[] glyphWidths, float originX)
     {
         var rightMost = originX;
 
@@ -263,7 +437,7 @@ public static class TextElementLayoutHelper
         return Math.Max(0f, rightMost - originX);
     }
 
-    private static SKRect UnionRects(SKRect left, SKRect right)
+    private static SKRect unionRects(SKRect left, SKRect right)
     {
         return new SKRect(
             Math.Min(left.Left, right.Left),
@@ -272,24 +446,17 @@ public static class TextElementLayoutHelper
             Math.Max(left.Bottom, right.Bottom));
     }
 
-    private sealed class TextRun : IDisposable
+    private sealed class TextRun(string text, SKTypeface typeface, bool ownsTypeface, bool preserveIntrinsicGlyphDetails) : IDisposable
     {
-        private readonly bool _ownsTypeface;
+        public string Text { get; } = text;
 
-        public TextRun(string text, SKTypeface typeface, bool ownsTypeface)
-        {
-            Text = text;
-            Typeface = typeface;
-            _ownsTypeface = ownsTypeface;
-        }
+        public SKTypeface Typeface { get; } = typeface;
 
-        public string Text { get; }
-
-        public SKTypeface Typeface { get; }
+        public bool PreserveIntrinsicGlyphDetails { get; } = preserveIntrinsicGlyphDetails;
 
         public void Dispose()
         {
-            if (_ownsTypeface)
+            if (ownsTypeface)
             {
                 Typeface.Dispose();
             }

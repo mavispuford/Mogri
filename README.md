@@ -99,7 +99,7 @@ All models require a compatible checkpoint to be installed and available through
 | FLUX | `ae.safetensors` VAE, `t5xxl`, and `clip_l` text encoders |
 | Krea 2 Turbo / Krea 2 Raw | Krea checkpoint, `Qwen2D_VAE.safetensors` (SD Forge Neo) or `qwen_image_vae.safetensors` (ComfyUI), and `qwen3vl` text encoder (often listed as `qwen3vl_4b`) |
 
-Resource names can include backend-specific suffixes.
+Resource names can include backend-specific suffixes. Mogri automatically detects model families from backend metadata and filename heuristics, and you can manually override the detected type under **Generation Settings → Advanced**.
 
 When adding LoRAs, the picker automatically filters available LoRAs by the selected model type (with unrecognized LoRAs listed at the end labeled `(Unknown)`). Use the **Show all LoRAs** toggle to temporarily bypass filtering.
 

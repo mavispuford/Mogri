@@ -279,6 +279,9 @@ public partial class CanvasPage : BasePage
     private SKSizeI _lastBoundingBoxBitmapSize;
     private readonly HashSet<CanvasActionViewModel> _subscribedCanvasActions = new();
     private readonly HashSet<TextElementViewModel> _subscribedTextElements = new();
+    private bool _suppressTextElementInvalidation;
+    private bool _pendingTextSurfaceInvalidation;
+    private bool _pendingTemporarySurfaceInvalidation;
 
     private void subscribeCanvasAction(CanvasActionViewModel item)
     {
@@ -350,11 +353,15 @@ public partial class CanvasPage : BasePage
             }
         }
 
+        invalidateCommittedMaskCache();
         MaskCanvasView.InvalidateSurface();
     }
 
     private void CanvasActions_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        var affectsMaskLayer = false;
+        var handledIncrementally = false;
+
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
             unsubscribeAllCanvasActions();
@@ -366,32 +373,85 @@ public partial class CanvasPage : BasePage
                     subscribeCanvasAction(item);
                 }
             }
+
+            affectsMaskLayer = true;
         }
-        else if (e.Action != NotifyCollectionChangedAction.Move)
+        else if (e.Action == NotifyCollectionChangedAction.Move)
+        {
+            affectsMaskLayer = containsMaskAction(e.OldItems) || containsMaskAction(e.NewItems);
+        }
+        else
         {
             if (e.OldItems != null)
             {
                 foreach (CanvasActionViewModel item in e.OldItems)
                 {
                     unsubscribeCanvasAction(item);
+                    if (item.CanvasActionType == CanvasActionType.Mask)
+                    {
+                        affectsMaskLayer = true;
+                    }
                 }
             }
 
             if (e.NewItems != null)
             {
+                var newContainsMask = false;
                 foreach (CanvasActionViewModel item in e.NewItems)
                 {
                     subscribeCanvasAction(item);
+                    if (item.CanvasActionType == CanvasActionType.Mask)
+                    {
+                        newContainsMask = true;
+                        affectsMaskLayer = true;
+                    }
+                }
+
+                if (e.Action == NotifyCollectionChangedAction.Add && newContainsMask)
+                {
+                    handledIncrementally = tryEnqueueAppendedMaskActions(e.NewItems, e.NewStartingIndex);
                 }
             }
+        }
+
+        if (!affectsMaskLayer)
+        {
+            return;
+        }
+
+        if (!handledIncrementally)
+        {
+            invalidateCommittedMaskCache();
         }
 
         MaskCanvasView.InvalidateSurface();
     }
 
+    private static bool containsMaskAction(System.Collections.IList? items)
+    {
+        if (items == null)
+        {
+            return false;
+        }
+
+        foreach (var item in items)
+        {
+            if (item is CanvasActionViewModel { CanvasActionType: CanvasActionType.Mask })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void OnCanvasActionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        MaskCanvasView.InvalidateSurface();
+        if (sender is CanvasActionViewModel { CanvasActionType: CanvasActionType.Mask })
+        {
+            invalidateCommittedMaskCache();
+            MaskCanvasView.InvalidateSurface();
+        }
     }
 
     private void OnTextElementsChanged(ObservableCollection<TextElementViewModel>? oldValue, ObservableCollection<TextElementViewModel>? newValue)
@@ -458,14 +518,53 @@ public partial class CanvasPage : BasePage
         TemporaryCanvasView.InvalidateSurface();
     }
 
-    private void OnTextElementPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void beginCoalescedTextInvalidation()
     {
-        if (isTextElementRenderProperty(e.PropertyName))
+        _suppressTextElementInvalidation = true;
+        _pendingTextSurfaceInvalidation = false;
+        _pendingTemporarySurfaceInvalidation = false;
+    }
+
+    private bool endCoalescedTextInvalidation()
+    {
+        _suppressTextElementInvalidation = false;
+        var shouldInvalidateText = _pendingTextSurfaceInvalidation;
+        var shouldInvalidateTemporary = _pendingTemporarySurfaceInvalidation;
+        _pendingTextSurfaceInvalidation = false;
+        _pendingTemporarySurfaceInvalidation = false;
+
+        if (shouldInvalidateText)
         {
             TextCanvasView.InvalidateSurface();
         }
 
-        if (sender is TextElementViewModel textElement && shouldInvalidateTemporaryCanvas(textElement, e.PropertyName))
+        if (shouldInvalidateTemporary)
+        {
+            TemporaryCanvasView.InvalidateSurface();
+        }
+
+        return shouldInvalidateTemporary;
+    }
+
+    private void OnTextElementPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        var invalidateText = isTextElementRenderProperty(e.PropertyName);
+        var invalidateTemporary = sender is TextElementViewModel textElement
+            && shouldInvalidateTemporaryCanvas(textElement, e.PropertyName);
+
+        if (_suppressTextElementInvalidation)
+        {
+            _pendingTextSurfaceInvalidation |= invalidateText;
+            _pendingTemporarySurfaceInvalidation |= invalidateTemporary;
+            return;
+        }
+
+        if (invalidateText)
+        {
+            TextCanvasView.InvalidateSurface();
+        }
+
+        if (invalidateTemporary)
         {
             TemporaryCanvasView.InvalidateSurface();
         }
@@ -486,6 +585,7 @@ public partial class CanvasPage : BasePage
                 : default;
         }
 
+        invalidateCommittedMaskCache(disposeBitmap: Bitmap == null || bitmapDimensionsChanged);
         SegmentationBitmap = null;
 
         UpdateCanvasSizes();
@@ -622,6 +722,7 @@ public partial class CanvasPage : BasePage
         _currentLine = null;
         _segmentationLine?.Dispose();
         _segmentationLine = null;
+        disposeRenderingCaches();
         TemporaryCanvasView.SizeChanged -= TemporaryCanvasView_SizeChanged;
         ActionsContainer.SizeChanged -= ActionsContainer_SizeChanged;
         ZoomContainer.ScaleChanged -= OnZoomScaleChanged;

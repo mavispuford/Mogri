@@ -1,3 +1,4 @@
+using Microsoft.Maui.ApplicationModel;
 using Moq;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
@@ -71,7 +72,8 @@ public class ViewModelFrameworkAdapterTests
             imageService.Object,
             imageGenerationService.Object,
             toastService.Object,
-            mainThreadService.Object)
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object)
         {
             HistoryItem = historyItem.Object
         };
@@ -120,7 +122,8 @@ public class ViewModelFrameworkAdapterTests
             imageService.Object,
             imageGenerationService.Object,
             toastService.Object,
-            mainThreadService.Object)
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object)
         {
             HistoryItem = historyItem.Object
         };
@@ -169,7 +172,8 @@ public class ViewModelFrameworkAdapterTests
             imageService.Object,
             imageGenerationService.Object,
             toastService.Object,
-            mainThreadService.Object)
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object)
         {
             HistoryItem = historyItem.Object
         };
@@ -234,7 +238,8 @@ public class ViewModelFrameworkAdapterTests
             imageService.Object,
             imageGenerationService.Object,
             toastService.Object,
-            mainThreadService.Object)
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object)
         {
             HistoryItem = historyItem.Object
         };
@@ -292,7 +297,8 @@ public class ViewModelFrameworkAdapterTests
             imageService.Object,
             imageGenerationService.Object,
             toastService.Object,
-            mainThreadService.Object)
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object)
         {
             HistoryItem = historyItem.Object
         };
@@ -342,7 +348,8 @@ public class ViewModelFrameworkAdapterTests
             imageService.Object,
             imageGenerationService.Object,
             toastService.Object,
-            mainThreadService.Object)
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object)
         {
             HistoryItem = historyItem.Object
         };
@@ -785,6 +792,77 @@ public class ViewModelFrameworkAdapterTests
         historyService.Verify(service => service.SearchAsync(string.Empty, 0, 48), Times.Once);
     }
 
+    [Fact]
+    public async Task ImageInfo_WhenCopySelected_CopiesFormattedMessageViaClipboardService()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        var clipboardService = new Mock<IClipboardService>();
+        var historyItem = CreateHistoryItem("history.png");
+        historyItem.SetupProperty(item => item.Settings, new PromptSettings
+        {
+            Prompt = "a glowing lantern",
+            Width = 512,
+            Height = 768,
+            ActualWidth = 512,
+            ActualHeight = 768,
+            Steps = 20,
+            Seed = 42
+        });
+
+        string? displayedMessage = null;
+        popupService
+            .Setup(service => service.DisplayAlertAsync("Image Info", It.IsAny<string>(), "Copy to clipboard", "Close"))
+            .Callback<string, string, string, string>((_, msg, _, _) => displayedMessage = msg)
+            .ReturnsAsync(true);
+
+        var viewModel = new HistoryItemPopupViewModel(
+            popupService.Object,
+            new Mock<IFileService>().Object,
+            new Mock<IHistoryService>().Object,
+            new Mock<IImageService>().Object,
+            new Mock<IImageGenerationCoordinator>().Object,
+            new Mock<IToastService>().Object,
+            CreateMainThreadService().Object,
+            clipboardService.Object)
+        {
+            HistoryItem = historyItem.Object
+        };
+
+        // Act
+        await viewModel.ImageInfoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(displayedMessage);
+        clipboardService.Verify(service => service.SetTextAsync(displayedMessage), Times.Once);
+    }
+
+    [Fact]
+    public async Task AboutPageViewModel_CopyVersionToClipboard_UsesAppInfoAndClipboardServiceAndShowsToast()
+    {
+        // Arrange
+        var appInfo = new Mock<IAppInfo>();
+        appInfo.SetupGet(info => info.VersionString).Returns("2.3.4");
+        appInfo.SetupGet(info => info.BuildString).Returns("99");
+        var clipboardService = new Mock<IClipboardService>();
+        var toastService = new Mock<IToastService>();
+
+        var viewModel = new Mogri.ViewModels.Pages.AboutPageViewModel(
+            new Mock<ILoadingCoordinator>().Object,
+            toastService.Object,
+            CreateNavigationService().Object,
+            clipboardService.Object,
+            appInfo.Object);
+
+        // Act
+        await viewModel.CopyVersionToClipboardCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal("v2.3.4 (99)", viewModel.AppVersion);
+        clipboardService.Verify(service => service.SetTextAsync("v2.3.4 (99)"), Times.Once);
+        toastService.Verify(service => service.ShowAsync("Copied to clipboard"), Times.Once);
+    }
+
     private static Mock<IResultItemViewModel> CreateResultItem(string internalUri)
     {
         var resultItem = new Mock<IResultItemViewModel>();
@@ -800,8 +878,8 @@ public class ViewModelFrameworkAdapterTests
         historyItem.SetupProperty(item => item.Entity, CreateHistoryEntity(fileName));
         historyItem.SetupProperty(item => item.IsSelected);
         historyItem
-            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>()))
-            .Returns<HistoryEntity, IFileService, IImageService>((entity, _, _) =>
+            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>(), It.IsAny<CancellationToken>()))
+            .Returns<HistoryEntity, IFileService, IImageService, CancellationToken>((entity, _, _, _) =>
             {
                 historyItem.Object.Entity = entity;
                 historyItem.Object.FileName = entity.ImageFileName;

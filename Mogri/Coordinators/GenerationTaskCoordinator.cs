@@ -13,6 +13,7 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
     private readonly IImageGenerationCoordinator _imageGenerationService;
     private readonly IFileService _fileService;
     private readonly IImageService _imageService;
+    private readonly IHistoryService _historyService;
     private readonly object _ctsLock = new();
     private CancellationTokenSource? _cts;
 
@@ -25,11 +26,13 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
     public GenerationTaskCoordinator(
         IImageGenerationCoordinator imageGenerationService,
         IFileService fileService,
-        IImageService imageService)
+        IImageService imageService,
+        IHistoryService historyService)
     {
         _imageGenerationService = imageGenerationService;
         _fileService = fileService;
         _imageService = imageService;
+        _historyService = historyService;
     }
 
     public async Task StartAsync(GenerationTaskRequest request)
@@ -69,7 +72,8 @@ public class GenerationTaskCoordinator : IGenerationTaskCoordinator
                         result,
                         imageNumber,
                         _imageService,
-                        _fileService);
+                        _fileService,
+                        _historyService);
                 }
                 else if (response.Progress > 0)
                 {

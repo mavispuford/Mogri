@@ -18,7 +18,7 @@ Create all files needed for a new service. Ask for the service name and purpose 
    - Add XML summary
    - Throw exceptions for error cases — ViewModels or Coordinators handle them
    - Accept `CancellationToken` on async methods
-   - If managing heavy resources (ONNX models, native memory), implement `IDisposable`
+   - If managing heavy resources (ONNX models, native memory), implement `IDisposable` and wire disposal into `App.xaml.cs` (`Window.Destroying`) for singletons
 
 ## Registration to Update
 

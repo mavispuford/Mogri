@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Maui.Storage;
 using Mogri.Json;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
@@ -8,6 +9,12 @@ namespace Mogri.Services;
 public class CheckpointSettingsService : ICheckpointSettingsService
 {
     private const string PreferenceKeyPrefix = "CheckpointSettings:";
+    private readonly IPreferences _preferences;
+
+    public CheckpointSettingsService(IPreferences preferences)
+    {
+        _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
+    }
 
     public void Save(string checkpointKey, CheckpointSettings settings)
     {
@@ -21,7 +28,7 @@ public class CheckpointSettingsService : ICheckpointSettingsService
         var key = BuildPreferenceKey(checkpointKey);
         var json = JsonSerializer.Serialize(settings, MogriJsonSerializer.Options);
 
-        Preferences.Default.Set(key, json);
+        _preferences.Set(key, json);
     }
 
     public CheckpointSettings? Load(string checkpointKey)
@@ -32,7 +39,7 @@ public class CheckpointSettingsService : ICheckpointSettingsService
         }
 
         var key = BuildPreferenceKey(checkpointKey);
-        var json = Preferences.Default.Get(key, string.Empty);
+        var json = _preferences.Get(key, string.Empty);
 
         if (string.IsNullOrWhiteSpace(json))
         {

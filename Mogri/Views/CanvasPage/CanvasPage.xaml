@@ -15,18 +15,21 @@
                 x:Name="ThisPage">
     <views:BasePage.Resources>
         <ResourceDictionary>
-            <Style x:Key="TitleBarButtonStyle" TargetType="ImageButton">
-                <Setter Property="WidthRequest" Value="50" />
+            <Style x:Key="TitleBarButtonStyle" TargetType="ImageButton" BasedOn="{StaticResource DefaultImageButtonStyle}">
+                <Setter Property="BackgroundColor" Value="Transparent" />
+                <Setter Property="WidthRequest" Value="44" />
+                <Setter Property="HeightRequest" Value="44" />
+                <Setter Property="Padding" Value="7" />
                 <Setter Property="HorizontalOptions" Value="Center" />
                 <Setter Property="VerticalOptions" Value="Center" />
             </Style>
             <toolkit:BoolToObjectConverter x:Key="BoolToShowMaskTextConverter" TrueObject="Hide Masks" FalseObject="Show Masks" />
             <toolkit:BoolToObjectConverter x:Key="BoolToEyeConverter">
                 <toolkit:BoolToObjectConverter.TrueObject>
-                    <FontImageSource Glyph="&#xe8f4;" FontFamily="{StaticResource IconFontLight}" Size="32" />
+                    <FontImageSource Glyph="&#xe8f4;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
                 </toolkit:BoolToObjectConverter.TrueObject>
                 <toolkit:BoolToObjectConverter.FalseObject>
-                    <FontImageSource Glyph="&#xe8f5;" FontFamily="{StaticResource IconFontLight}" Size="32" />
+                    <FontImageSource Glyph="&#xe8f5;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
                 </toolkit:BoolToObjectConverter.FalseObject>
             </toolkit:BoolToObjectConverter>
             <toolkit:BoolToObjectConverter x:Key="BoolToPlusMinusConverter">
@@ -94,44 +97,60 @@
     </views:BasePage.Resources>
 
     <Shell.TitleView>
-        <HorizontalStackLayout HorizontalOptions="Start">
-            <ImageButton ToolTipProperties.Text="Pick Image"
-                         VerticalOptions="Fill"
-                         Command="{Binding ShowMediaPickerCommand}"
-                         WidthRequest="50"
-                         HeightRequest="50"
-                         Padding="10">
+        <Grid ColumnDefinitions="Auto,*,Auto"
+              HorizontalOptions="Fill"
+              VerticalOptions="Center"
+              Padding="{OnPlatform Android='0,0,4,0', iOS='0'}">
+            <ImageButton Grid.Column="0"
+                         Style="{StaticResource TitleBarButtonStyle}"
+                         ToolTipProperties.Text="Pick Image"
+                         SemanticProperties.Description="Pick image"
+                         Command="{Binding ShowMediaPickerCommand}">
                 <ImageButton.Source>
                     <FontImageSource Glyph="&#xe43e;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
                 </ImageButton.Source>
             </ImageButton>
-        </HorizontalStackLayout>
+
+            <HorizontalStackLayout Grid.Column="2"
+                                   Spacing="4"
+                                   VerticalOptions="Center">
+                <ImageButton Style="{StaticResource TitleBarButtonStyle}"
+                             ToolTipProperties.Text="Undo Last Item"
+                             SemanticProperties.Description="Undo last item"
+                             Command="{Binding UndoCommand}">
+                    <ImageButton.Source>
+                        <FontImageSource Glyph="&#xe166;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
+                    </ImageButton.Source>
+                </ImageButton>
+
+                <ImageButton Style="{StaticResource TitleBarButtonStyle}"
+                             ToolTipProperties.Text="Redo Last Item"
+                             SemanticProperties.Description="Redo last item"
+                             Command="{Binding RedoCommand}">
+                    <ImageButton.Source>
+                        <FontImageSource Glyph="&#xe15a;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
+                    </ImageButton.Source>
+                </ImageButton>
+
+                <ImageButton Style="{StaticResource TitleBarButtonStyle}"
+                             ToolTipProperties.Text="Canvas Items"
+                             SemanticProperties.Description="Canvas items"
+                             Command="{Binding ShowHistoryCommand}">
+                    <ImageButton.Source>
+                        <FontImageSource Glyph="&#xe241;" FontFamily="{StaticResource IconFontLight}" Size="30" Color="White" />
+                    </ImageButton.Source>
+                </ImageButton>
+
+                <ImageButton Style="{StaticResource TitleBarButtonStyle}"
+                             ToolTipProperties.Text="{Binding ShowMaskLayer, Converter={StaticResource BoolToShowMaskTextConverter}}"
+                             SemanticProperties.Description="{Binding ShowMaskLayer, Converter={StaticResource BoolToShowMaskTextConverter}}"
+                             Source="{Binding ShowMaskLayer, Converter={StaticResource BoolToEyeConverter}}"
+                             Command="{Binding ToggleMaskLayerVisibilityCommand}" />
+            </HorizontalStackLayout>
+        </Grid>
     </Shell.TitleView>
 
     <views:BasePage.ToolbarItems>
-        <ToolbarItem Text="Undo Last Item" Command="{Binding UndoCommand}" Order="Primary">
-            <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe166;" FontFamily="{StaticResource IconFontLight}" Size="30" />
-            </ToolbarItem.IconImageSource>
-        </ToolbarItem>
-
-        <ToolbarItem Text="Redo Last Item" Command="{Binding RedoCommand}" Order="Primary">
-            <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe15a;" FontFamily="{StaticResource IconFontLight}" Size="30" />
-            </ToolbarItem.IconImageSource>
-        </ToolbarItem>
-
-        <ToolbarItem Text="Canvas Items" Order="Primary" Command="{Binding ShowHistoryCommand}">
-            <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe241;" FontFamily="{StaticResource IconFontLight}" Size="30" />
-            </ToolbarItem.IconImageSource>
-        </ToolbarItem>
-
-        <ToolbarItem Text="{Binding ShowMaskLayer, Converter={StaticResource BoolToShowMaskTextConverter}}" 
-                     IconImageSource="{Binding ShowMaskLayer, Converter={StaticResource BoolToEyeConverter}}"
-                     Command="{Binding ToggleMaskLayerVisibilityCommand}" 
-                     Order="Primary" />
-
         <ToolbarItem Text="Save Image" Command="{Binding SaveCommand}" Order="Secondary">
             <ToolbarItem.IconImageSource>
                 <FontImageSource Glyph="&#xe161;" FontFamily="{StaticResource IconFontLight}" Size="30" />

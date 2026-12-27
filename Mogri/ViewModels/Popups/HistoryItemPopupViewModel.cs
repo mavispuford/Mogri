@@ -19,6 +19,7 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
     private readonly IImageGenerationCoordinator _stableDiffusionService;
     private readonly IToastService _toastService;
     private readonly IMainThreadService _mainThreadService;
+    private readonly IClipboardService _clipboardService;
 
     private readonly object _loadImageCtsLock = new();
     private CancellationTokenSource? _loadImageCts;
@@ -39,7 +40,8 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
         IImageService imageService,
         IImageGenerationCoordinator stableDiffusionService,
         IToastService toastService,
-        IMainThreadService mainThreadService) : base(popupService)
+        IMainThreadService mainThreadService,
+        IClipboardService clipboardService) : base(popupService)
     {
         _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
         _historyService = historyService ?? throw new ArgumentNullException(nameof(historyService));
@@ -47,6 +49,7 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
         _toastService = toastService ?? throw new ArgumentNullException(nameof(toastService));
         _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
+        _clipboardService = clipboardService ?? throw new ArgumentNullException(nameof(clipboardService));
     }
 
     public override async void ApplyQueryAttributes(IDictionary<string, object> query)
@@ -469,7 +472,7 @@ public partial class HistoryItemPopupViewModel : PopupBaseViewModel, IHistoryIte
 
         if (result)
         {
-            await Clipboard.Default.SetTextAsync(message);
+            await _clipboardService.SetTextAsync(message);
         }
     }
 

@@ -17,6 +17,7 @@ public class CheckpointSettingsTests
 
         // Assert
         Assert.Equal(settings.ModelType, checkpoint.ModelType);
+        Assert.Equal(settings.IsModelTypeUserOverride, checkpoint.IsModelTypeUserOverride);
         Assert.Equal(settings.Steps, checkpoint.Steps);
         Assert.Equal(settings.GuidanceScale, checkpoint.GuidanceScale);
         Assert.Equal(settings.DistilledCfgScale, checkpoint.DistilledCfgScale);
@@ -72,6 +73,7 @@ public class CheckpointSettingsTests
 
         // Assert
         Assert.Equal(checkpoint.ModelType, destination.ModelType);
+        Assert.Equal(checkpoint.IsModelTypeUserOverride, destination.IsModelTypeUserOverride);
         Assert.Equal(checkpoint.Steps, destination.Steps);
         Assert.Equal(checkpoint.GuidanceScale, destination.GuidanceScale);
         Assert.Equal(checkpoint.DistilledCfgScale, destination.DistilledCfgScale);
@@ -115,6 +117,7 @@ public class CheckpointSettingsTests
 
         // Assert
         Assert.Equal(source.ModelType, destination.ModelType);
+        Assert.Equal(source.IsModelTypeUserOverride, destination.IsModelTypeUserOverride);
         Assert.Equal(source.Steps, destination.Steps);
         Assert.Equal(source.GuidanceScale, destination.GuidanceScale);
         Assert.Equal(source.DistilledCfgScale, destination.DistilledCfgScale);
@@ -154,6 +157,7 @@ public class CheckpointSettingsTests
         return new PromptSettings
         {
             ModelType = ModelType.Flux,
+            IsModelTypeUserOverride = true,
             Steps = 20,
             GuidanceScale = 8.0,
             DistilledCfgScale = 4.0,
@@ -176,6 +180,7 @@ public class CheckpointSettingsTests
         return new CheckpointSettings
         {
             ModelType = ModelType.ZImageTurbo,
+            IsModelTypeUserOverride = true,
             Steps = 21,
             GuidanceScale = 7.2,
             DistilledCfgScale = 3.6,

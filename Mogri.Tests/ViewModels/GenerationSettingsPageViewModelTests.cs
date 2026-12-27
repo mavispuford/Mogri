@@ -1,9 +1,12 @@
+using CommunityToolkit.Mvvm.Messaging;
 using Moq;
 using Mogri.Enums;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
+using Mogri.Messages;
 using Mogri.Models;
+using Mogri.Tests.TestSupport;
 using Mogri.ViewModels;
 using Xunit;
 
@@ -430,7 +433,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = model, Seed = -1 } }
@@ -506,7 +511,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel } }
@@ -554,7 +561,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel } }
@@ -671,7 +680,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, settings }
@@ -721,7 +732,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.SDXL, Model = model } }
@@ -773,7 +786,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             presetService.Object,
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.SDXL, Model = model } }
@@ -944,7 +959,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             new Mock<ILoadingCoordinator>().Object,
             presetService.Object,
-            new Mock<ICheckpointSettingsService>().Object);
+            new Mock<ICheckpointSettingsService>().Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Steps = 20 } }
@@ -1004,7 +1021,9 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Seed = -1 } }
@@ -1043,7 +1062,9 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             presetService.Object,
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { InitImage = "img-data", InitImageThumbnail = "thumb-data", Mask = "mask-data" } }
@@ -1084,7 +1105,9 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel, ModelType = ModelType.SDXL } }
@@ -1123,7 +1146,9 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.Flux, Sampler = "euler", Scheduler = "beta" } }
@@ -1168,7 +1193,9 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            checkpointService.Object);
+            checkpointService.Object,
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel, ModelType = ModelType.SDXL, Steps = 32, GuidanceScale = 6.5 } }
@@ -1201,7 +1228,9 @@ public class GenerationSettingsPageViewModelTests
             new Mock<INavigationService>().Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = null, ModelType = ModelType.SDXL } }
@@ -1230,7 +1259,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             new Mock<ILoadingCoordinator>().Object,
             Mock.Of<IPresetService>(),
-            Mock.Of<ICheckpointSettingsService>());
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
             { NavigationParams.PromptSettings, new PromptSettings { Model = fluxModel, ModelType = ModelType.Flux, Vae = "ae.safetensors", TextEncoder = "qwen_3_4b.safetensors" } }
@@ -1279,6 +1310,298 @@ public class GenerationSettingsPageViewModelTests
         Assert.Null(savedPreset!.DistilledCfgScale);
     }
 
+    [Fact]
+    public async Task ConfirmSettings_AuxiliaryModel_SavesAndClearsVaeAndTextEncoderViaInjectedPreferences()
+    {
+        // Arrange
+        var model = CreateModel("custom_model.safetensors");
+        var preferences = new InMemoryPreferences();
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.Flux,
+                Model = model,
+                Vae = "ae.safetensors",
+                TextEncoder = "qwen_3_4b.safetensors"
+            },
+            new BackendCapabilities
+            {
+                SupportsVaes = true,
+                SupportsTextEncoders = true
+            },
+            models: [model],
+            preferences: preferences);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act: Save with explicit VAE & text encoder
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert saved
+        Assert.Equal("ae.safetensors", preferences.Get($"Vae_{model.Key}", string.Empty));
+        Assert.Equal("qwen_3_4b.safetensors", preferences.Get($"TextEncoder_{model.Key}", string.Empty));
+
+        // Act: Switch to an integrated model type (which does not use auxiliary resources) and save again
+        viewModel.SelectedModelType = ModelType.SDXL;
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert removed
+        Assert.False(preferences.ContainsKey($"Vae_{model.Key}"));
+        Assert.False(preferences.ContainsKey($"TextEncoder_{model.Key}"));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_AuxiliaryModel_RestoresVaeAndTextEncoderFromInjectedPreferences()
+    {
+        // Arrange
+        var model = CreateModel("flux1-dev.safetensors");
+        var preferences = new InMemoryPreferences();
+        preferences.Set($"Vae_{model.Key}", "ae.safetensors");
+        preferences.Set($"TextEncoder_{model.Key}", "qwen_3_4b.safetensors");
+        var viewModel = CreateViewModel(
+            new PromptSettings
+            {
+                ModelType = ModelType.Flux,
+                Model = model
+            },
+            new BackendCapabilities
+            {
+                SupportsVaes = true,
+                SupportsTextEncoders = true
+            },
+            models: [model],
+            preferences: preferences);
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert
+        Assert.Equal("ae.safetensors", viewModel.Vae);
+        Assert.Equal("qwen_3_4b.safetensors", viewModel.TextEncoder);
+    }
+
+    [Fact]
+    public async Task ModelChanged_WithDetectedTypeAndStaleNonOverrideCheckpoint_HealsToDetectedTypeAndDefaults()
+    {
+        // Arrange
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var kreaModel = CreateModel("opaqueV6Turbo_v10.safetensors", ModelType.Krea2Turbo);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+        checkpointService
+            .Setup(s => s.Load(kreaModel.Key))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.SDXL,
+                IsModelTypeUserOverride = false,
+                Steps = 30,
+                GuidanceScale = 7.0,
+                Width = 1024,
+                Height = 1024
+            });
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL },
+            BackendCapabilities.Full,
+            [initialModel, kreaModel],
+            checkpointSettingsService: checkpointService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = kreaModel;
+
+        // Assert
+        var kreaProfile = GenerationProfile.GetDefault(ModelType.Krea2Turbo);
+        Assert.Equal(ModelType.Krea2Turbo, viewModel.SelectedModelType);
+        Assert.Equal("Krea 2 Turbo", viewModel.SelectedModelTypeDisplayText);
+        Assert.False(viewModel.IsModelTypeUnverified);
+        Assert.Equal(kreaProfile.DefaultSteps.ToString(), viewModel.Steps);
+    }
+
+    [Fact]
+    public async Task ModelChanged_WithUserOverrideCheckpoint_PreservesOverriddenTypeOverDetectedType()
+    {
+        // Arrange
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var kreaModel = CreateModel("opaqueV6Turbo_v10.safetensors", ModelType.Krea2Turbo);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+        checkpointService
+            .Setup(s => s.Load(kreaModel.Key))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.Krea2Raw,
+                IsModelTypeUserOverride = true,
+                Steps = 44,
+                GuidanceScale = 4.0,
+                Width = 1024,
+                Height = 1024,
+                BatchCount = 1,
+                BatchSize = 1
+            });
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL },
+            BackendCapabilities.Full,
+            [initialModel, kreaModel],
+            checkpointSettingsService: checkpointService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = kreaModel;
+
+        // Assert
+        Assert.Equal(ModelType.Krea2Raw, viewModel.SelectedModelType);
+        Assert.Equal("44", viewModel.Steps);
+        Assert.False(viewModel.IsModelTypeUnverified);
+    }
+
+    [Fact]
+    public async Task ModelChanged_UnknownModelWithoutOverride_MarksUnverifiedAndManualChangeSetsOverride()
+    {
+        // Arrange
+        PromptSettings? savedSettings = null;
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var unknownModel = CreateModel("mystery_merge_v1.safetensors");
+        var backend = CreateBackendMock(
+            BackendCapabilities.Full with { ReloadsGlobalCheckpointOnModelChange = false },
+            [initialModel, unknownModel],
+            initialModel);
+        backend
+            .Setup(s => s.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Callback<PromptSettings, CancellationToken>((settings, _) => savedSettings = settings)
+            .Returns(Task.CompletedTask);
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            new Mock<IPopupService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act: switch to unrecognized model
+        viewModel.Model = unknownModel;
+
+        // Assert: flagged unverified, ExpandAdvanced opens section
+        Assert.True(viewModel.IsModelTypeUnverified);
+        viewModel.ExpandAdvancedCommand.Execute(null);
+        Assert.True(viewModel.IsAdvancedExpanded);
+
+        // Act: manually override model type and save
+        viewModel.SelectedModelType = ModelType.Krea2Turbo;
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert: user override persisted and unverified banner cleared
+        Assert.False(viewModel.IsModelTypeUnverified);
+        Assert.NotNull(savedSettings);
+        Assert.Equal(ModelType.Krea2Turbo, savedSettings!.ModelType);
+        Assert.True(savedSettings.IsModelTypeUserOverride);
+    }
+
+    [Fact]
+    public async Task SelectModelCommand_WhenModelHasNoDetectedType_RunsOnDemandDetection()
+    {
+        // Arrange
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var opaqueKreaModel = CreateModel("opaqueV6Turbo_v10.safetensors");
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(s => s.ShowPopupForResultAsync("SearchableOptionPopup", It.IsAny<IDictionary<string, object>>()))
+            .ReturnsAsync(opaqueKreaModel.Key);
+        var backend = CreateBackendMock(BackendCapabilities.Full, [initialModel, opaqueKreaModel], initialModel);
+        backend
+            .Setup(s => s.DetectModelTypeAsync(opaqueKreaModel, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelType.Krea2Turbo);
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.SelectModelCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(ModelType.Krea2Turbo, viewModel.SelectedModelType);
+        Assert.False(viewModel.IsModelTypeUnverified);
+        backend.Verify(s => s.DetectModelTypeAsync(opaqueKreaModel, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ModelMetadataUpdatedMessage_RefreshesActiveModelAndUnregistersOnNavigateFrom()
+    {
+        // Arrange
+        var model = CreateModel("opaque_merge_v1.safetensors", detectedModelType: null);
+        var updatedModel = CreateModel("opaque_merge_v1.safetensors", detectedModelType: ModelType.SDXL);
+        var backend = CreateBackendMock(BackendCapabilities.Full, [model], model);
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            new Mock<IPopupService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences(),
+            CreateMainThreadService());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = model, ModelType = ModelType.SDXL } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        Assert.True(viewModel.IsModelTypeUnverified);
+
+        backend.Setup(s => s.GetModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([updatedModel]);
+
+        // Act: broadcast while active
+        WeakReferenceMessenger.Default.Send(new ModelMetadataUpdatedMessage("ComfyUI"));
+        await Task.Delay(50);
+
+        // Assert: active page refreshed and cleared unverified hint
+        Assert.False(viewModel.IsModelTypeUnverified);
+        Assert.Equal(ModelType.SDXL, viewModel.AvailableModelValues[0].DetectedModelType);
+
+        // Act: navigate away and broadcast again with a conflicting detected type
+        await viewModel.OnNavigatedFromAsync();
+        var afterLeaveModel = CreateModel("opaque_merge_v1.safetensors", detectedModelType: ModelType.Flux);
+        backend.Setup(s => s.GetModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([afterLeaveModel]);
+        WeakReferenceMessenger.Default.Send(new ModelMetadataUpdatedMessage("ComfyUI"));
+        await Task.Delay(50);
+
+        // Assert: unsubscribed, so stale state is untouched
+        Assert.False(viewModel.IsModelTypeUnverified);
+        Assert.Equal(ModelType.SDXL, viewModel.Model?.DetectedModelType);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenDetectedTypeMismatchesSelectedTypeWithoutOverride_KeepsUnverifiedTrue()
+    {
+        // Arrange
+        var model = CreateModel("flux_checkpoint.safetensors", detectedModelType: ModelType.Flux);
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = model, ModelType = ModelType.SDXL, IsModelTypeUserOverride = false },
+            BackendCapabilities.Full,
+            models: [model]);
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert
+        Assert.True(viewModel.IsModelTypeUnverified);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,
@@ -1286,7 +1609,8 @@ public class GenerationSettingsPageViewModelTests
         List<string>? upscalers = null,
         Mock<IPopupService>? popupService = null,
         Mock<IPresetService>? presetService = null,
-        Mock<ICheckpointSettingsService>? checkpointSettingsService = null)
+        Mock<ICheckpointSettingsService>? checkpointSettingsService = null,
+        Microsoft.Maui.Storage.IPreferences? preferences = null)
     {
         var backend = CreateBackendMock(capabilities, models ?? [], null, upscalers);
         var resolvedPopupService = popupService ?? new Mock<IPopupService>();
@@ -1306,7 +1630,9 @@ public class GenerationSettingsPageViewModelTests
             navigationService.Object,
             loadingCoordinator.Object,
             resolvedPresetService.Object,
-            resolvedCheckpointService.Object);
+            resolvedCheckpointService.Object,
+            preferences ?? new InMemoryPreferences(),
+            CreateMainThreadService());
 
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {
@@ -1343,12 +1669,26 @@ public class GenerationSettingsPageViewModelTests
         return backend;
     }
 
-    private static IModelViewModel CreateModel(string key)
+    private static IModelViewModel CreateModel(string key, ModelType? detectedModelType = null)
     {
         var model = new Mock<IModelViewModel>();
         model.SetupProperty(value => value.Key, key);
         model.SetupProperty(value => value.DisplayName, key);
+        model.SetupProperty(value => value.DetectedModelType, detectedModelType);
         return model.Object;
+    }
+
+    private static IMainThreadService CreateMainThreadService()
+    {
+        var mainThreadService = new Mock<IMainThreadService>();
+        mainThreadService
+            .Setup(service => service.InvokeOnMainThreadAsync(It.IsAny<Action>()))
+            .Callback<Action>(action => action())
+            .Returns(Task.CompletedTask);
+        mainThreadService
+            .Setup(service => service.InvokeOnMainThreadAsync(It.IsAny<Func<Task>>()))
+            .Returns<Func<Task>>(action => action());
+        return mainThreadService.Object;
     }
 
     private static IUpscalerViewModel CreateUpscaler(string name)

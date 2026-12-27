@@ -6,6 +6,7 @@ using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 using Mogri.Platforms.iOS.Coordinators;
+using Mogri.ViewModels;
 using SkiaSharp;
 using Xunit;
 
@@ -257,6 +258,37 @@ public class GenerationTaskCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_WithBinaryImageBytes_SavesImagesWithResolvedSeedsAndMetadata()
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var pngBytes = CreateTinyPngBytes();
+        var response = new ApiResponse
+        {
+            Progress = 1.0,
+            ResponseObject = new GenerationResponse
+            {
+                ImageBytes = [pngBytes, pngBytes],
+                Seeds = [77, 88]
+            }
+        };
+        var coordinator = CreateCoordinator(useIosCoordinator: false, CreateSingleResponseCoordinator(response), savedFiles);
+        var request = CreateRequest(seed: 1);
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal([77L, 88L], result.Images.Select(i => i.Settings.Seed).ToArray());
+        Assert.Equal(2, savedFiles.Count);
+        Assert.Equal(77L, (await ReadSettingsAsync(savedFiles[0].Bytes))?.Seed);
+        Assert.Equal(88L, (await ReadSettingsAsync(savedFiles[1].Bytes))?.Seed);
+    }
+
+    [Fact]
     public void ResolveImageSeed_WhenIncrementWouldOverflowLongMaxValue_ReturnsBaseSeedWithoutOverflow()
     {
         // Arrange
@@ -270,6 +302,131 @@ public class GenerationTaskCoordinatorTests
         // Assert
         Assert.Equal(long.MaxValue, fromReturnedSeed);
         Assert.Equal(long.MaxValue, fromRequestSeed);
+    }
+
+    [Fact]
+    public async Task StartAsync_SavesJpegThumbnailAndRecordsHistoryEntityWithCombinedPrompts()
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var addedEntities = new List<HistoryEntity>();
+        var jpegBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.WriteFileToInternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>()))
+            .ReturnsAsync((string fileName, Stream stream) =>
+            {
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                savedFiles.Add((fileName, copy.ToArray()));
+                return $"/cache/{fileName}";
+            });
+        fileService
+            .Setup(f => f.WriteFileToInternalStorageAsync(It.IsAny<string>(), It.IsAny<byte[]>()))
+            .ReturnsAsync((string fileName, byte[] bytes) =>
+            {
+                savedFiles.Add((fileName, bytes));
+                return $"/cache/{fileName}";
+            });
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(s => s.CreateJpegThumbnailBytes(It.IsAny<Stream>(), HistoryThumbnailHelper.DefaultThumbnailSize, HistoryThumbnailHelper.DefaultThumbnailSize, HistoryThumbnailHelper.DefaultJpegQuality))
+            .Returns(jpegBytes);
+
+        var historyService = new Mock<IHistoryService>();
+        historyService
+            .Setup(h => h.AddItemAsync(It.IsAny<HistoryEntity>()))
+            .Callback<HistoryEntity>(addedEntities.Add)
+            .Returns(Task.CompletedTask);
+
+        var response = CreateGenerationResponse(imageCount: 1, seeds: [42]);
+        var coordinator = new GenerationTaskCoordinator(
+            CreateSingleResponseCoordinator(response),
+            fileService.Object,
+            imageService.Object,
+            historyService.Object);
+
+        var request = new GenerationTaskRequest
+        {
+            SanitizedPrompt = "sunset",
+            Settings = new PromptSettings
+            {
+                Seed = 42,
+                Prompt = "a sunset",
+                NegativePrompt = "blurry",
+                PromptStyles =
+                [
+                    new PromptStyleViewModel { Name = "Style", Prompt = "cinematic", NegativePrompt = "watermark" }
+                ]
+            }
+        };
+
+        // Act
+        await coordinator.StartAsync(request);
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(2, savedFiles.Count);
+        var imageFileName = savedFiles[0].FileName;
+        var expectedThumbName = HistoryThumbnailHelper.GetJpegThumbnailFileName(imageFileName);
+        Assert.Equal(expectedThumbName, savedFiles[1].FileName);
+        Assert.Equal(jpegBytes, savedFiles[1].Bytes);
+
+        var entity = Assert.Single(addedEntities);
+        Assert.Equal(imageFileName, entity.ImageFileName);
+        Assert.Equal(expectedThumbName, entity.ThumbnailFileName);
+        Assert.Contains("a sunset", entity.UserPrompt);
+        Assert.Contains("cinematic", entity.UserPrompt);
+        Assert.Contains("blurry", entity.NegativePrompt);
+        Assert.Contains("watermark", entity.NegativePrompt);
+        Assert.False(entity.IsHidden);
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenThumbnailAndHistoryFail_StillCompletesGenerationSuccessfully()
+    {
+        // Arrange
+        var savedFiles = new List<(string FileName, byte[] Bytes)>();
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.WriteFileToInternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>()))
+            .ReturnsAsync((string fileName, Stream stream) =>
+            {
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                savedFiles.Add((fileName, copy.ToArray()));
+                return $"/cache/{fileName}";
+            });
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(s => s.CreateJpegThumbnailBytes(It.IsAny<Stream>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Throws(new InvalidOperationException("Thumbnail failed"));
+
+        var historyService = new Mock<IHistoryService>();
+        historyService
+            .Setup(h => h.AddItemAsync(It.IsAny<HistoryEntity>()))
+            .ThrowsAsync(new InvalidOperationException("DB failed"));
+
+        var response = CreateGenerationResponse(imageCount: 1, seeds: [99]);
+        var coordinator = new GenerationTaskCoordinator(
+            CreateSingleResponseCoordinator(response),
+            fileService.Object,
+            imageService.Object,
+            historyService.Object);
+
+        // Act
+        await coordinator.StartAsync(CreateRequest(seed: 99));
+
+        // Assert
+        var result = coordinator.LastResult;
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Single(result.Images);
+        Assert.Single(savedFiles);
     }
 
     private static async IAsyncEnumerable<ApiResponse> ThrowTimeoutAsync()
@@ -294,12 +451,22 @@ public class GenerationTaskCoordinatorTests
                 savedFiles?.Add((fileName, bytes));
                 return $"/cache/{fileName}";
             });
+        fileService
+            .Setup(f => f.WriteFileToInternalStorageAsync(It.IsAny<string>(), It.IsAny<Stream>()))
+            .ReturnsAsync((string fileName, Stream stream) =>
+            {
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                savedFiles?.Add((fileName, copy.ToArray()));
+                return $"/cache/{fileName}";
+            });
 
         var imageService = new Mock<IImageService>();
+        var historyService = new Mock<IHistoryService>();
 
         return useIosCoordinator
-            ? new IosGenerationTaskCoordinator(imageGenerationCoordinator, fileService.Object, imageService.Object)
-            : new GenerationTaskCoordinator(imageGenerationCoordinator, fileService.Object, imageService.Object);
+            ? new IosGenerationTaskCoordinator(imageGenerationCoordinator, fileService.Object, imageService.Object, historyService.Object)
+            : new GenerationTaskCoordinator(imageGenerationCoordinator, fileService.Object, imageService.Object, historyService.Object);
     }
 
     private static IImageGenerationCoordinator CreateSingleResponseCoordinator(ApiResponse response)
@@ -330,12 +497,17 @@ public class GenerationTaskCoordinatorTests
         };
     }
 
-    private static string CreateTinyPngBase64()
+    private static byte[] CreateTinyPngBytes()
     {
         using var bitmap = new SKBitmap(1, 1);
         using var image = SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-        return Convert.ToBase64String(data.ToArray());
+        return data.ToArray();
+    }
+
+    private static string CreateTinyPngBase64()
+    {
+        return Convert.ToBase64String(CreateTinyPngBytes());
     }
 
     private static async Task<PromptSettings?> ReadSettingsAsync(byte[] pngBytes)

@@ -75,8 +75,11 @@ public partial class CanvasPage
                 _activeViewportTouches.Remove(e.Id);
             }
 
-            handleTextToolTouch(e, location, imageLocation);
-            TemporaryCanvasView.InvalidateSurface();
+            if (!handleTextToolTouch(e, location, imageLocation))
+            {
+                TemporaryCanvasView.InvalidateSurface();
+            }
+
             e.Handled = true;
             return;
         }
@@ -140,8 +143,11 @@ public partial class CanvasPage
 
         if (CurrentTool.Type == ToolType.Text)
         {
-            handleTextToolTouch(e, location, imageLocation);
-            TemporaryCanvasView.InvalidateSurface();
+            if (!handleTextToolTouch(e, location, imageLocation))
+            {
+                TemporaryCanvasView.InvalidateSurface();
+            }
+
             e.Handled = true;
             return;
         }
@@ -247,6 +253,7 @@ public partial class CanvasPage
             {
                 if (shouldCommit && CanvasActions != null)
                 {
+                    _currentLine.FinalizePath();
                     _currentLine.Order = GetNextCanvasOrder();
                     CanvasActions.Add(_currentLine);
                 }

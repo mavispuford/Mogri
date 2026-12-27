@@ -479,6 +479,122 @@ public class CanvasSegmentationCoordinatorTests
         Assert.Equal((byte)0, paddedInputs[1].Alpha);
     }
 
+    [Fact]
+    public async Task InvalidateImage_CancelsPendingSetImageAndClearsState()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var bitmap = CreateBitmap(SKColors.Red);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capturedToken = CancellationToken.None;
+        CanvasSegmentationImageStateChangedEventArgs? lastState = null;
+
+        segmentationService
+            .Setup(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns<SKBitmap, CancellationToken>(async (_, token) =>
+            {
+                capturedToken = token;
+                started.TrySetResult(true);
+                await release.Task;
+                return true;
+            });
+
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        coordinator.ImageStateChanged += (_, args) => lastState = args;
+
+        var setImageTask = coordinator.SetImageAsync(bitmap);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        coordinator.InvalidateImage();
+        release.TrySetResult(true);
+        await setImageTask;
+
+        // Assert
+        Assert.True(capturedToken.IsCancellationRequested);
+        Assert.False(coordinator.HasSegmentationImage);
+        Assert.NotNull(lastState);
+        Assert.False(lastState!.HasSegmentationImage);
+        Assert.False(lastState.IsSettingImage);
+    }
+
+    [Fact]
+    public async Task UnloadAsync_CancelsPendingSetImageAndCallsUnloadModel()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var bitmap = CreateBitmap(SKColors.Red);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capturedToken = CancellationToken.None;
+
+        segmentationService
+            .Setup(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns<SKBitmap, CancellationToken>(async (_, token) =>
+            {
+                capturedToken = token;
+                started.TrySetResult(true);
+                await release.Task;
+                return false;
+            });
+
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var setImageTask = coordinator.SetImageAsync(bitmap);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        var unloadTask = coordinator.UnloadAsync();
+        await Task.Delay(25);
+        Assert.True(capturedToken.IsCancellationRequested);
+        segmentationService.Verify(service => service.UnloadModel(), Times.Never);
+
+        release.TrySetResult(true);
+        await unloadTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await setImageTask;
+
+        // Assert
+        Assert.False(coordinator.HasSegmentationImage);
+        segmentationService.Verify(service => service.UnloadModel(), Times.Once);
+    }
+
+    [Fact]
+    public async Task UnloadAsync_WhenNewSetImageStartsBeforeUnloadRuns_SkipsStaleUnload()
+    {
+        // Arrange
+        var canvasBitmapService = new Mock<ICanvasBitmapService>();
+        var segmentationService = new Mock<ISegmentationService>();
+        using var firstBitmap = CreateBitmap(SKColors.Red);
+        using var secondBitmap = CreateBitmap(SKColors.Blue);
+        var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        segmentationService
+            .SetupSequence(service => service.SetImage(It.IsAny<SKBitmap>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                firstStarted.TrySetResult(true);
+                await releaseFirst.Task;
+                return false;
+            })
+            .ReturnsAsync(true);
+
+        using var coordinator = new CanvasSegmentationCoordinator(canvasBitmapService.Object, segmentationService.Object);
+        var firstSetTask = coordinator.SetImageAsync(firstBitmap);
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        var unloadTask = coordinator.UnloadAsync();
+        var secondSetTask = coordinator.SetImageAsync(secondBitmap);
+        releaseFirst.TrySetResult(true);
+        await Task.WhenAll(firstSetTask, unloadTask, secondSetTask).WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        segmentationService.Verify(service => service.UnloadModel(), Times.Never);
+        Assert.True(coordinator.HasSegmentationImage);
+    }
+
     private static SKBitmap CreateBitmap(SKColor color)
     {
         var bitmap = new SKBitmap(2, 2);

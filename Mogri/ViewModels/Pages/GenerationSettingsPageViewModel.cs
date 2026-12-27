@@ -1,12 +1,15 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
+using Microsoft.Maui.Storage;
 using Mogri.Enums;
 using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Pages;
+using Mogri.Messages;
 using Mogri.Models;
 
 namespace Mogri.ViewModels;
@@ -14,16 +17,21 @@ namespace Mogri.ViewModels;
 /// <summary>
 /// Coordinates Essentials and collapsible Advanced generation settings, presets, and model-first defaults.
 /// </summary>
-public partial class GenerationSettingsPageViewModel : PageViewModel, IGenerationSettingsPageViewModel
+public partial class GenerationSettingsPageViewModel : PageViewModel, IGenerationSettingsPageViewModel, IRecipient<ModelMetadataUpdatedMessage>
 {
     private readonly IImageGenerationCoordinator _stableDiffusionService;
     private readonly IPopupService _popupService;
     private readonly IPresetService _presetService;
     private readonly ICheckpointSettingsService _checkpointSettingsService;
+    private readonly IPreferences _preferences;
+    private readonly IMainThreadService _mainThreadService;
+    private CancellationTokenSource? _metadataRefreshCts;
 
     private PromptSettings _settings = new();
     private PromptSettings? _initialSettings;
     private ModelType _initialModelType;
+    private bool _isModelTypeUserOverride;
+    private bool _initialIsModelTypeUserOverride;
     private string? _initialVae;
     private string? _initialTextEncoder;
     private bool _isInitializing;
@@ -192,6 +200,12 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     public partial ModelTypeOption? SelectedModelTypeOption { get; set; }
 
     [ObservableProperty]
+    public partial string SelectedModelTypeDisplayText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsModelTypeUnverified { get; set; }
+
+    [ObservableProperty]
     public partial bool IsAdvancedExpanded { get; set; }
 
     [ObservableProperty]
@@ -256,12 +270,16 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         INavigationService navigationService,
         ILoadingCoordinator loadingCoordinator,
         IPresetService presetService,
-        ICheckpointSettingsService checkpointSettingsService) : base(loadingCoordinator, navigationService)
+        ICheckpointSettingsService checkpointSettingsService,
+        IPreferences preferences,
+        IMainThreadService mainThreadService) : base(loadingCoordinator, navigationService)
     {
         _stableDiffusionService = stableDiffusionService ?? throw new ArgumentNullException(nameof(stableDiffusionService));
         _popupService = popupService ?? throw new ArgumentNullException(nameof(popupService));
         _presetService = presetService ?? throw new ArgumentNullException(nameof(presetService));
         _checkpointSettingsService = checkpointSettingsService ?? throw new ArgumentNullException(nameof(checkpointSettingsService));
+        _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
+        _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
 
         AvailableModelTypeOptions = ModelTypeHelper.CreateOptions();
         SelectedModelTypeOption = findModelTypeOption(SelectedModelType);
@@ -304,9 +322,9 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             return;
         }
 
+        var currentDetectedType = resolveDetectedModelType(Model);
         var shouldReplaceModel = Model == null ||
-            (ModelTypeHelper.TryInferFromModelIdentity(Model.Key, Model.DisplayName, out var currentInferred) &&
-             currentInferred != value);
+            (currentDetectedType.HasValue && currentDetectedType.Value != value);
 
         if (shouldReplaceModel)
         {
@@ -314,11 +332,16 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             try
             {
                 Model = findModelForType(value);
+                _isModelTypeUserOverride = false;
             }
             finally
             {
                 _isInitializing = false;
             }
+        }
+        else
+        {
+            _isModelTypeUserOverride = true;
         }
 
         var profile = GenerationProfile.GetDefault(value);
@@ -348,15 +371,37 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
 
         var savedCheckpoint = _checkpointSettingsService.Load(value.Key);
-        var targetModelType = SelectedModelType;
+        var detectedModelType = resolveDetectedModelType(value);
+        ModelType targetModelType;
+        bool isUserOverride;
+        CheckpointSettings? effectiveSavedCheckpoint;
 
-        if (savedCheckpoint?.ModelType is ModelType savedModelType)
+        if (savedCheckpoint?.IsModelTypeUserOverride == true && savedCheckpoint.ModelType is ModelType overriddenModelType)
+        {
+            targetModelType = overriddenModelType;
+            isUserOverride = true;
+            effectiveSavedCheckpoint = savedCheckpoint;
+        }
+        else if (detectedModelType is ModelType detected)
+        {
+            targetModelType = detected;
+            isUserOverride = false;
+            effectiveSavedCheckpoint = savedCheckpoint != null &&
+                (!savedCheckpoint.ModelType.HasValue || savedCheckpoint.ModelType.Value == detected)
+                    ? savedCheckpoint
+                    : null;
+        }
+        else if (savedCheckpoint?.ModelType is ModelType savedModelType)
         {
             targetModelType = savedModelType;
+            isUserOverride = false;
+            effectiveSavedCheckpoint = savedCheckpoint;
         }
-        else if (ModelTypeHelper.TryInferFromModelIdentity(value.Key, value.DisplayName, out var inferredModelType))
+        else
         {
-            targetModelType = inferredModelType;
+            targetModelType = SelectedModelType;
+            isUserOverride = false;
+            effectiveSavedCheckpoint = savedCheckpoint;
         }
 
         var modelTypeChanged = targetModelType != SelectedModelType;
@@ -365,31 +410,32 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         _isInitializing = true;
         try
         {
+            _isModelTypeUserOverride = isUserOverride;
             SelectedModelType = targetModelType;
             syncModelTypeOption(targetModelType);
 
-            if (savedCheckpoint != null)
+            if (effectiveSavedCheckpoint != null)
             {
-                Steps = savedCheckpoint.Steps.ToString(CultureInfo.InvariantCulture);
-                CfgScale = savedCheckpoint.GuidanceScale.ToString(CultureInfo.InvariantCulture);
-                DistilledCfgScale = savedCheckpoint.DistilledCfgScale?.ToString(CultureInfo.InvariantCulture);
-                Width = savedCheckpoint.Width.ToString(CultureInfo.InvariantCulture);
-                Height = savedCheckpoint.Height.ToString(CultureInfo.InvariantCulture);
-                BatchCount = savedCheckpoint.BatchCount.ToString(CultureInfo.InvariantCulture);
-                BatchSize = savedCheckpoint.BatchSize.ToString(CultureInfo.InvariantCulture);
-                EnableTiling = savedCheckpoint.EnableTiling;
+                Steps = effectiveSavedCheckpoint.Steps.ToString(CultureInfo.InvariantCulture);
+                CfgScale = effectiveSavedCheckpoint.GuidanceScale.ToString(CultureInfo.InvariantCulture);
+                DistilledCfgScale = effectiveSavedCheckpoint.DistilledCfgScale?.ToString(CultureInfo.InvariantCulture);
+                Width = effectiveSavedCheckpoint.Width.ToString(CultureInfo.InvariantCulture);
+                Height = effectiveSavedCheckpoint.Height.ToString(CultureInfo.InvariantCulture);
+                BatchCount = effectiveSavedCheckpoint.BatchCount.ToString(CultureInfo.InvariantCulture);
+                BatchSize = effectiveSavedCheckpoint.BatchSize.ToString(CultureInfo.InvariantCulture);
+                EnableTiling = effectiveSavedCheckpoint.EnableTiling;
 
                 Sampler = resolveSampler(
-                    !string.IsNullOrWhiteSpace(savedCheckpoint.Sampler) ? savedCheckpoint.Sampler : profile.DefaultSampler,
+                    !string.IsNullOrWhiteSpace(effectiveSavedCheckpoint.Sampler) ? effectiveSavedCheckpoint.Sampler : profile.DefaultSampler,
                     profile.DefaultSampler);
 
                 Scheduler = resolveScheduler(
-                    !string.IsNullOrWhiteSpace(savedCheckpoint.Scheduler) ? savedCheckpoint.Scheduler : profile.DefaultScheduler,
+                    !string.IsNullOrWhiteSpace(effectiveSavedCheckpoint.Scheduler) ? effectiveSavedCheckpoint.Scheduler : profile.DefaultScheduler,
                     profile.DefaultScheduler);
 
-                if (savedCheckpoint.Vae != null)
+                if (effectiveSavedCheckpoint.Vae != null)
                 {
-                    Vae = resolveVae(savedCheckpoint.Vae);
+                    Vae = resolveVae(effectiveSavedCheckpoint.Vae);
                 }
                 else if (tryGetPreference($"Vae_{value.Key}", "Automatic", out var prefVae))
                 {
@@ -400,9 +446,9 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
                     Vae = resolveVae(profile.DefaultVae);
                 }
 
-                if (savedCheckpoint.TextEncoder != null)
+                if (effectiveSavedCheckpoint.TextEncoder != null)
                 {
-                    TextEncoder = resolveTextEncoder(savedCheckpoint.TextEncoder, targetModelType, fallbackToProfile: true);
+                    TextEncoder = resolveTextEncoder(effectiveSavedCheckpoint.TextEncoder, targetModelType, fallbackToProfile: true);
                 }
                 else if (tryGetPreference($"TextEncoder_{value.Key}", "None", out var prefTextEncoder))
                 {
@@ -595,6 +641,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         _settings = settings.Clone();
         _initialSettings = settings.Clone();
         _initialModelType = settings.ModelType;
+        _initialIsModelTypeUserOverride = settings.IsModelTypeUserOverride;
         _initialVae = settings.Vae;
         _initialTextEncoder = settings.TextEncoder;
 
@@ -605,6 +652,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     public override async Task OnNavigatedToAsync()
     {
         await base.OnNavigatedToAsync();
+
+        WeakReferenceMessenger.Default.Unregister<ModelMetadataUpdatedMessage>(this);
 
         var resourcesLoaded = false;
         try
@@ -630,6 +679,23 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
             AvailableModelValues = models;
 
+            if (_settings.Model != null)
+            {
+                var matchedInitial = models.FirstOrDefault(model => ModelIdentityHelper.AreEquivalent(
+                    model.DisplayName,
+                    model.Key,
+                    _settings.Model.DisplayName,
+                    _settings.Model.Key));
+                if (matchedInitial != null && matchedInitial.DetectedModelType == null)
+                {
+                    var detected = await _stableDiffusionService.DetectModelTypeAsync(matchedInitial);
+                    if (detected.HasValue)
+                    {
+                        matchedInitial.DetectedModelType = detected.Value;
+                    }
+                }
+            }
+
             var schedulers = await _stableDiffusionService.GetSchedulersAsync();
             AvailableSchedulers = schedulers;
 
@@ -652,12 +718,101 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
 
         mapSettingsToProperties(resourcesLoaded);
+        WeakReferenceMessenger.Default.Register<ModelMetadataUpdatedMessage>(this);
+    }
+
+    public override async Task OnNavigatedFromAsync()
+    {
+        WeakReferenceMessenger.Default.Unregister<ModelMetadataUpdatedMessage>(this);
+        cancelAndDisposeMetadataRefreshCts();
+        await base.OnNavigatedFromAsync();
+    }
+
+    public void Receive(ModelMetadataUpdatedMessage message)
+    {
+        _ = refreshModelMetadataAsync();
+    }
+
+    private async Task refreshModelMetadataAsync()
+    {
+        cancelAndDisposeMetadataRefreshCts();
+        var cts = new CancellationTokenSource();
+        _metadataRefreshCts = cts;
+        var token = cts.Token;
+
+        try
+        {
+            var latestModels = (await _stableDiffusionService.GetModelsAsync(token))?.ToList();
+            if (latestModels == null || token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (_settings.Model != null &&
+                !latestModels.Any(model => ModelIdentityHelper.AreEquivalent(
+                    model.DisplayName,
+                    model.Key,
+                    _settings.Model.DisplayName,
+                    _settings.Model.Key)))
+            {
+                latestModels.Insert(0, _settings.Model);
+            }
+
+            await _mainThreadService.InvokeOnMainThreadAsync(() =>
+            {
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                AvailableModelValues = latestModels;
+
+                if (Model != null)
+                {
+                    var refreshed = latestModels.FirstOrDefault(model => ModelIdentityHelper.AreEquivalent(
+                        model.DisplayName,
+                        model.Key,
+                        Model.DisplayName,
+                        Model.Key));
+                    if (refreshed != null)
+                    {
+                        Model.DetectedModelType = refreshed.DetectedModelType;
+                    }
+                }
+
+                updateDerivedState();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Navigation away or a newer metadata update superseded this refresh.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error refreshing model metadata: {ex}");
+        }
+    }
+
+    private void cancelAndDisposeMetadataRefreshCts()
+    {
+        var cts = Interlocked.Exchange(ref _metadataRefreshCts, null);
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     [RelayCommand]
     private void ToggleAdvanced()
     {
         IsAdvancedExpanded = !IsAdvancedExpanded;
+    }
+
+    [RelayCommand]
+    private void ExpandAdvanced()
+    {
+        IsAdvancedExpanded = true;
     }
 
     [RelayCommand]
@@ -868,6 +1023,15 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
 
         if (matched != null)
         {
+            if (matched.DetectedModelType == null)
+            {
+                var detected = await _stableDiffusionService.DetectModelTypeAsync(matched);
+                if (detected.HasValue)
+                {
+                    matched.DetectedModelType = detected.Value;
+                }
+            }
+
             Model = matched;
         }
     }
@@ -1196,6 +1360,8 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             }
 
             Seed = formatSeedForDisplay(_settings.Seed);
+            _isModelTypeUserOverride = _settings.IsModelTypeUserOverride ||
+                (Model != null && _checkpointSettingsService.Load(Model.Key)?.IsModelTypeUserOverride == true);
             SelectedModelType = _settings.ModelType;
             syncModelTypeOption(SelectedModelType);
             Steps = _settings.Steps.ToString(CultureInfo.InvariantCulture);
@@ -1284,6 +1450,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
 
         _settings.ModelType = SelectedModelType;
+        _settings.IsModelTypeUserOverride = _isModelTypeUserOverride;
         _settings.Scheduler = Scheduler;
 
         if (usesAuxiliaryModelResources(_settings.ModelType))
@@ -1306,6 +1473,10 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     private void updateDerivedState()
     {
         var profile = GenerationProfile.GetDefault(SelectedModelType);
+        SelectedModelTypeDisplayText = ModelTypeHelper.GetDisplayName(SelectedModelType);
+        var detectedType = resolveDetectedModelType(Model);
+        IsModelTypeUnverified = Model != null && !_isModelTypeUserOverride &&
+            (detectedType == null || detectedType.Value != SelectedModelType);
         StepsPlaceholder = profile.DefaultSteps.ToString(CultureInfo.InvariantCulture);
         CfgScalePlaceholder = profile.DefaultCfg.ToString(CultureInfo.InvariantCulture);
         DistilledCfgScalePlaceholder = profile.DefaultDistilledCfg?.ToString(CultureInfo.InvariantCulture);
@@ -1477,7 +1648,24 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         }
 
         return AvailableModelValues.FirstOrDefault(model =>
-            ModelTypeHelper.MatchesModelType(model.Key, model.DisplayName, modelType));
+            resolveDetectedModelType(model) == modelType);
+    }
+
+    private static ModelType? resolveDetectedModelType(IModelViewModel? model)
+    {
+        if (model == null)
+        {
+            return null;
+        }
+
+        if (model.DetectedModelType.HasValue)
+        {
+            return model.DetectedModelType.Value;
+        }
+
+        return ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred)
+            ? inferred
+            : null;
     }
 
     private static string formatSeedForDisplay(long seed)
@@ -1511,19 +1699,12 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
         return true;
     }
 
-    private static bool tryGetPreference(string key, string defaultValue, out string value)
+    private bool tryGetPreference(string key, string defaultValue, out string value)
     {
-        try
+        if (_preferences.ContainsKey(key))
         {
-            if (Preferences.Default.ContainsKey(key))
-            {
-                value = Preferences.Default.Get(key, defaultValue);
-                return true;
-            }
-        }
-        catch (NotImplementedException)
-        {
-            // MAUI's portable reference assembly does not implement Preferences.
+            value = _preferences.Get(key, defaultValue);
+            return true;
         }
 
         value = defaultValue;
@@ -1539,6 +1720,7 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
     {
         _settings.Model = currentModel;
         _settings.ModelType = _initialModelType;
+        _settings.IsModelTypeUserOverride = _initialIsModelTypeUserOverride;
         _settings.Vae = _initialVae;
         _settings.TextEncoder = _initialTextEncoder;
 
@@ -1591,27 +1773,13 @@ public partial class GenerationSettingsPageViewModel : PageViewModel, IGeneratio
             ?? AvailableSchedulers[0];
     }
 
-    private static void setPreference(string key, string value)
+    private void setPreference(string key, string value)
     {
-        try
-        {
-            Preferences.Default.Set(key, value);
-        }
-        catch (NotImplementedException)
-        {
-            // MAUI's portable reference assembly does not implement Preferences.
-        }
+        _preferences.Set(key, value);
     }
 
-    private static void removePreference(string key)
+    private void removePreference(string key)
     {
-        try
-        {
-            Preferences.Default.Remove(key);
-        }
-        catch (NotImplementedException)
-        {
-            // MAUI's portable reference assembly does not implement Preferences.
-        }
+        _preferences.Remove(key);
     }
 }

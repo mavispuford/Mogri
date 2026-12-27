@@ -670,7 +670,8 @@ public class ResourceLifecycleTests
             imageService.Object,
             generationCoordinator.Object,
             new Mock<IToastService>().Object,
-            mainThreadService.Object);
+            mainThreadService.Object,
+            new Mock<IClipboardService>().Object);
 
         var historyItemChangedCountAfterSwipe = 0;
         var hasSwiped = false;
@@ -764,7 +765,8 @@ public class ResourceLifecycleTests
             (imageService ?? new Mock<IImageService>()).Object,
             new Mock<IImageGenerationCoordinator>().Object,
             new Mock<IToastService>().Object,
-            (mainThreadService ?? CreateMainThreadService()).Object);
+            (mainThreadService ?? CreateMainThreadService()).Object,
+            new Mock<IClipboardService>().Object);
     }
 
     private static HistoryPageViewModel CreateHistoryPageViewModel(
@@ -805,7 +807,7 @@ public class ResourceLifecycleTests
     {
         var item = new Mock<IHistoryItemViewModel>();
         item.SetupProperty(value => value.FileName, fileName);
-        item.SetupProperty(value => value.Entity, new HistoryEntity { ImageFileName = fileName });
+        item.SetupProperty(value => value.Entity, new HistoryEntity { ImageFileName = fileName, ThumbnailFileName = $"t.{fileName}" });
         item.SetupProperty(value => value.Settings, new PromptSettings());
         return item;
     }

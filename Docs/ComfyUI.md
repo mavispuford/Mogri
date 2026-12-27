@@ -47,7 +47,7 @@ Model files are not included with Mogri. The selected model must be visible to t
 
 ## Resource Discovery
 
-When Mogri refreshes ComfyUI resources, it reads `/api/object_info` and populates the corresponding settings pickers from the node definitions exposed by the server.
+When Mogri refreshes ComfyUI resources, it requests targeted per-node definitions (`/api/object_info/{node}`) in parallel to reduce payload size and memory use, automatically falling back to a single-pass streaming read of `/api/object_info` if a server (such as Comfy Cloud or an older build) returns `404`, `405`, or `501`. It populates the corresponding settings pickers from the node definitions exposed by the server:
 
 | ComfyUI node | Resources discovered |
 | --- | --- |
@@ -60,6 +60,17 @@ When Mogri refreshes ComfyUI resources, it reads `/api/object_info` and populate
 | `UpscaleModelLoader` | Native image upscaler models |
 
 Mogri matches persisted resource selections case-insensitively where possible and normalizes them to the exact name returned by ComfyUI before building a workflow. Refresh resources after changing ComfyUI's model paths or installing new resources.
+
+### Model Type Detection
+
+To automatically choose the right model profile even when filenames are opaque (for example, merged or quantized checkpoints), Mogri runs a background metadata prefetch after resource discovery finishes and performs on-demand lookups when you select a model whose metadata is not cached yet.
+
+- For local ComfyUI servers, Mogri queries `/api/view_metadata/checkpoints?filename=...` and/or `/api/view_metadata/diffusion_models?filename=...` based on which loader(s) expose the model.
+- It inspects metadata in strict priority order: authoritative spec keys (`modelspec.architecture`, `ss_base_model_version`, `base_model`, `model_type`), structured embedded ComfyUI `prompt` node inputs (`unet_name`, `ckpt_name`, `checkpoint_name`, model saver `filename_prefix`, and LoRA loader filenames), secondary metadata keys (`modelspec.title`, `merge_engine`, `ss_sd_model_name`, `modelspec.sai_model_spec`), and finally filename/path heuristics. Freeform `workflow` notes and prompt text are intentionally ignored to avoid false positives.
+- Resolved model types (including `null` when a file returns `404` because it has no safetensors metadata header) are cached per server URL in `model_metadata_cache.json` with bounded concurrency (up to 6 requests) and a 5-second per-request timeout. Endpoint-level errors (`401`, `403`, `405`, `501`) short-circuit prefetching for that refresh cycle and degrade cleanly to filename detection.
+- Comfy Cloud skips `/api/view_metadata/*` requests and relies on filename/path detection plus manual overrides.
+- Manual overrides chosen in **Generation Settings → Advanced → Model Type** are persisted per checkpoint with an override flag so they take precedence over auto-detection, while older non-override saved defaults can self-heal when metadata or filename detection succeeds.
+- **Generation Settings** displays the active model type badge next to the Model picker and shows an unverified-model hint when a model's type cannot be detected automatically (or does not match the current selection) without a manual override.
 
 ### LoRAs
 
@@ -108,11 +119,11 @@ Very large native-scale outputs can require substantial server memory. Mogri doe
 
 For a local ComfyUI request, Mogri:
 
-1. Reads resource definitions from `/api/object_info`.
-2. Uploads source images and masks through `/api/upload/image` when needed.
+1. Reads resource definitions from targeted `/api/object_info/{node}` endpoints (falling back to `/api/object_info` when unsupported).
+2. Uploads source images and masks in parallel through `/api/upload/image` when needed.
 3. Submits the generated workflow to `/api/prompt`.
-4. Listens for progress and completion through ComfyUI's WebSocket endpoint.
-5. Downloads `SaveImage` output through `/api/view` (URL-encoding `filename`, `subfolder`, and `type`) and returns it to the app.
+4. Listens for progress and completion through ComfyUI's WebSocket endpoint (skipping unused binary preview frames and disposing the socket cleanly afterward).
+5. Downloads `SaveImage` output in parallel through `/api/view` (URL-encoding `filename`, `subfolder`, and `type`) as raw bytes and saves it to the app.
 
 Cancellation is sent through ComfyUI's interrupt endpoint. The workflow still ends in `SaveImage`, including when native upscaling is enabled, so upscaled results use the same output-download path as other generations.
 

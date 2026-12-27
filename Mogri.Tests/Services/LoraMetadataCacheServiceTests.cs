@@ -163,6 +163,36 @@ public sealed class LoraMetadataCacheServiceTests : IDisposable
         Assert.Empty(loaded);
     }
 
+    [Fact]
+    public async Task SaveAndLoadAsync_ServesFromInMemoryCacheAndIsolatesCallerMutations()
+    {
+        // Arrange
+        var service = CreateService(_cacheFilePath);
+        await service.SaveAsync("http://192.168.1.10:8188", new Dictionary<string, LoraBaseModel>
+        {
+            ["kept.safetensors"] = LoraBaseModel.SDXL
+        });
+
+        // Corrupt on-disk file after initial save to prove subsequent reads/writes use the in-memory cache.
+        await File.WriteAllTextAsync(_cacheFilePath, "{corrupt json");
+
+        // Act
+        var firstLoad = await service.LoadAsync("http://192.168.1.10:8188");
+        firstLoad["mutated.safetensors"] = LoraBaseModel.Flux;
+        await service.SaveAsync("http://192.168.1.10:8188", new Dictionary<string, LoraBaseModel>
+        {
+            ["kept.safetensors"] = LoraBaseModel.SDXL,
+            ["added.safetensors"] = LoraBaseModel.Krea2
+        });
+        var secondLoad = await service.LoadAsync("http://192.168.1.10:8188");
+
+        // Assert
+        Assert.False(secondLoad.ContainsKey("mutated.safetensors"));
+        Assert.Equal(2, secondLoad.Count);
+        Assert.Equal(LoraBaseModel.SDXL, secondLoad["kept.safetensors"]);
+        Assert.Equal(LoraBaseModel.Krea2, secondLoad["added.safetensors"]);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))

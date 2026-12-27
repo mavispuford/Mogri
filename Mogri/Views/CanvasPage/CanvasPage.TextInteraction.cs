@@ -26,9 +26,10 @@ public partial class CanvasPage
     private readonly CanvasPageTextInteractionState _textInteraction = new();
 
     // Text tool interaction flow.
-    private void handleTextToolTouch(SKTouchEventArgs e, SKPoint viewLocation, SKPoint imageLocation)
+    private bool handleTextToolTouch(SKTouchEventArgs e, SKPoint viewLocation, SKPoint imageLocation)
     {
         var wasSelectedTextGestureActive = _textInteraction.IsSelectedTextGestureActive;
+        var invalidatedTemporarySurface = false;
 
         switch (e.ActionType)
         {
@@ -86,13 +87,13 @@ public partial class CanvasPage
                         beginTextTransformGesture();
                     }
 
-                    updateTextTransformGesture();
+                    invalidatedTemporarySurface = updateTextTransformGesture();
                 }
                 else if (!_textInteraction.SuppressSingleTouchUntilRelease
                     && !_textInteraction.IsTransformGesture
                     && _textInteraction.PrimaryTouchId == e.Id)
                 {
-                    updateTextDragGesture(imageLocation);
+                    invalidatedTemporarySurface = updateTextDragGesture(imageLocation);
                 }
 
                 break;
@@ -104,6 +105,7 @@ public partial class CanvasPage
         }
 
         invalidateTextSurfaceForNoiseRenderingStateChange(wasSelectedTextGestureActive);
+        return invalidatedTemporarySurface;
     }
 
     private void beginTextDragGesture(long touchId, SKPoint imageLocation, TextElementViewModel textElement)
@@ -115,19 +117,30 @@ public partial class CanvasPage
         _textInteraction.SuppressSingleTouchUntilRelease = false;
     }
 
-    private void updateTextDragGesture(SKPoint imageLocation)
+    private bool updateTextDragGesture(SKPoint imageLocation)
     {
         var selectedTextElement = _textInteraction.SelectedTextElement;
         if (selectedTextElement == null)
         {
-            return;
+            return false;
         }
 
         var deltaX = imageLocation.X - _textInteraction.DragGestureStartTouchPoint.X;
         var deltaY = imageLocation.Y - _textInteraction.DragGestureStartTouchPoint.Y;
 
-        selectedTextElement.X = _textInteraction.DragGestureStartElementCenter.X + deltaX;
-        selectedTextElement.Y = _textInteraction.DragGestureStartElementCenter.Y + deltaY;
+        beginCoalescedTextInvalidation();
+        var invalidatedTemporary = false;
+        try
+        {
+            selectedTextElement.X = _textInteraction.DragGestureStartElementCenter.X + deltaX;
+            selectedTextElement.Y = _textInteraction.DragGestureStartElementCenter.Y + deltaY;
+        }
+        finally
+        {
+            invalidatedTemporary = endCoalescedTextInvalidation();
+        }
+
+        return invalidatedTemporary;
     }
 
     private void beginTextTransformGesture()
@@ -146,12 +159,12 @@ public partial class CanvasPage
         _textInteraction.PrimaryTouchId = null;
     }
 
-    private void updateTextTransformGesture()
+    private bool updateTextTransformGesture()
     {
         var selectedTextElement = _textInteraction.SelectedTextElement;
         if (selectedTextElement == null || !tryGetActiveTransformPoints(out var firstPoint, out var secondPoint))
         {
-            return;
+            return false;
         }
 
         var currentDistance = Math.Max(1f, getPointDistance(firstPoint, secondPoint));
@@ -159,8 +172,19 @@ public partial class CanvasPage
         var currentAngle = getAngleDegrees(firstPoint, secondPoint);
         var angleDelta = normalizeDegrees(currentAngle - _textInteraction.TransformGestureStartAngle);
 
-        selectedTextElement.Scale = Math.Clamp(_textInteraction.TransformGestureStartScale * scaleFactor, MinTextScale, MaxTextScale);
-        selectedTextElement.Rotation = normalizeDegrees(_textInteraction.TransformGestureStartRotation + angleDelta);
+        beginCoalescedTextInvalidation();
+        var invalidatedTemporary = false;
+        try
+        {
+            selectedTextElement.Scale = Math.Clamp(_textInteraction.TransformGestureStartScale * scaleFactor, MinTextScale, MaxTextScale);
+            selectedTextElement.Rotation = normalizeDegrees(_textInteraction.TransformGestureStartRotation + angleDelta);
+        }
+        finally
+        {
+            invalidatedTemporary = endCoalescedTextInvalidation();
+        }
+
+        return invalidatedTemporary;
     }
 
     private void completeTextToolTouch(long touchId, SKPoint viewLocation, SKPoint imageLocation, bool isRelease)

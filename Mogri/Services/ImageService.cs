@@ -22,29 +22,24 @@ public class ImageService : IImageService
             return Task.FromResult<MemoryStream?>(null);
         }
 
-        var matchResult = Constants.ImageDataRegex.Match(imageString);
-
-        string toProcess = string.Empty;
-
-        if (matchResult.Success)
-        {
-            toProcess = matchResult.Groups[Constants.ImageDataCaptureGroupData].Value;
-        }
-        else
-        {
-            toProcess = imageString;
-        }
+        var base64Span = extractBase64Span(imageString);
 
         try
         {
-            var imageBytes = Convert.FromBase64String(toProcess);
+            var maxDecodedLength = ((base64Span.Length + 3) / 4) * 3;
+            var imageBytes = maxDecodedLength == 0 ? Array.Empty<byte>() : new byte[maxDecodedLength];
+            if (!Convert.TryFromBase64Chars(base64Span, imageBytes, out var bytesWritten))
+            {
+                _logger.LogError("Failed to convert base64 image string to stream: invalid base64 payload");
+                return Task.FromResult<MemoryStream?>(null);
+            }
 
             if (token.IsCancellationRequested)
             {
                 return Task.FromResult<MemoryStream?>(null);
             }
 
-            return Task.FromResult<MemoryStream?>(new MemoryStream(imageBytes));
+            return Task.FromResult<MemoryStream?>(new MemoryStream(imageBytes, 0, bytesWritten, writable: true, publiclyVisible: true));
         }
         catch (Exception ex)
         {
@@ -54,9 +49,41 @@ public class ImageService : IImageService
         return Task.FromResult<MemoryStream?>(null);
     }
 
+    private static ReadOnlySpan<char> extractBase64Span(string imageString)
+    {
+        const string dataPrefix = "data:";
+        const string base64Marker = ";base64,";
+
+        if (imageString.StartsWith(dataPrefix, StringComparison.Ordinal))
+        {
+            var markerIndex = imageString.IndexOf(base64Marker, dataPrefix.Length, StringComparison.Ordinal);
+            if (markerIndex >= dataPrefix.Length)
+            {
+                var isValidMime = true;
+                for (var i = dataPrefix.Length; i < markerIndex; i++)
+                {
+                    var ch = imageString[i];
+                    if (!char.IsLetterOrDigit(ch) && ch != '_' && ch != '/')
+                    {
+                        isValidMime = false;
+                        break;
+                    }
+                }
+
+                var dataStart = markerIndex + base64Marker.Length;
+                if (isValidMime && dataStart < imageString.Length)
+                {
+                    return imageString.AsSpan(dataStart);
+                }
+            }
+        }
+
+        return imageString.AsSpan();
+    }
+
     public async Task<ImageSource?> GetImageSourceFromContentTypeStringAsync(string? imageString, CancellationToken token)
     {
-        var stream = await GetStreamFromContentTypeStringAsync(imageString, token);
+        using var stream = await GetStreamFromContentTypeStringAsync(imageString, token);
 
         if (stream == null || token.IsCancellationRequested)
         {
@@ -191,13 +218,57 @@ public class ImageService : IImageService
         return (null, 0, 0);
     }
 
+    public byte[]? CreateJpegThumbnailBytes(
+        Stream? stream,
+        int width = HistoryThumbnailHelper.DefaultThumbnailSize,
+        int height = HistoryThumbnailHelper.DefaultThumbnailSize,
+        int quality = HistoryThumbnailHelper.DefaultJpegQuality)
+    {
+        try
+        {
+            if (stream == null)
+            {
+                return null;
+            }
+
+            if (stream.CanSeek && stream.Position != 0)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+            }
+
+            using var bitmap = GetSkBitmapFromStream(stream);
+            if (bitmap == null)
+            {
+                return null;
+            }
+
+            var resizedBitmap = GetResizedSKBitmap(bitmap, width, height, forceExactSize: false, filterImage: true, onlyIfLarger: true);
+            using var ownedResizedBitmap = resizedBitmap != null && !ReferenceEquals(resizedBitmap, bitmap)
+                ? resizedBitmap
+                : null;
+
+            if (resizedBitmap == null)
+            {
+                return null;
+            }
+
+            using var data = resizedBitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
+            return data?.ToArray();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to create JPEG thumbnail bytes");
+            return null;
+        }
+    }
+
     public string? GetThumbnailString(Stream? stream, string contentType, int width = 256, int height = 256)
     {
         try
         {
             if (stream == null) return null;
             stream.Seek(0, SeekOrigin.Begin);
-            var bitmap = GetSkBitmapFromStream(stream);
+            using var bitmap = GetSkBitmapFromStream(stream);
 
             if (bitmap == null)
             {

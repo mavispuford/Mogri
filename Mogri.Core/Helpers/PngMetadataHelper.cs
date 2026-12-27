@@ -218,61 +218,206 @@ public static class PngMetadataHelper
     /// </summary>
     public static byte[] WriteSettings(byte[] originalImage, PromptSettings settings)
     {
+        if (originalImage == null)
+        {
+            return Array.Empty<byte>();
+        }
+
+        var chunk = tryBuildSettingsTextChunk(originalImage, settings);
+        if (chunk == null)
+        {
+            return originalImage;
+        }
+
+        // Insert after IHDR (assumed to be at index 33)
+        // Signature (8) + IHDR Length (4) + IHDR Type (4) + IHDR Data (13) + IHDR CRC (4) = 33
+        var result = new byte[originalImage.Length + chunk.Length];
+        Array.Copy(originalImage, 0, result, 0, 33);
+        Array.Copy(chunk, 0, result, 33, chunk.Length);
+        Array.Copy(originalImage, 33, result, 33 + chunk.Length, originalImage.Length - 33);
+
+        return result;
+    }
+
+    /// <summary>
+    /// Returns a seekable read-only stream containing <paramref name="originalImage"/> with a JSON
+    /// "md_settings" tEXt chunk injected after IHDR without copying the full image buffer.
+    /// </summary>
+    public static Stream CreateStreamWithSettings(byte[] originalImage, PromptSettings settings)
+    {
+        if (originalImage == null)
+        {
+            return new MemoryStream(Array.Empty<byte>(), writable: false);
+        }
+
+        var chunk = tryBuildSettingsTextChunk(originalImage, settings);
+        if (chunk == null)
+        {
+            return new MemoryStream(originalImage, writable: false);
+        }
+
+        return new SegmentedReadOnlyStream(originalImage, chunk, insertOffset: 33);
+    }
+
+    private static byte[]? tryBuildSettingsTextChunk(byte[] originalImage, PromptSettings settings)
+    {
+        // Simple check for valid PNG
+        if (originalImage.Length < 33 || !originalImage.AsSpan(0, 8).SequenceEqual(PngSignature))
+        {
+            return null;
+        }
+
         try
         {
             var dto = PngMetadataDto.FromPromptSettings(settings);
             // System.Text.Json default escapes non-ASCII characters to \uXXXX, 
             // which is safe for Latin-1 encoding (see https://www.w3.org/TR/PNG/#11tEXt)
             var json = JsonSerializer.Serialize(dto, PngMetadataJsonSerializerContext.Default.PngMetadataDto);
-            return InsertTextChunk(originalImage, "md_settings", json);
+            return buildTextChunk("md_settings", json);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Failed to write md_settings: {ex.Message}");
-            return originalImage;
+            return null;
         }
     }
 
-    private static byte[] InsertTextChunk(byte[] originalImage, string keyword, string text)
+    private static byte[] buildTextChunk(string keyword, string text)
     {
-        // Simple check for valid PNG
-        if (originalImage == null || originalImage.Length < 33 || !originalImage.AsSpan(0, 8).SequenceEqual(PngSignature))
-        {
-            return originalImage ?? Array.Empty<byte>();
-        }
-
         var keywordBytes = Encoding.Latin1.GetBytes(keyword);
         var textBytes = Encoding.Latin1.GetBytes(text);
-        
+
         // Length of data = keyword + null separator + text
         var dataLength = keywordBytes.Length + 1 + textBytes.Length;
         var chunkLength = 4 + 4 + dataLength + 4; // Length + Type + Data + CRC
 
         var chunk = new byte[chunkLength];
-        
+
         // Write Length
         BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(0, 4), (uint)dataLength);
-        
+
         // Write Type
         Encoding.ASCII.GetBytes("tEXt", 0, 4, chunk, 4);
-        
+
         // Write Data
         Array.Copy(keywordBytes, 0, chunk, 8, keywordBytes.Length);
         chunk[8 + keywordBytes.Length] = 0; // Null separator
         Array.Copy(textBytes, 0, chunk, 8 + keywordBytes.Length + 1, textBytes.Length);
-        
+
         // Calculate CRC on Type + Data
         var crc = System.IO.Hashing.Crc32.HashToUInt32(chunk.AsSpan(4, 4 + dataLength));
         BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(chunkLength - 4, 4), crc);
 
-        // Insert after IHDR (assumed to be at index 33)
-        // Signature (8) + IHDR Length (4) + IHDR Type (4) + IHDR Data (13) + IHDR CRC (4) = 33
-        var result = new byte[originalImage.Length + chunkLength];
-        Array.Copy(originalImage, 0, result, 0, 33);
-        Array.Copy(chunk, 0, result, 33, chunkLength);
-        Array.Copy(originalImage, 33, result, 33 + chunkLength, originalImage.Length - 33);
+        return chunk;
+    }
 
-        return result;
+    /// <summary>
+    /// Seekable read-only stream presenting an original byte array with an inserted chunk without copying.
+    /// </summary>
+    private sealed class SegmentedReadOnlyStream(byte[] original, byte[] insertedChunk, int insertOffset) : Stream
+    {
+        private readonly long _length = (long)original.Length + insertedChunk.Length;
+        private long _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => _length;
+
+        public override long Position
+        {
+            get => _position;
+            set
+            {
+                if (value < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                }
+
+                _position = value;
+            }
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            ValidateBufferArguments(buffer, offset, count);
+            return Read(buffer.AsSpan(offset, count));
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty || _position >= _length)
+            {
+                return 0;
+            }
+
+            var totalRead = 0;
+            var secondSegmentStart = (long)insertOffset + insertedChunk.Length;
+
+            while (totalRead < buffer.Length && _position < _length)
+            {
+                ReadOnlySpan<byte> source;
+                if (_position < insertOffset)
+                {
+                    source = original.AsSpan((int)_position, insertOffset - (int)_position);
+                }
+                else if (_position < secondSegmentStart)
+                {
+                    var chunkOffset = (int)(_position - insertOffset);
+                    source = insertedChunk.AsSpan(chunkOffset);
+                }
+                else
+                {
+                    var tailOffset = insertOffset + (int)(_position - secondSegmentStart);
+                    source = original.AsSpan(tailOffset);
+                }
+
+                var toCopy = Math.Min(source.Length, buffer.Length - totalRead);
+                source[..toCopy].CopyTo(buffer.Slice(totalRead, toCopy));
+                totalRead += toCopy;
+                _position += toCopy;
+            }
+
+            return totalRead;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Read(buffer, offset, count));
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Read(buffer.Span));
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            var nextPosition = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => _position + offset,
+                SeekOrigin.End => _length + offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+
+            if (nextPosition < 0)
+            {
+                throw new IOException("An attempt was made to move the position before the beginning of the stream.");
+            }
+
+            _position = nextPosition;
+            return _position;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
 }

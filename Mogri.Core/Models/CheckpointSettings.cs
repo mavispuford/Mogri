@@ -8,6 +8,7 @@ namespace Mogri.Models;
 public class CheckpointSettings
 {
     public ModelType? ModelType { get; set; }
+    public bool IsModelTypeUserOverride { get; set; }
     public int Steps { get; set; }
     public double GuidanceScale { get; set; }
     public double? DistilledCfgScale { get; set; }
@@ -30,6 +31,7 @@ public class CheckpointSettings
         return new CheckpointSettings
         {
             ModelType = settings.ModelType,
+            IsModelTypeUserOverride = settings.IsModelTypeUserOverride,
             Steps = settings.Steps,
             GuidanceScale = settings.GuidanceScale,
             DistilledCfgScale = settings.DistilledCfgScale,
@@ -56,6 +58,7 @@ public class CheckpointSettings
             settings.ModelType = ModelType.Value;
         }
 
+        settings.IsModelTypeUserOverride = IsModelTypeUserOverride;
         settings.Steps = Steps;
         settings.GuidanceScale = GuidanceScale;
         settings.DistilledCfgScale = DistilledCfgScale;

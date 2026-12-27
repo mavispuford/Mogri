@@ -17,5 +17,7 @@ public interface IHistoryItemViewModel : IBaseViewModel
 
     bool IsSelected { get; set; }
 
-    Task InitWith(HistoryEntity entity, IFileService fileService, IImageService imageService);
+    void InitWithCachedThumbnail(HistoryEntity entity, string thumbnailFilePath);
+
+    Task InitWith(HistoryEntity entity, IFileService fileService, IImageService imageService, CancellationToken cancellationToken = default);
 }

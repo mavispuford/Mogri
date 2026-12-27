@@ -10,7 +10,13 @@ public interface ICanvasSegmentationCoordinator
 {
     event EventHandler<CanvasSegmentationImageStateChangedEventArgs>? ImageStateChanged;
 
+    bool HasSegmentationImage { get; }
+
     Task SetImageAsync(SKBitmap bitmap);
+
+    void InvalidateImage();
+
+    Task UnloadAsync();
 
     Task WaitForPendingSetImageAsync(CancellationToken cancellationToken = default);
 

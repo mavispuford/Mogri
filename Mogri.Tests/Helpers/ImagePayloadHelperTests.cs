@@ -105,6 +105,54 @@ public class ImagePayloadHelperTests
     }
 
     [Theory]
+    [InlineData(SKColorType.Rgba8888)]
+    [InlineData(SKColorType.Bgra8888)]
+    public void HasVisiblePixels_WithUnpremulTransparentNonZeroRgb_ReturnsFalse(SKColorType colorType)
+    {
+        // Arrange
+        using var bitmap = new SKBitmap(4, 4, colorType, SKAlphaType.Unpremul);
+        bitmap.Erase(new SKColor(255, 128, 64, 0));
+
+        // Act
+        var hasVisiblePixels = ImagePayloadHelper.HasVisiblePixels(bitmap);
+
+        // Assert
+        Assert.False(hasVisiblePixels);
+    }
+
+    [Fact]
+    public void HasVisiblePixels_WithAlpha8Bitmap_DetectsVisiblePixel()
+    {
+        // Arrange
+        using var transparent = new SKBitmap(4, 4, SKColorType.Alpha8, SKAlphaType.Premul);
+        transparent.Erase(new SKColor(0, 0, 0, 0));
+        using var visible = new SKBitmap(4, 4, SKColorType.Alpha8, SKAlphaType.Premul);
+        visible.Erase(new SKColor(0, 0, 0, 0));
+        visible.SetPixel(3, 2, new SKColor(0, 0, 0, 128));
+
+        // Act & Assert
+        Assert.False(ImagePayloadHelper.HasVisiblePixels(transparent));
+        Assert.True(ImagePayloadHelper.HasVisiblePixels(visible));
+    }
+
+    [Fact]
+    public void CreateImageDataString_RoundTripsExactBitmapDimensionsAndColor()
+    {
+        // Arrange
+        using var bitmap = CreateBitmap(6, 4, new SKColor(12, 120, 220, 255));
+
+        // Act
+        var imageDataString = ImagePayloadHelper.CreateImageDataString(bitmap, "image/png");
+        using var decoded = DecodeDataString(imageDataString);
+
+        // Assert
+        Assert.NotNull(decoded);
+        Assert.Equal(6, decoded!.Width);
+        Assert.Equal(4, decoded.Height);
+        Assert.Equal(new SKColor(12, 120, 220, 255), decoded.GetPixel(2, 2));
+    }
+
+    [Theory]
     [InlineData(4000, 1, 256, 256, 256, 1)]
     [InlineData(1, 4000, 256, 256, 1, 256)]
     public void GetResizedBitmap_ExtremeAspectRatio_ClampsMinimumDimensionToOne(

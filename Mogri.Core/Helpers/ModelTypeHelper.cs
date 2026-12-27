@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Mogri.Enums;
 using Mogri.Models;
@@ -5,10 +6,32 @@ using Mogri.Models;
 namespace Mogri.Helpers;
 
 /// <summary>
-/// Provides friendly display labels, inference rules, and summary formatting helpers for <see cref="ModelType"/> and generation settings.
+/// Provides friendly display labels, metadata/name inference rules, and summary formatting helpers for <see cref="ModelType"/> and generation settings.
 /// </summary>
 public static partial class ModelTypeHelper
 {
+    private static readonly string[] AuthoritativeMetadataKeys =
+    [
+        "modelspec.architecture",
+        "ss_base_model_version",
+        "base_model",
+        "model_type"
+    ];
+
+    private static readonly string[] SecondaryMetadataKeys =
+    [
+        "modelspec.title",
+        "merge_engine",
+        "ss_sd_model_name"
+    ];
+
+    private static readonly string[] KreaVariantMetadataKeys =
+    [
+        "modelspec.title",
+        "merge_engine",
+        "ss_sd_model_name"
+    ];
+
     /// <summary>
     /// Returns the user-facing display name for a <see cref="ModelType"/>.
     /// </summary>
@@ -42,51 +65,221 @@ public static partial class ModelTypeHelper
     /// </summary>
     public static bool TryInferFromModelIdentity(string? key, string? displayName, out ModelType modelType)
     {
-        var identity = $"{key} {displayName}";
-        if (string.IsNullOrWhiteSpace(identity))
+        return TryInferFromModelIdentity(out modelType, key, displayName);
+    }
+
+    /// <summary>
+    /// Attempts to infer a <see cref="ModelType"/> from one or more identity candidate strings.
+    /// Returns <see langword="false"/> when no candidate matches a known architecture.
+    /// </summary>
+    public static bool TryInferFromModelIdentity(out ModelType modelType, params string?[] candidates)
+    {
+        if (candidates is null || candidates.Length == 0)
         {
             modelType = default;
             return false;
         }
 
-        if (containsAny(identity, "zimage", "z_image", "z-image"))
+        var nonEmptyCandidates = candidates.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c!).ToArray();
+        if (nonEmptyCandidates.Length == 0)
         {
-            modelType = ModelType.ZImageTurbo;
-            return true;
+            modelType = default;
+            return false;
         }
 
-        var isExplicitKrea2 = containsAny(identity, "krea2", "krea_2", "krea-2", "krea 2");
-        if (isExplicitKrea2 ||
-            (identity.Contains("krea", StringComparison.OrdinalIgnoreCase) &&
-             !identity.Contains("flux", StringComparison.OrdinalIgnoreCase)))
+        foreach (var candidate in nonEmptyCandidates)
         {
-            modelType = identity.Contains("raw", StringComparison.OrdinalIgnoreCase)
-                ? ModelType.Krea2Raw
-                : ModelType.Krea2Turbo;
-            return true;
-        }
+            if (tryClassifyText(candidate, out var classified))
+            {
+                if (classified is ModelType.Krea2Turbo or ModelType.Krea2Raw)
+                {
+                    modelType = resolveKreaVariant(nonEmptyCandidates);
+                }
+                else
+                {
+                    modelType = classified;
+                }
 
-        if (identity.Contains("flux", StringComparison.OrdinalIgnoreCase))
-        {
-            modelType = ModelType.Flux;
-            return true;
-        }
-
-        if (containsAny(identity, "sd15", "sd1.5", "sd_15", "sd-15", "sd_1.5", "sd-1.5", "v1-5", "v1_5"))
-        {
-            modelType = ModelType.SD15;
-            return true;
-        }
-
-        if (containsAny(identity, "sdxl", "sd_xl", "sd-xl", "pony", "illustrious", "noobai") ||
-            SdxlTokenRegex().IsMatch(identity))
-        {
-            modelType = ModelType.SDXL;
-            return true;
+                return true;
+            }
         }
 
         modelType = default;
         return false;
+    }
+
+    /// <summary>
+    /// Attempts to detect a <see cref="ModelType"/> from a safetensors/checkpoint JSON metadata payload.
+    /// Checks authoritative spec keys first, then structured embedded ComfyUI <c>prompt</c> loader/saver/LoRA inputs,
+    /// then secondary metadata keys. Does not scan freeform <c>workflow</c> notes or prompt text.
+    /// </summary>
+    public static bool TryDetectFromMetadataJson(
+        string? metadataJson,
+        out ModelType modelType,
+        string? fallbackKey = null,
+        string? fallbackDisplayName = null)
+    {
+        modelType = default;
+
+        if (string.IsNullOrWhiteSpace(metadataJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(metadataJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            return TryDetectFromMetadataElement(document.RootElement, out modelType, fallbackKey, fallbackDisplayName);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Attempts to detect a <see cref="ModelType"/> from a parsed JSON metadata object element.
+    /// </summary>
+    public static bool TryDetectFromMetadataElement(
+        JsonElement root,
+        out ModelType modelType,
+        string? fallbackKey = null,
+        string? fallbackDisplayName = null)
+    {
+        modelType = default;
+
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var scalars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        JsonElement? promptElement = null;
+
+        foreach (var property in root.EnumerateObject())
+        {
+            if (string.Equals(property.Name, "prompt", StringComparison.OrdinalIgnoreCase))
+            {
+                promptElement = property.Value;
+                continue;
+            }
+
+            switch (property.Value.ValueKind)
+            {
+                case JsonValueKind.String:
+                {
+                    var value = property.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        scalars[property.Name] = value;
+                    }
+
+                    break;
+                }
+                case JsonValueKind.Number:
+                    scalars[property.Name] = property.Value.GetRawText();
+                    break;
+                case JsonValueKind.True:
+                    scalars[property.Name] = "true";
+                    break;
+                case JsonValueKind.False:
+                    scalars[property.Name] = "false";
+                    break;
+            }
+        }
+
+        var loaderCandidates = new List<string>();
+        var saverCandidates = new List<string>();
+        var loraCandidates = new List<string>();
+
+        if (promptElement.HasValue)
+        {
+            extractComfyPromptCandidates(promptElement.Value, loaderCandidates, saverCandidates, loraCandidates);
+        }
+
+        // Tier 1: Authoritative spec / training keys
+        foreach (var key in AuthoritativeMetadataKeys)
+        {
+            if (!scalars.TryGetValue(key, out var value) ||
+                string.Equals(value.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (tryClassifyText(value, out var classified))
+            {
+                modelType = classified is ModelType.Krea2Turbo or ModelType.Krea2Raw
+                    ? resolveKreaVariant(buildKreaVariantHints(value, scalars, loaderCandidates, saverCandidates, fallbackKey, fallbackDisplayName))
+                    : classified;
+                return true;
+            }
+        }
+
+        // Tier 2: Structured ComfyUI embedded "prompt" graph (loader -> saver -> lora inputs)
+        if (tryClassifyOrderedCandidates(loaderCandidates, out var loaderType))
+        {
+            modelType = loaderType is ModelType.Krea2Turbo or ModelType.Krea2Raw
+                ? resolveKreaVariant(buildKreaVariantHints(null, scalars, loaderCandidates, saverCandidates, fallbackKey, fallbackDisplayName))
+                : loaderType;
+            return true;
+        }
+
+        if (tryClassifyOrderedCandidates(saverCandidates, out var saverType))
+        {
+            modelType = saverType is ModelType.Krea2Turbo or ModelType.Krea2Raw
+                ? resolveKreaVariant(buildKreaVariantHints(null, scalars, loaderCandidates, saverCandidates, fallbackKey, fallbackDisplayName))
+                : saverType;
+            return true;
+        }
+
+        if (tryClassifyOrderedCandidates(loraCandidates, out var loraType))
+        {
+            modelType = loraType is ModelType.Krea2Turbo or ModelType.Krea2Raw
+                ? resolveKreaVariant(buildKreaVariantHints(null, scalars, loaderCandidates, saverCandidates, fallbackKey, fallbackDisplayName))
+                : loraType;
+            return true;
+        }
+
+        // Tier 3: Secondary metadata keys
+        foreach (var key in SecondaryMetadataKeys)
+        {
+            if (!scalars.TryGetValue(key, out var value))
+            {
+                continue;
+            }
+
+            if (tryClassifyText(value, out var classified))
+            {
+                modelType = classified is ModelType.Krea2Turbo or ModelType.Krea2Raw
+                    ? resolveKreaVariant(buildKreaVariantHints(value, scalars, loaderCandidates, saverCandidates, fallbackKey, fallbackDisplayName))
+                    : classified;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves a <see cref="ModelType"/> by inspecting metadata JSON first and falling back to key and display name inference.
+    /// </summary>
+    public static bool TryResolveModelType(
+        string? metadataJson,
+        string? key,
+        string? displayName,
+        out ModelType modelType)
+    {
+        if (TryDetectFromMetadataJson(metadataJson, out modelType, key, displayName))
+        {
+            return true;
+        }
+
+        return TryInferFromModelIdentity(key, displayName, out modelType);
     }
 
     /// <summary>
@@ -193,11 +386,277 @@ public static partial class ModelTypeHelper
             : total.ToString();
     }
 
-    private static bool containsAny(string value, params string[] candidates)
+    private static bool tryClassifyOrderedCandidates(IReadOnlyList<string> candidates, out ModelType modelType)
     {
-        return candidates.Any(candidate => value.Contains(candidate, StringComparison.OrdinalIgnoreCase));
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (tryClassifyText(candidates[i], out modelType))
+            {
+                return true;
+            }
+        }
+
+        modelType = default;
+        return false;
     }
+
+    private static bool tryClassifyText(string value, out ModelType modelType)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            modelType = default;
+            return false;
+        }
+
+        // Strict ordering: explicit Krea 2 before Flux/SDXL (e.g. PrimeMergeXL_v1_Krea2_...),
+        // Flux before bare Krea (e.g. flux1-krea-dev), then Z-Image, SDXL, SD 1.5.
+        if (ExplicitKrea2Regex().IsMatch(value))
+        {
+            modelType = resolveKreaVariant([value]);
+            return true;
+        }
+
+        if (FluxRegex().IsMatch(value))
+        {
+            modelType = ModelType.Flux;
+            return true;
+        }
+
+        if (BareKreaRegex().IsMatch(value))
+        {
+            modelType = resolveKreaVariant([value]);
+            return true;
+        }
+
+        if (ZImageRegex().IsMatch(value))
+        {
+            modelType = ModelType.ZImageTurbo;
+            return true;
+        }
+
+        if (SdxlRegex().IsMatch(value) || SdxlTokenRegex().IsMatch(value))
+        {
+            modelType = ModelType.SDXL;
+            return true;
+        }
+
+        if (Sd15Regex().IsMatch(value))
+        {
+            modelType = ModelType.SD15;
+            return true;
+        }
+
+        modelType = default;
+        return false;
+    }
+
+    private static IEnumerable<string?> buildKreaVariantHints(
+        string? primaryValue,
+        IReadOnlyDictionary<string, string> scalars,
+        IReadOnlyList<string> loaderCandidates,
+        IReadOnlyList<string> saverCandidates,
+        string? fallbackKey,
+        string? fallbackDisplayName)
+    {
+        if (!string.IsNullOrWhiteSpace(primaryValue))
+        {
+            yield return primaryValue;
+        }
+
+        foreach (var key in KreaVariantMetadataKeys)
+        {
+            if (scalars.TryGetValue(key, out var val))
+            {
+                yield return val;
+            }
+        }
+
+        for (var i = 0; i < loaderCandidates.Count; i++)
+        {
+            yield return loaderCandidates[i];
+        }
+
+        for (var i = 0; i < saverCandidates.Count; i++)
+        {
+            yield return saverCandidates[i];
+        }
+
+        yield return fallbackKey;
+        yield return fallbackDisplayName;
+    }
+
+    private static ModelType resolveKreaVariant(IEnumerable<string?> hints)
+    {
+        var hasRaw = false;
+        var hasTurbo = false;
+
+        foreach (var hint in hints)
+        {
+            if (string.IsNullOrWhiteSpace(hint))
+            {
+                continue;
+            }
+
+            if (TurboTokenRegex().IsMatch(hint))
+            {
+                hasTurbo = true;
+            }
+
+            if (RawTokenRegex().IsMatch(hint))
+            {
+                hasRaw = true;
+            }
+        }
+
+        return hasRaw && !hasTurbo ? ModelType.Krea2Raw : ModelType.Krea2Turbo;
+    }
+
+    private static void extractComfyPromptCandidates(
+        JsonElement promptElement,
+        List<string> loaderCandidates,
+        List<string> saverCandidates,
+        List<string> loraCandidates)
+    {
+        if (promptElement.ValueKind == JsonValueKind.String)
+        {
+            var rawJson = promptElement.GetString();
+            if (string.IsNullOrWhiteSpace(rawJson))
+            {
+                return;
+            }
+
+            try
+            {
+                using var promptDocument = JsonDocument.Parse(rawJson);
+                if (promptDocument.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    collectComfyPromptNodeCandidates(promptDocument.RootElement, loaderCandidates, saverCandidates, loraCandidates);
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                // Ignore malformed embedded prompt JSON.
+            }
+
+            return;
+        }
+
+        if (promptElement.ValueKind == JsonValueKind.Object)
+        {
+            collectComfyPromptNodeCandidates(promptElement, loaderCandidates, saverCandidates, loraCandidates);
+        }
+    }
+
+    private static void collectComfyPromptNodeCandidates(
+        JsonElement promptObject,
+        List<string> loaderCandidates,
+        List<string> saverCandidates,
+        List<string> loraCandidates)
+    {
+        foreach (var nodeProperty in promptObject.EnumerateObject())
+        {
+            var node = nodeProperty.Value;
+            if (node.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var classType = node.TryGetProperty("class_type", out var classTypeElement) &&
+                classTypeElement.ValueKind == JsonValueKind.String
+                    ? classTypeElement.GetString() ?? string.Empty
+                    : string.Empty;
+
+            if (!node.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var isUpscaleNode = classType.Contains("Upscale", StringComparison.OrdinalIgnoreCase);
+            var isModelLoaderClass = !isUpscaleNode && (
+                classType.Contains("Loader", StringComparison.OrdinalIgnoreCase) ||
+                classType.Contains("Checkpoint", StringComparison.OrdinalIgnoreCase) ||
+                classType.Contains("UNET", StringComparison.OrdinalIgnoreCase) ||
+                classType.Contains("Diffusion", StringComparison.OrdinalIgnoreCase));
+            var isModelSaverClass =
+                classType.Contains("Save", StringComparison.OrdinalIgnoreCase) &&
+                !classType.Contains("Image", StringComparison.OrdinalIgnoreCase) &&
+                !classType.Contains("Preview", StringComparison.OrdinalIgnoreCase) &&
+                !classType.Contains("Video", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var input in inputs.EnumerateObject())
+            {
+                if (input.Value.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                var value = input.Value.GetString();
+                if (string.IsNullOrWhiteSpace(value) ||
+                    string.Equals(value.Trim(), "None", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var inputName = input.Name;
+                if (inputName.Equals("unet_name", StringComparison.OrdinalIgnoreCase) ||
+                    inputName.Equals("ckpt_name", StringComparison.OrdinalIgnoreCase) ||
+                    inputName.Equals("checkpoint_name", StringComparison.OrdinalIgnoreCase) ||
+                    (isModelLoaderClass && inputName.Equals("model_name", StringComparison.OrdinalIgnoreCase)))
+                {
+                    loaderCandidates.Add(value);
+                }
+                else if (isModelSaverClass && inputName.Equals("filename_prefix", StringComparison.OrdinalIgnoreCase))
+                {
+                    saverCandidates.Add(value);
+                }
+                else if (isLoraInputName(inputName))
+                {
+                    loraCandidates.Add(value);
+                }
+            }
+        }
+    }
+
+    private static bool isLoraInputName(string inputName)
+    {
+        if (inputName.Equals("lora_name", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!inputName.StartsWith("lora_", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return !inputName.Contains("strength", StringComparison.OrdinalIgnoreCase) &&
+               !inputName.Contains("weight", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [GeneratedRegex(@"(?<![a-z0-9])krea[\s._-]*2(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExplicitKrea2Regex();
+
+    [GeneratedRegex(@"(?<![a-z0-9])krea(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BareKreaRegex();
+
+    [GeneratedRegex(@"(?<![a-z0-9])flux", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FluxRegex();
+
+    [GeneratedRegex(@"(?<![a-z0-9])(?:z[\s._-]*image|zimage|lumina[\s._-]*2)(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ZImageRegex();
+
+    [GeneratedRegex(@"sdxl|(?<![a-z0-9])(?:sd[\s._-]+xl|stable[\s._-]*diffusion[\s._-]*xl|pony(?:$|[\s._/\\-]|diffusion|xl|v\d)|illustrious|noob[\s._-]*ai)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SdxlRegex();
 
     [GeneratedRegex(@"xl(?=$|[^a-z]|v\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SdxlTokenRegex();
+
+    [GeneratedRegex(@"(?<![a-z0-9])(?:sd[\s._-]*1[\s._-]*5|sd[\s._-]*v1|v1[_-]5|stable[\s._-]*diffusion[\s._-]*(?:v1|1[\s._-]*5))(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Sd15Regex();
+
+    [GeneratedRegex(@"(?<![a-z])raw(?=$|[^a-z]|v\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RawTokenRegex();
+
+    [GeneratedRegex(@"(?<![a-z])turbo(?=$|[^a-z]|v\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TurboTokenRegex();
 }

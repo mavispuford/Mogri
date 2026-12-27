@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using Mogri.Clients.ComfyUi;
 using Mogri.Clients.ComfyUi.Models;
@@ -16,7 +17,6 @@ using Mogri.ViewModels;
 using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Http.HttpClientLibrary;
 using Microsoft.Maui.Storage;
-using Newtonsoft.Json.Linq;
 using PromptRequest = Mogri.Clients.ComfyUi.Models.PromptRequest;
 using PromptRequest_prompt = Mogri.Clients.ComfyUi.Models.PromptRequest_prompt;
 
@@ -27,21 +27,37 @@ namespace Mogri.Services;
 /// Handles the full lifecycle: constructing workflows, submitting via HTTP,
 /// listening for progress via WebSocket, and retrieving resulting images.
 /// </summary>
-public class ComfyUiService : IImageGenerationBackend
+public class ComfyUiService : IImageGenerationBackend, IDisposable
 {
+    private const int MaxConcurrentOutputDownloads = 4;
+    private static readonly string[] RequiredObjectInfoNodes =
+    [
+        "CheckpointLoaderSimple",
+        "UNETLoader",
+        "KSampler",
+        "VAELoader",
+        "CLIPLoader",
+        "UpscaleModelLoader",
+        "LoraLoader"
+    ];
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILoraMetadataCacheService _loraMetadataCacheService;
+    private readonly IModelMetadataCacheService _modelMetadataCacheService;
     private readonly IBackendConnectionSettingsService _connectionSettingsService;
     private readonly IPreferences _preferences;
     private ComfyUiClient? _client;
+    private HttpClientRequestAdapter? _requestAdapter;
     private HttpClient? _httpClient;
     private string? _baseUrl;
     private string? _apiKey;
     private string? _authHeaderName;
     private string? _authHeaderValue;
-    
+    private bool _targetedObjectInfoUnsupported;
+
     // Cached resources
+    private readonly object _resourcesSync = new();
     private List<IModelViewModel> _models = new();
     private List<string> _checkpointModels = new();
     private List<string> _diffusionModels = new();
@@ -61,6 +77,8 @@ public class ComfyUiService : IImageGenerationBackend
 
     private const int MaxConcurrentLoraMetadataRequests = 6;
     private static readonly TimeSpan LoraMetadataRequestTimeout = TimeSpan.FromSeconds(5);
+    private const int MaxConcurrentModelMetadataRequests = 6;
+    private static readonly TimeSpan ModelMetadataRequestTimeout = TimeSpan.FromSeconds(5);
 
     private readonly object _loraMetadataSync = new();
     private List<CachedLora> _loras = new();
@@ -69,17 +87,27 @@ public class ComfyUiService : IImageGenerationBackend
     private CancellationTokenSource? _loraMetadataCts;
     private int _loraSnapshotVersion;
 
+    private readonly object _modelMetadataSync = new();
+    private Dictionary<string, ModelType?> _cachedModelTypes = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)> _modelSources = new(StringComparer.OrdinalIgnoreCase);
+    private string? _cachedModelServerUrl;
+    private CancellationTokenSource? _modelMetadataCts;
+    private int _modelSnapshotVersion;
+
     private readonly object _softMaskCacheSync = new();
     private readonly SemaphoreSlim _softMaskProcessingGate = new(1, 1);
-    private string? _softMaskCacheKey;
+    private byte[]? _softMaskCacheHash;
     private int _softMaskCacheBlurRadius;
     private byte[]? _softMaskCacheBytes;
+    private int _disposed;
 
     public virtual string Name => Constants.BackendNames.ComfyUi;
 
     protected virtual bool UsesComfyCloudApiKey => false;
 
     protected virtual bool SupportsLoraMetadataEndpoint => true;
+
+    protected virtual bool SupportsModelMetadataEndpoint => true;
 
     public bool Initialized { get; private set; }
     
@@ -108,26 +136,14 @@ public class ComfyUiService : IImageGenerationBackend
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
         ILoraMetadataCacheService loraMetadataCacheService,
-        IBackendConnectionSettingsService connectionSettingsService)
-        : this(
-            httpClientFactory,
-            serviceProvider,
-            loraMetadataCacheService,
-            connectionSettingsService,
-            Preferences.Default)
-    {
-    }
-
-    public ComfyUiService(
-        IHttpClientFactory httpClientFactory,
-        IServiceProvider serviceProvider,
-        ILoraMetadataCacheService loraMetadataCacheService,
+        IModelMetadataCacheService modelMetadataCacheService,
         IBackendConnectionSettingsService connectionSettingsService,
         IPreferences preferences)
     {
         _httpClientFactory = httpClientFactory;
         _serviceProvider = serviceProvider;
         _loraMetadataCacheService = loraMetadataCacheService ?? throw new ArgumentNullException(nameof(loraMetadataCacheService));
+        _modelMetadataCacheService = modelMetadataCacheService ?? throw new ArgumentNullException(nameof(modelMetadataCacheService));
         _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
     }
@@ -136,12 +152,14 @@ public class ComfyUiService : IImageGenerationBackend
     {
         Initialized = false;
         _client = null;
-        _httpClient = null;
         _baseUrl = null;
         _apiKey = null;
         _authHeaderName = null;
         _authHeaderValue = null;
+        _targetedObjectInfoUnsupported = false;
         resetLoraMetadataState();
+        resetModelMetadataState();
+        disposeClients();
 
         try
         {
@@ -185,13 +203,14 @@ public class ComfyUiService : IImageGenerationBackend
             }
 
             // 1. Create wrapper HttpClient
-            _httpClient = _httpClientFactory.CreateClient();
-            _httpClient.BaseAddress = baseUri;
+            var httpClient = _httpClientFactory.CreateClient();
+            httpClient.BaseAddress = baseUri;
 
-            _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("MogriApp/1.0");
-            _httpClient.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("MogriApp/1.0");
+            httpClient.DefaultRequestHeaders.Accept.ParseAdd("application/json");
 
-            BackendConnectionHelper.ConfigureComfyClientHeaders(_httpClient, UsesComfyCloudApiKey, connectionSettings);
+            BackendConnectionHelper.ConfigureComfyClientHeaders(httpClient, UsesComfyCloudApiKey, connectionSettings);
+            _httpClient = httpClient;
 
             if (!UsesComfyCloudApiKey)
             {
@@ -211,12 +230,20 @@ public class ComfyUiService : IImageGenerationBackend
                 _cachedLoraServerUrl = _baseUrl;
             }
 
+            var loadedModelCache = await _modelMetadataCacheService.LoadAsync(_baseUrl, cancellationToken);
+            lock (_modelMetadataSync)
+            {
+                _cachedModelTypes = new Dictionary<string, ModelType?>(loadedModelCache, StringComparer.OrdinalIgnoreCase);
+                _cachedModelServerUrl = _baseUrl;
+            }
+
             // 2. Create Kiota Client
             // Since we need custom headers/base url, we can use the HttpClientAdapter
             var authProvider = new AnonymousAuthenticationProvider(); // We handle auth in HttpClient or manual headers
-            var adapter = new HttpClientRequestAdapter(authProvider, httpClient: _httpClient);
+            var adapter = new HttpClientRequestAdapter(authProvider, httpClient: httpClient);
             adapter.BaseUrl = _baseUrl; // Ensure BaseUrl is set on adapter too
-            
+            _requestAdapter = adapter;
+
             _client = new ComfyUiClient(adapter);
 
             // 3. Refresh Resources
@@ -235,167 +262,254 @@ public class ComfyUiService : IImageGenerationBackend
 
     public async Task RefreshResourcesAsync(CancellationToken cancellationToken = default)
     {
-        if (_httpClient == null) return;
+        var httpClient = _httpClient;
+        if (httpClient == null) return;
 
         cancelLoraMetadataPrefetch();
+        cancelModelMetadataPrefetch();
 
         try
         {
-            // Fetch object info directly to parse dynamic JSON structure
-            // GET /api/object_info
-            var response = await _httpClient.GetAsync("/api/object_info", cancellationToken);
-            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            ComfyUiObjectInfoResources? parsedResources = null;
 
-            if (!response.IsSuccessStatusCode)
+            if (!_targetedObjectInfoUnsupported)
             {
-                var errorMessage = $"Failed to get object info ({(int)response.StatusCode}).";
-                try
+                parsedResources = await tryFetchTargetedObjectInfoAsync(httpClient, cancellationToken);
+                if (parsedResources == null)
                 {
-                    var errorJson = JObject.Parse(content);
-                    if (errorJson["message"] != null)
-                    {
-                        errorMessage = $"ComfyUI Error: {errorJson["message"]}";
-                    }
-                }
-                catch
-                {
-                    errorMessage += $" Response: {content}";
-                }
-                
-                throw new Exception(errorMessage);
-            }
-
-            var json = JObject.Parse(content);
-
-            // Models from integrated checkpoints and standalone diffusion models.
-            _models.Clear();
-            _checkpointModels.Clear();
-            _diffusionModels.Clear();
-            if (json["CheckpointLoaderSimple"]?["input"]?["required"]?["ckpt_name"] is JArray modelList)
-            {
-                // Enum values are usually the first element of the array [[values], default]
-                if (modelList.First is JArray models)
-                {
-                    foreach (var model in models)
-                    {
-                        var name = model.ToString();
-                        _checkpointModels.Add(name);
-                        _models.Add(new ModelViewModel 
-                        { 
-                            DisplayName = name, 
-                            Key = name,
-                        });
-                    }
+                    _targetedObjectInfoUnsupported = true;
                 }
             }
 
-            if (json["UNETLoader"]?["input"]?["required"]?["unet_name"] is JArray diffusionModelList &&
-                diffusionModelList.First is JArray diffusionModels)
-            {
-                foreach (var diffusionModel in diffusionModels)
-                {
-                    var name = diffusionModel.ToString();
-                    if (string.IsNullOrWhiteSpace(name))
-                    {
-                        continue;
-                    }
+            parsedResources ??= await fetchFullObjectInfoAsync(httpClient, cancellationToken);
 
-                    _diffusionModels.Add(name);
-                    if (!_models.Any(model => string.Equals(model.Key, name, StringComparison.OrdinalIgnoreCase)))
+            var newModels = new List<IModelViewModel>(
+                parsedResources.CheckpointModels.Count + parsedResources.DiffusionModels.Count);
+            var seenModelKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var newModelSources = new Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)>(StringComparer.OrdinalIgnoreCase);
+
+            var newCheckpointModels = new List<string>(parsedResources.CheckpointModels.Count);
+            foreach (var name in parsedResources.CheckpointModels)
+            {
+                newCheckpointModels.Add(name);
+                if (newModelSources.TryGetValue(name, out var existingSource))
+                {
+                    newModelSources[name] = (true, existingSource.IsDiffusionModel);
+                }
+                else
+                {
+                    newModelSources[name] = (true, false);
+                }
+
+                if (seenModelKeys.Add(name))
+                {
+                    newModels.Add(new ModelViewModel
                     {
-                        _models.Add(new ModelViewModel
-                        {
-                            DisplayName = name,
-                            Key = name
-                        });
-                    }
+                        DisplayName = name,
+                        Key = name
+                    });
                 }
             }
 
-            // Samplers (KSampler)
-            _samplers.Clear();
-            if (json["KSampler"]?["input"]?["required"]?["sampler_name"] is JArray samplerList)
+            var newDiffusionModels = new List<string>(parsedResources.DiffusionModels.Count);
+            foreach (var name in parsedResources.DiffusionModels)
             {
-                if (samplerList.First is JArray samplers)
+                newDiffusionModels.Add(name);
+                if (newModelSources.TryGetValue(name, out var existingSource))
                 {
-                    foreach (var s in samplers)
+                    newModelSources[name] = (existingSource.IsCheckpoint, true);
+                }
+                else
+                {
+                    newModelSources[name] = (false, true);
+                }
+
+                if (seenModelKeys.Add(name))
+                {
+                    newModels.Add(new ModelViewModel
                     {
-                        var name = s.ToString();
-                        _samplers[name] = name;
-                    }
+                        DisplayName = name,
+                        Key = name
+                    });
                 }
             }
 
-            // Schedulers (KSampler)
-            _schedulers.Clear();
-            if (json["KSampler"]?["input"]?["required"]?["scheduler"] is JArray schedulerList)
+            var newSamplers = new Dictionary<string, string>(parsedResources.Samplers.Count);
+            foreach (var sampler in parsedResources.Samplers)
             {
-                if (schedulerList.First is JArray schedulers)
-                {
-                    foreach (var s in schedulers)
-                    {
-                        _schedulers.Add(s.ToString());
-                    }
-                }
+                newSamplers[sampler] = sampler;
             }
 
-            // VAEs (VAELoader)
-            _vaes.Clear();
-            if (json["VAELoader"]?["input"]?["required"]?["vae_name"] is JArray vaeList)
+            var newSchedulers = new List<string>(parsedResources.Schedulers);
+            var newVaes = new List<string>(parsedResources.Vaes);
+            var newTextEncoders = new List<string>(parsedResources.TextEncoders);
+            var newUpscalerModels = new List<string>(parsedResources.UpscalerModels);
+
+            var preparedModelPrefetch = prepareModelMetadataPrefetch(newModels, newModelSources);
+
+            lock (_resourcesSync)
             {
-                if (vaeList.First is JArray vaes)
-                {
-                    foreach (var vae in vaes)
-                    {
-                        var name = vae.ToString();
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            _vaes.Add(name);
-                        }
-                    }
-                }
+                _models = newModels;
+                _checkpointModels = newCheckpointModels;
+                _diffusionModels = newDiffusionModels;
+                _samplers = newSamplers;
+                _schedulers = newSchedulers;
+                _vaes = newVaes;
+                _textEncoders = newTextEncoders;
+                _upscalerModels = newUpscalerModels;
             }
 
-            // Text encoders (CLIPLoader)
-            _textEncoders.Clear();
-            if (json["CLIPLoader"]?["input"]?["required"]?["clip_name"] is JArray textEncoderList)
-            {
-                if (textEncoderList.First is JArray textEncoders)
-                {
-                    foreach (var textEncoder in textEncoders)
-                    {
-                        var name = textEncoder.ToString();
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            _textEncoders.Add(name);
-                        }
-                    }
-                }
-            }
-
-            _upscalerModels.Clear();
-            _upscalerModels.AddRange(ComfyUiResourceHelper.ParseUpscalerModelNames(content));
-
-            // LoRAs (LoraLoader)
-            var discoveredLoraNames = new List<string>();
-            if (json["LoraLoader"]?["input"]?["required"]?["lora_name"] is JArray loraList &&
-                loraList.First is JArray loras)
-            {
-                foreach (var l in loras)
-                {
-                    discoveredLoraNames.Add(l.ToString());
-                }
-            }
-
-            scheduleLoraMetadataPrefetch(discoveredLoraNames);
+            scheduleLoraMetadataPrefetch(new List<string>(parsedResources.LoraNames));
+            launchPreparedModelMetadataPrefetch(preparedModelPrefetch);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Failed to refresh resources: {ex.Message}");
             Console.WriteLine($"Failed to refresh resources: {ex.Message}");
-            
+
             throw;
         }
+    }
+
+    private static async Task<ComfyUiObjectInfoResources?> tryFetchTargetedObjectInfoAsync(
+        HttpClient httpClient,
+        CancellationToken cancellationToken)
+    {
+        using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var fallbackRequested = 0;
+
+        var tasks = RequiredObjectInfoNodes
+            .Select(nodeClass => fetchNodeObjectInfoAsync(
+                httpClient,
+                nodeClass,
+                batchCts,
+                () => Interlocked.Exchange(ref fallbackRequested, 1),
+                cancellationToken))
+            .ToArray();
+
+        var results = await Task.WhenAll(tasks);
+
+        if (Volatile.Read(ref fallbackRequested) != 0)
+        {
+            return null;
+        }
+
+        var checkpointModels = Array.Empty<string>() as IReadOnlyList<string>;
+        var diffusionModels = Array.Empty<string>() as IReadOnlyList<string>;
+        var samplers = Array.Empty<string>() as IReadOnlyList<string>;
+        var schedulers = Array.Empty<string>() as IReadOnlyList<string>;
+        var vaes = Array.Empty<string>() as IReadOnlyList<string>;
+        var textEncoders = Array.Empty<string>() as IReadOnlyList<string>;
+        var upscalerModels = Array.Empty<string>() as IReadOnlyList<string>;
+        var loraNames = Array.Empty<string>() as IReadOnlyList<string>;
+
+        for (var i = 0; i < RequiredObjectInfoNodes.Length; i++)
+        {
+            var result = results[i];
+            if (result == null)
+            {
+                return null;
+            }
+
+            switch (RequiredObjectInfoNodes[i])
+            {
+                case "CheckpointLoaderSimple":
+                    checkpointModels = result.CheckpointModels;
+                    break;
+                case "UNETLoader":
+                    diffusionModels = result.DiffusionModels;
+                    break;
+                case "KSampler":
+                    samplers = result.Samplers;
+                    schedulers = result.Schedulers;
+                    break;
+                case "VAELoader":
+                    vaes = result.Vaes;
+                    break;
+                case "CLIPLoader":
+                    textEncoders = result.TextEncoders;
+                    break;
+                case "UpscaleModelLoader":
+                    upscalerModels = result.UpscalerModels;
+                    break;
+                case "LoraLoader":
+                    loraNames = result.LoraNames;
+                    break;
+            }
+        }
+
+        return new ComfyUiObjectInfoResources(
+            checkpointModels,
+            diffusionModels,
+            samplers,
+            schedulers,
+            vaes,
+            textEncoders,
+            upscalerModels,
+            loraNames);
+    }
+
+    private static async Task<ComfyUiObjectInfoResources?> fetchNodeObjectInfoAsync(
+        HttpClient httpClient,
+        string nodeClass,
+        CancellationTokenSource batchCts,
+        Action requestFallback,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            var endpoint = ComfyUiResourceHelper.BuildNodeObjectInfoEndpoint(nodeClass);
+            using var response = await httpClient.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, batchCts.Token);
+
+            if (response.StatusCode is HttpStatusCode.NotFound
+                or HttpStatusCode.MethodNotAllowed
+                or HttpStatusCode.NotImplemented)
+            {
+                requestFallback();
+                batchCts.Cancel();
+                return null;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                await throwObjectInfoHttpErrorAsync(response, batchCts.Token);
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(batchCts.Token);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: batchCts.Token);
+            return ComfyUiResourceHelper.ParseObjectInfo(document.RootElement);
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested && batchCts.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<ComfyUiObjectInfoResources> fetchFullObjectInfoAsync(
+        HttpClient httpClient,
+        CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync("/api/object_info", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            await throwObjectInfoHttpErrorAsync(response, cancellationToken);
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        return ComfyUiResourceHelper.ParseObjectInfo(document.RootElement);
+    }
+
+    private static async Task throwObjectInfoHttpErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        var serverMessage = ComfyUiResourceHelper.TryExtractErrorMessage(content);
+        var errorMessage = !string.IsNullOrEmpty(serverMessage)
+            ? $"ComfyUI Error: {serverMessage}"
+            : $"Failed to get object info ({(int)response.StatusCode}). Response: {content}";
+
+        throw new Exception(errorMessage);
     }
 
     public async Task<BackendConnectionTestResult> TestConnectionAsync(
@@ -483,31 +597,42 @@ public class ComfyUiService : IImageGenerationBackend
             ResolveSamplingSettings(settings);
         }
 
+        List<string> diffusionModelsSnapshot;
+        lock (_resourcesSync)
+        {
+            diffusionModelsSnapshot = _diffusionModels;
+        }
+
         string? imageFilename = null;
         string? maskFilename = null;
         string mode = "txt2img";
 
-        // 1. Upload Init Image if needed
+        // 1. Upload Init Image (and Mask in parallel when present)
         if (!string.IsNullOrWhiteSpace(settings.InitImage))
         {
-            mode = "img2img";
-            imageFilename = await UploadImageAsync(settings.InitImage, cancellationToken);
-            
-            // Upload Mask if needed
             if (!isDirectSourceRequest && !string.IsNullOrWhiteSpace(settings.Mask))
             {
                 mode = "inpaint";
-                maskFilename = await UploadImageAsync(settings.Mask, cancellationToken, settings.MaskBlur);
+                var imageUploadTask = UploadImageAsync(settings.InitImage, cancellationToken);
+                var maskUploadTask = UploadImageAsync(settings.Mask, cancellationToken, settings.MaskBlur);
+                await Task.WhenAll(imageUploadTask, maskUploadTask);
+                imageFilename = imageUploadTask.Result;
+                maskFilename = maskUploadTask.Result;
+            }
+            else
+            {
+                mode = "img2img";
+                imageFilename = await UploadImageAsync(settings.InitImage, cancellationToken);
             }
         }
 
         // 2. Connect to WebSocket once and reuse across sequential batches
         var batchCount = isDirectSourceRequest ? 1 : Math.Max(1, settings.BatchCount);
         var clientId = Guid.NewGuid().ToString();
-        var wsClient = new ComfyUiWebSocketClient(_baseUrl, clientId, _apiKey, _authHeaderName, _authHeaderValue);
+        await using var wsClient = new ComfyUiWebSocketClient(_baseUrl, clientId, _apiKey, _authHeaderName, _authHeaderValue);
         await wsClient.ConnectAsync(cancellationToken);
 
-        var allImages = new List<string>();
+        var allImageBytes = new List<byte[]>();
         var allSeeds = new List<long>();
         var isInterrupted = false;
 
@@ -530,18 +655,18 @@ public class ComfyUiService : IImageGenerationBackend
                     iterationSettings,
                     imageFilename,
                     maskFilename,
-                    _diffusionModels);
+                    diffusionModelsSnapshot);
             }
             else if (mode == "img2img" && imageFilename != null)
             {
                 (workflow, seed) = ComfyUiWorkflowBuilder.BuildImageToImageWorkflow(
                     iterationSettings,
                     imageFilename,
-                    _diffusionModels);
+                    diffusionModelsSnapshot);
             }
             else
             {
-                (workflow, seed) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(iterationSettings, _diffusionModels);
+                (workflow, seed) = ComfyUiWorkflowBuilder.BuildTextToImageWorkflow(iterationSettings, diffusionModelsSnapshot);
             }
 
             var promptRequest = new PromptRequest
@@ -606,12 +731,12 @@ public class ComfyUiService : IImageGenerationBackend
                 {
                     receivedBatchFinalResponse = true;
 
-                    foreach (var outputImage in executionOutput.Images)
+                    var downloadedImages = await downloadBatchImagesAsync(executionOutput.Images, cancellationToken);
+                    foreach (var bytes in downloadedImages)
                     {
-                        var base64 = await DownloadImageAsBase64Async(outputImage, cancellationToken);
-                        if (base64 != null)
+                        if (bytes != null)
                         {
-                            allImages.Add(base64);
+                            allImageBytes.Add(bytes);
                             allSeeds.Add(seed);
                         }
                     }
@@ -639,13 +764,18 @@ public class ComfyUiService : IImageGenerationBackend
             }
         }
 
-        if (!isInterrupted || allImages.Count > 0)
+        if (cancellationToken.IsCancellationRequested && allImageBytes.Count == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if (!isInterrupted || allImageBytes.Count > 0)
         {
             yield return new ApiResponse
             {
                 ResponseObject = new GenerationResponse
                 {
-                    Images = allImages,
+                    ImageBytes = allImageBytes,
                     Seeds = allSeeds
                 },
                 Progress = 1.0
@@ -661,8 +791,14 @@ public class ComfyUiService : IImageGenerationBackend
                 "ComfyUI upscaling is enabled, but no upscaler model is selected. Select an upscaler before submitting.");
         }
 
+        List<string> upscalers;
+        lock (_resourcesSync)
+        {
+            upscalers = _upscalerModels;
+        }
+
         var requestedUpscaler = settings.Upscaler;
-        var resolvedUpscaler = ComfyUiResourceHelper.FindUpscalerModelName(_upscalerModels, requestedUpscaler);
+        var resolvedUpscaler = ComfyUiResourceHelper.FindUpscalerModelName(upscalers, requestedUpscaler);
         if (resolvedUpscaler == null)
         {
             throw new InvalidOperationException(
@@ -687,43 +823,63 @@ public class ComfyUiService : IImageGenerationBackend
             return;
         }
 
+        List<string> vaes;
+        List<string> textEncoders;
+        List<string> checkpointModels;
+        List<string> diffusionModels;
+        lock (_resourcesSync)
+        {
+            vaes = _vaes;
+            textEncoders = _textEncoders;
+            checkpointModels = _checkpointModels;
+            diffusionModels = _diffusionModels;
+        }
+
         switch (settings.ModelType)
         {
             case ModelType.Krea2Turbo:
             case ModelType.Krea2Raw:
-                ResolveKreaResources(settings);
+                ResolveKreaResources(settings, vaes, textEncoders, diffusionModels);
                 return;
             case ModelType.ZImageTurbo:
-                ResolveZImageResources(settings);
+                ResolveZImageResources(settings, vaes, textEncoders, checkpointModels, diffusionModels);
                 return;
             case ModelType.Flux:
-                ResolveFluxResources(settings);
+                ResolveFluxResources(settings, vaes, textEncoders, checkpointModels, diffusionModels);
                 return;
         }
 
         if (HasConcreteResource(settings.Vae))
         {
-            settings.Vae = ModelResourceHelper.FindMatch(_vaes, settings.Vae)
+            settings.Vae = ModelResourceHelper.FindMatch(vaes, settings.Vae)
                 ?? throw new InvalidOperationException($"ComfyUI does not expose the selected VAE '{settings.Vae}'.");
         }
     }
 
     private void ResolveSamplingSettings(PromptSettings settings)
     {
-        if (_samplers.Count > 0)
+        Dictionary<string, string> samplers;
+        List<string> schedulers;
+        lock (_resourcesSync)
         {
-            settings.Sampler = ComfyUiSamplingHelper.FindSampler(_samplers.Keys, settings.Sampler)
-                ?? _samplers.Keys.First();
+            samplers = _samplers;
+            schedulers = _schedulers;
+        }
+
+        if (samplers.Count > 0)
+        {
+            settings.Sampler = ComfyUiSamplingHelper.FindSampler(samplers.Keys, settings.Sampler)
+                ?? samplers.Keys.First();
         }
         else if (string.IsNullOrWhiteSpace(settings.Sampler))
         {
             settings.Sampler = "euler";
         }
 
-        if (_schedulers.Count > 0)
+        if (schedulers.Count > 0)
         {
-            settings.Scheduler = ComfyUiSamplingHelper.FindScheduler(_schedulers, settings.Scheduler)
-                ?? _schedulers.First();
+            settings.Scheduler = ComfyUiSamplingHelper.FindScheduler(schedulers, settings.Scheduler)
+                ?? schedulers.First();
         }
         else if (string.IsNullOrWhiteSpace(settings.Scheduler))
         {
@@ -731,14 +887,18 @@ public class ComfyUiService : IImageGenerationBackend
         }
     }
 
-    private void ResolveKreaResources(PromptSettings settings)
+    private static void ResolveKreaResources(
+        PromptSettings settings,
+        List<string> vaes,
+        List<string> textEncoders,
+        List<string> diffusionModels)
     {
-        EnsureStandaloneModelIfNeeded(settings);
+        EnsureStandaloneModelIfNeeded(settings, diffusionModels);
 
-        var textEncoder = ModelResourceHelper.FindMatch(_textEncoders, settings.TextEncoder);
+        var textEncoder = ModelResourceHelper.FindMatch(textEncoders, settings.TextEncoder);
         if (!ModelResourceHelper.IsKreaTextEncoder(textEncoder))
         {
-            textEncoder = _textEncoders.FirstOrDefault(ModelResourceHelper.IsKreaTextEncoder);
+            textEncoder = textEncoders.FirstOrDefault(ModelResourceHelper.IsKreaTextEncoder);
         }
 
         if (textEncoder == null)
@@ -747,7 +907,7 @@ public class ComfyUiService : IImageGenerationBackend
                 "ComfyUI has no compatible Krea text encoder. Refresh the server resources and select a Qwen3-VL 4B encoder.");
         }
 
-        var vae = _vaes.FirstOrDefault(value =>
+        var vae = vaes.FirstOrDefault(value =>
             string.Equals(value, "qwen_image_vae.safetensors", StringComparison.OrdinalIgnoreCase));
         if (vae == null)
         {
@@ -759,35 +919,45 @@ public class ComfyUiService : IImageGenerationBackend
         settings.Vae = vae;
     }
 
-    private void ResolveZImageResources(PromptSettings settings)
+    private static void ResolveZImageResources(
+        PromptSettings settings,
+        List<string> vaes,
+        List<string> textEncoders,
+        List<string> checkpointModels,
+        List<string> diffusionModels)
     {
-        EnsureModelIsAvailable(settings);
+        EnsureModelIsAvailable(settings, checkpointModels, diffusionModels);
 
-        settings.TextEncoder = _textEncoders.FirstOrDefault(ModelResourceHelper.IsZImageTextEncoder)
+        settings.TextEncoder = textEncoders.FirstOrDefault(ModelResourceHelper.IsZImageTextEncoder)
             ?? throw new InvalidOperationException(
                 "ComfyUI has no compatible Z-Image Qwen3 4B text encoder. Refresh the server resources and select one.");
-        settings.Vae = ModelResourceHelper.FindMatch(_vaes, "ae.safetensors")
-            ?? ModelResourceHelper.FindMatch(_vaes, settings.Vae)
+        settings.Vae = ModelResourceHelper.FindMatch(vaes, "ae.safetensors")
+            ?? ModelResourceHelper.FindMatch(vaes, settings.Vae)
             ?? throw new InvalidOperationException(
                 "ComfyUI has no compatible Z-Image VAE. Refresh the server resources and select ae.safetensors.");
     }
 
-    private void ResolveFluxResources(PromptSettings settings)
+    private static void ResolveFluxResources(
+        PromptSettings settings,
+        List<string> vaes,
+        List<string> textEncoders,
+        List<string> checkpointModels,
+        List<string> diffusionModels)
     {
-        EnsureModelIsAvailable(settings);
+        EnsureModelIsAvailable(settings, checkpointModels, diffusionModels);
 
         var profile = GenerationProfile.GetDefault(ModelType.Flux);
 
-        var primaryTextEncoder = ModelResourceHelper.FindMatch(_textEncoders, settings.TextEncoder);
+        var primaryTextEncoder = ModelResourceHelper.FindMatch(textEncoders, settings.TextEncoder);
         if (!ModelResourceHelper.IsFluxT5TextEncoder(primaryTextEncoder))
         {
-            primaryTextEncoder = ModelResourceHelper.FindMatch(_textEncoders, "t5xxl");
+            primaryTextEncoder = ModelResourceHelper.FindMatch(textEncoders, "t5xxl");
         }
 
-        var secondaryTextEncoder = ModelResourceHelper.FindMatch(_textEncoders, settings.TextEncoderSecondary);
+        var secondaryTextEncoder = ModelResourceHelper.FindMatch(textEncoders, settings.TextEncoderSecondary);
         if (!ModelResourceHelper.IsFluxClipLTextEncoder(secondaryTextEncoder))
         {
-            secondaryTextEncoder = ModelResourceHelper.FindMatch(_textEncoders, profile.DefaultTextEncoderSecondary);
+            secondaryTextEncoder = ModelResourceHelper.FindMatch(textEncoders, profile.DefaultTextEncoderSecondary);
         }
 
         settings.TextEncoder = primaryTextEncoder
@@ -796,25 +966,28 @@ public class ComfyUiService : IImageGenerationBackend
         settings.TextEncoderSecondary = secondaryTextEncoder
             ?? throw new InvalidOperationException(
                 "ComfyUI has no compatible Flux CLIP-L text encoder. Refresh the server resources and select one.");
-        settings.Vae = ModelResourceHelper.FindMatch(_vaes, "ae.safetensors")
+        settings.Vae = ModelResourceHelper.FindMatch(vaes, "ae.safetensors")
             ?? throw new InvalidOperationException(
                 "ComfyUI has no compatible Flux VAE. Refresh the server resources and select one.");
     }
 
-    private void EnsureStandaloneModelIfNeeded(PromptSettings settings)
+    private static void EnsureStandaloneModelIfNeeded(PromptSettings settings, List<string> diffusionModels)
     {
         if (settings.ModelType is ModelType.Krea2Turbo or ModelType.Krea2Raw &&
             IsStandaloneKreaModel(settings.Model?.Key))
         {
-            EnsureStandaloneModel(settings);
+            EnsureStandaloneModel(settings, diffusionModels);
         }
     }
 
-    private void EnsureModelIsAvailable(PromptSettings settings)
+    private static void EnsureModelIsAvailable(
+        PromptSettings settings,
+        List<string> checkpointModels,
+        List<string> diffusionModels)
     {
         var modelKey = settings.Model?.Key;
-        if (_diffusionModels.Any(model => string.Equals(model, modelKey, StringComparison.OrdinalIgnoreCase)) ||
-            _checkpointModels.Any(model => string.Equals(model, modelKey, StringComparison.OrdinalIgnoreCase)))
+        if (diffusionModels.Any(model => string.Equals(model, modelKey, StringComparison.OrdinalIgnoreCase)) ||
+            checkpointModels.Any(model => string.Equals(model, modelKey, StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }
@@ -823,10 +996,10 @@ public class ComfyUiService : IImageGenerationBackend
             $"ComfyUI does not expose '{modelKey}' as a checkpoint or diffusion model. Refresh the server resources and verify the model path configuration.");
     }
 
-    private void EnsureStandaloneModel(PromptSettings settings)
+    private static void EnsureStandaloneModel(PromptSettings settings, List<string> diffusionModels)
     {
         var modelKey = settings.Model?.Key;
-        var diffusionModel = _diffusionModels.FirstOrDefault(model =>
+        var diffusionModel = diffusionModels.FirstOrDefault(model =>
             string.Equals(model, modelKey, StringComparison.OrdinalIgnoreCase));
 
         if (diffusionModel == null)
@@ -856,7 +1029,6 @@ public class ComfyUiService : IImageGenerationBackend
 
     private async Task<string> UploadImageAsync(string base64Image, CancellationToken cancellationToken, int? maskBlurRadius = null)
     {
-        var maskCacheKey = base64Image;
         string extension = "png";
         string mimeType = "image/png";
 
@@ -877,13 +1049,13 @@ public class ComfyUiService : IImageGenerationBackend
                     extension = "webp";
                     mimeType = "image/webp";
                 }
-                
+
                 base64Image = base64Image.Substring(metaEnd + 8);
             }
-            else if (base64Image.Contains(",")) 
+            else if (base64Image.Contains(","))
             {
-                 // Fallback for malformed data headers
-                 base64Image = base64Image.Substring(base64Image.IndexOf(",") + 1);
+                // Fallback for malformed data headers
+                base64Image = base64Image.Substring(base64Image.IndexOf(",") + 1);
             }
         }
 
@@ -894,14 +1066,13 @@ public class ComfyUiService : IImageGenerationBackend
         }
         catch (FormatException ex)
         {
-             Debug.WriteLine($"Invalid Base64 image data: {ex.Message}");
-             throw new Exception("Invalid Base64 image data.");
+            Debug.WriteLine($"Invalid Base64 image data: {ex.Message}");
+            throw new Exception("Invalid Base64 image data.");
         }
 
         if (maskBlurRadius is > 0)
         {
             var softenedMaskBytes = await GetSoftMaskBytesAsync(
-                maskCacheKey,
                 bytes,
                 maskBlurRadius.Value,
                 cancellationToken);
@@ -915,38 +1086,40 @@ public class ComfyUiService : IImageGenerationBackend
 
         using var content = new MultipartFormDataContent();
         using var imageContent = new ByteArrayContent(bytes);
+        using var typeContent = new StringContent("input");
         imageContent.Headers.ContentType = new MediaTypeHeaderValue(mimeType);
-        
+
         // API expects "image" field
         var filename = $"upload_{Guid.NewGuid()}.{extension}";
         content.Add(imageContent, "image", filename);
         // ComfyUI's upload endpoint accepts input/temp/output directories; the workflow
         // determines whether an uploaded image is used as a source image or a mask.
-        content.Add(new StringContent("input"), "type");
-        
-        var uploadResponse = await _httpClient!.PostAsync("/api/upload/image", content, cancellationToken);
-        
+        content.Add(typeContent, "type");
+
+        using var uploadResponse = await _httpClient!.PostAsync("/api/upload/image", content, cancellationToken);
+
         if (!uploadResponse.IsSuccessStatusCode)
         {
             throw new Exception($"Image upload failed: {uploadResponse.ReasonPhrase}");
         }
 
         var json = await uploadResponse.Content.ReadAsStringAsync(cancellationToken);
-        var result = JObject.Parse(json);
-        
-        return result["name"]?.ToString() ?? throw new Exception("Upload failed: no filename returned");
+        return ComfyUiResourceHelper.TryExtractUploadedImageName(json)
+            ?? throw new Exception("Upload failed: no filename returned");
     }
 
     private async Task<byte[]?> GetSoftMaskBytesAsync(
-        string cacheKey,
         byte[] imageBytes,
         int blurRadius,
         CancellationToken cancellationToken)
     {
+        var imageHash = SHA256.HashData(imageBytes);
+
         lock (_softMaskCacheSync)
         {
-            if (string.Equals(_softMaskCacheKey, cacheKey, StringComparison.Ordinal) &&
-                _softMaskCacheBlurRadius == blurRadius)
+            if (_softMaskCacheHash != null &&
+                _softMaskCacheBlurRadius == blurRadius &&
+                _softMaskCacheHash.AsSpan().SequenceEqual(imageHash))
             {
                 return _softMaskCacheBytes;
             }
@@ -957,8 +1130,9 @@ public class ComfyUiService : IImageGenerationBackend
         {
             lock (_softMaskCacheSync)
             {
-                if (string.Equals(_softMaskCacheKey, cacheKey, StringComparison.Ordinal) &&
-                    _softMaskCacheBlurRadius == blurRadius)
+                if (_softMaskCacheHash != null &&
+                    _softMaskCacheBlurRadius == blurRadius &&
+                    _softMaskCacheHash.AsSpan().SequenceEqual(imageHash))
                 {
                     return _softMaskCacheBytes;
                 }
@@ -972,7 +1146,7 @@ public class ComfyUiService : IImageGenerationBackend
             {
                 lock (_softMaskCacheSync)
                 {
-                    _softMaskCacheKey = cacheKey;
+                    _softMaskCacheHash = imageHash;
                     _softMaskCacheBlurRadius = blurRadius;
                     _softMaskCacheBytes = softenedMaskBytes;
                 }
@@ -986,23 +1160,60 @@ public class ComfyUiService : IImageGenerationBackend
         }
     }
 
-    private async Task<string?> DownloadImageAsBase64Async(ComfyUiOutputImage outputImage, CancellationToken cancellationToken)
+    private async Task<byte[]?[]> downloadBatchImagesAsync(
+        IReadOnlyList<ComfyUiOutputImage> outputImages,
+        CancellationToken cancellationToken)
+    {
+        if (outputImages.Count == 0)
+        {
+            return Array.Empty<byte[]?>();
+        }
+
+        if (outputImages.Count == 1)
+        {
+            return [await DownloadImageBytesAsync(outputImages[0], cancellationToken)];
+        }
+
+        using var semaphore = outputImages.Count > MaxConcurrentOutputDownloads
+            ? new SemaphoreSlim(MaxConcurrentOutputDownloads, MaxConcurrentOutputDownloads)
+            : null;
+
+        var tasks = outputImages.Select(async outputImage =>
+        {
+            if (semaphore != null)
+            {
+                await semaphore.WaitAsync(cancellationToken);
+            }
+
+            try
+            {
+                return await DownloadImageBytesAsync(outputImage, cancellationToken);
+            }
+            finally
+            {
+                semaphore?.Release();
+            }
+        });
+
+        return await Task.WhenAll(tasks);
+    }
+
+    private async Task<byte[]?> DownloadImageBytesAsync(ComfyUiOutputImage outputImage, CancellationToken cancellationToken)
     {
         try
         {
             var endpoint = ComfyUiResourceHelper.BuildViewImageEndpoint(outputImage);
-            var response = await _httpClient!.GetAsync(endpoint, cancellationToken);
-            
+            using var response = await _httpClient!.GetAsync(endpoint, cancellationToken);
+
             if (response.IsSuccessStatusCode)
             {
-                 var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-                 return Convert.ToBase64String(bytes);
+                return await response.Content.ReadAsByteArrayAsync(cancellationToken);
             }
-            
+
             Console.WriteLine($"Image download failed for {outputImage.Filename}: {response.ReasonPhrase}");
             return null;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Debug.WriteLine($"Failed to download image: {outputImage.Filename}, {ex.Message}");
             Console.WriteLine($"Failed to download image: {outputImage.Filename}, {ex.Message}");
@@ -1015,10 +1226,16 @@ public class ComfyUiService : IImageGenerationBackend
         // If url is base64
         if (!url.StartsWith("http") && !url.StartsWith("/"))
         {
-             return Convert.FromBase64String(url);
+            return Convert.FromBase64String(url);
         }
-        // If full url
-        return await _httpClientFactory.CreateClient().GetByteArrayAsync(url, cancellationToken);
+
+        if (url.StartsWith("/") && _httpClient != null)
+        {
+            return await _httpClient.GetByteArrayAsync(url, cancellationToken);
+        }
+
+        using var client = _httpClientFactory.CreateClient();
+        return await client.GetByteArrayAsync(url, cancellationToken);
     }
 
     public async Task<PromptSettings?> GetImageInfoAsync(string base64EncodedImage, CancellationToken cancellationToken = default)
@@ -1064,20 +1281,54 @@ public class ComfyUiService : IImageGenerationBackend
     }
     
     // Resource Getters
-    public Task<Dictionary<string, string>> GetSamplersAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_samplers);
+    public Task<Dictionary<string, string>> GetSamplersAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_resourcesSync)
+        {
+            return Task.FromResult(new Dictionary<string, string>(_samplers));
+        }
+    }
 
-    public Task<List<string>> GetSchedulersAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_schedulers);
+    public Task<List<string>> GetSchedulersAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_resourcesSync)
+        {
+            return Task.FromResult(new List<string>(_schedulers));
+        }
+    }
 
-    public Task<List<string>> GetVaesAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_vaes);
+    public Task<List<string>> GetVaesAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_resourcesSync)
+        {
+            return Task.FromResult(new List<string>(_vaes));
+        }
+    }
 
-    public Task<List<string>> GetTextEncodersAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_textEncoders);
+    public Task<List<string>> GetTextEncodersAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_resourcesSync)
+        {
+            return Task.FromResult(new List<string>(_textEncoders));
+        }
+    }
 
-    public Task<List<IModelViewModel>> GetModelsAsync(CancellationToken cancellationToken = default) 
-        => Task.FromResult(_models.ToList());
+    public Task<List<IModelViewModel>> GetModelsAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_resourcesSync)
+        {
+            var snapshot = _models
+                .Select(m => (IModelViewModel)new ModelViewModel
+                {
+                    DisplayName = m.DisplayName,
+                    Key = m.Key,
+                    DetectedModelType = m.DetectedModelType
+                })
+                .ToList();
+
+            return Task.FromResult(snapshot);
+        }
+    }
 
     public Task<List<ILoraViewModel>> GetLorasAsync(CancellationToken cancellationToken = default)
     {
@@ -1393,7 +1644,7 @@ public class ComfyUiService : IImageGenerationBackend
                 resolvedModels[index] = baseModel;
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
         {
             // Keep existing path/filename fallback on per-file errors or cancellation.
         }
@@ -1414,41 +1665,571 @@ public class ComfyUiService : IImageGenerationBackend
             or HttpStatusCode.NotImplemented;
     }
 
-    public Task<List<IUpscalerViewModel>> GetUpscalersAsync(CancellationToken cancellationToken = default)
-        => Task.FromResult(_upscalerModels
-            .Select(name => (IUpscalerViewModel)new UpscalerViewModel
-            {
-                Name = name,
-                ModelName = name,
-                Scale = 1.0
-            })
-            .ToList());
-
-    public async Task<IModelViewModel?> GetSelectedModelAsync(CancellationToken cancellationToken = default)
+    private void resetModelMetadataState()
     {
-        if (_models.Count == 0)
+        CancellationTokenSource? previousCts;
+
+        lock (_modelMetadataSync)
         {
-            return null;
+            _modelSnapshotVersion++;
+            previousCts = _modelMetadataCts;
+            _modelMetadataCts = null;
+            _cachedModelTypes.Clear();
+            _modelSources.Clear();
+            _cachedModelServerUrl = null;
         }
 
+        cancelCtsSafely(previousCts);
+    }
+
+    private void cancelModelMetadataPrefetch()
+    {
+        CancellationTokenSource? previousCts;
+
+        lock (_modelMetadataSync)
+        {
+            _modelSnapshotVersion++;
+            previousCts = _modelMetadataCts;
+            _modelMetadataCts = null;
+        }
+
+        cancelCtsSafely(previousCts);
+    }
+
+    private (
+        List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)> UncachedModels,
+        Dictionary<string, ModelType?>? PrunedCacheSnapshot,
+        CancellationTokenSource? PreviousCts,
+        CancellationTokenSource? NewCts,
+        CancellationToken SnapshotToken,
+        HttpClient? HttpClient,
+        string? ServerUrl,
+        int SnapshotVersion,
+        bool CachePruned) prepareModelMetadataPrefetch(
+        List<IModelViewModel> discoveredModels,
+        Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)> modelSources)
+    {
+        var uncachedModels = new List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)>();
+        var currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, ModelType?>? prunedCacheSnapshot = null;
+        CancellationTokenSource? previousCts;
+        CancellationTokenSource? newCts = null;
+        CancellationToken snapshotToken = default;
+        HttpClient? httpClient = null;
+        string? serverUrl;
+        int snapshotVersion;
+        bool cachePruned;
+
+        lock (_modelMetadataSync)
+        {
+            _modelSources = modelSources;
+
+            foreach (var model in discoveredModels)
+            {
+                var key = model.Key;
+                currentKeys.Add(key);
+
+                if (_cachedModelTypes.TryGetValue(key, out var cachedModelType))
+                {
+                    model.DetectedModelType = cachedModelType;
+                }
+                else
+                {
+                    model.DetectedModelType = ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred)
+                        ? inferred
+                        : null;
+
+                    if (!string.IsNullOrWhiteSpace(key))
+                    {
+                        var source = modelSources.TryGetValue(key, out var entry)
+                            ? entry
+                            : (IsCheckpoint: true, IsDiffusionModel: false);
+                        uncachedModels.Add((key, source.IsCheckpoint, source.IsDiffusionModel));
+                    }
+                }
+            }
+
+            var removedKeys = _cachedModelTypes.Keys
+                .Where(key => !currentKeys.Contains(key))
+                .ToList();
+            cachePruned = removedKeys.Count > 0;
+            foreach (var removedKey in removedKeys)
+            {
+                _cachedModelTypes.Remove(removedKey);
+            }
+
+            _modelSnapshotVersion++;
+            snapshotVersion = _modelSnapshotVersion;
+            previousCts = _modelMetadataCts;
+            _modelMetadataCts = null;
+            serverUrl = _cachedModelServerUrl ?? _baseUrl;
+
+            if (SupportsModelMetadataEndpoint && uncachedModels.Count > 0 && _httpClient != null)
+            {
+                newCts = new CancellationTokenSource();
+                snapshotToken = newCts.Token;
+                _modelMetadataCts = newCts;
+                httpClient = _httpClient;
+            }
+            else if (cachePruned && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                prunedCacheSnapshot = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        return (uncachedModels, prunedCacheSnapshot, previousCts, newCts, snapshotToken, httpClient, serverUrl, snapshotVersion, cachePruned);
+    }
+
+    private void launchPreparedModelMetadataPrefetch(
+        (
+            List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)> UncachedModels,
+            Dictionary<string, ModelType?>? PrunedCacheSnapshot,
+            CancellationTokenSource? PreviousCts,
+            CancellationTokenSource? NewCts,
+            CancellationToken SnapshotToken,
+            HttpClient? HttpClient,
+            string? ServerUrl,
+            int SnapshotVersion,
+            bool CachePruned) plan)
+    {
+        cancelCtsSafely(plan.PreviousCts);
+
+        if (plan.NewCts != null && plan.HttpClient != null)
+        {
+            _ = prefetchModelMetadataAsync(
+                plan.HttpClient,
+                plan.ServerUrl,
+                plan.UncachedModels,
+                plan.SnapshotVersion,
+                plan.CachePruned,
+                plan.NewCts,
+                plan.SnapshotToken);
+        }
+        else if (plan.PrunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(plan.ServerUrl))
+        {
+            _ = saveModelMetadataCacheSafelyAsync(plan.ServerUrl, plan.PrunedCacheSnapshot);
+        }
+    }
+
+    private async Task prefetchModelMetadataAsync(
+        HttpClient httpClient,
+        string? serverUrl,
+        List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)> uncachedModels,
+        int snapshotVersion,
+        bool cachePruned,
+        CancellationTokenSource snapshotCts,
+        CancellationToken snapshotToken)
+    {
+        var resolvedResults = new (bool HasResolved, ModelType? ModelType)[uncachedModels.Count];
+        var endpointUnsupported = 0;
+
+        try
+        {
+            using var semaphore = new SemaphoreSlim(MaxConcurrentModelMetadataRequests, MaxConcurrentModelMetadataRequests);
+            var tasks = new Task[uncachedModels.Count];
+
+            for (var i = 0; i < uncachedModels.Count; i++)
+            {
+                var resultIndex = i;
+                var modelEntry = uncachedModels[i];
+                tasks[i] = fetchSingleModelMetadataAsync(
+                    httpClient,
+                    modelEntry.Key,
+                    modelEntry.IsCheckpoint,
+                    modelEntry.IsDiffusionModel,
+                    resultIndex,
+                    resolvedResults,
+                    semaphore,
+                    snapshotToken,
+                    () => Volatile.Read(ref endpointUnsupported) != 0,
+                    () => Interlocked.Exchange(ref endpointUnsupported, 1));
+            }
+
+            await Task.WhenAll(tasks);
+        }
+        catch
+        {
+            // Keep existing fallback classifications when background prefetching fails unexpectedly.
+        }
+        finally
+        {
+            var updatedTypes = new List<(string Key, ModelType? ModelType)>();
+            Dictionary<string, ModelType?>? snapshotToPersist = null;
+
+            lock (_modelMetadataSync)
+            {
+                if (snapshotVersion == _modelSnapshotVersion && !snapshotToken.IsCancellationRequested)
+                {
+                    var hasResolvedEntries = false;
+                    for (var i = 0; i < uncachedModels.Count; i++)
+                    {
+                        if (!resolvedResults[i].HasResolved)
+                        {
+                            continue;
+                        }
+
+                        var modelKey = uncachedModels[i].Key;
+                        var resolvedType = resolvedResults[i].ModelType;
+                        _cachedModelTypes[modelKey] = resolvedType;
+                        updatedTypes.Add((modelKey, resolvedType));
+                        hasResolvedEntries = true;
+                    }
+
+                    if ((hasResolvedEntries || cachePruned) && !string.IsNullOrWhiteSpace(serverUrl))
+                    {
+                        snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (ReferenceEquals(_modelMetadataCts, snapshotCts))
+                {
+                    _modelMetadataCts = null;
+                }
+            }
+
+            snapshotCts.Dispose();
+
+            var anyModelTypeChanged = false;
+            if (updatedTypes.Count > 0)
+            {
+                lock (_resourcesSync)
+                {
+                    foreach (var (modelKey, resolvedType) in updatedTypes)
+                    {
+                        var existing = _models.FirstOrDefault(m => string.Equals(m.Key, modelKey, StringComparison.OrdinalIgnoreCase));
+                        if (existing != null && existing.DetectedModelType != resolvedType)
+                        {
+                            existing.DetectedModelType = resolvedType;
+                            anyModelTypeChanged = true;
+                        }
+                    }
+                }
+            }
+
+            if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                await saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+            }
+
+            if (anyModelTypeChanged)
+            {
+                try
+                {
+                    WeakReferenceMessenger.Default.Send(new ModelMetadataUpdatedMessage(Name));
+                }
+                catch
+                {
+                    // Messenger subscriber exceptions must not fault background prefetching.
+                }
+            }
+        }
+    }
+
+    private async Task saveModelMetadataCacheSafelyAsync(
+        string serverUrl,
+        IReadOnlyDictionary<string, ModelType?> snapshot)
+    {
+        try
+        {
+            await _modelMetadataCacheService.SaveAsync(serverUrl, snapshot);
+        }
+        catch
+        {
+            // Cache persistence failures should not disrupt active resource loading.
+        }
+    }
+
+    private static async Task fetchSingleModelMetadataAsync(
+        HttpClient httpClient,
+        string modelKey,
+        bool isCheckpoint,
+        bool isDiffusionModel,
+        int index,
+        (bool HasResolved, ModelType? ModelType)[] resolvedResults,
+        SemaphoreSlim semaphore,
+        CancellationToken snapshotToken,
+        Func<bool> isEndpointUnsupported,
+        Action markEndpointUnsupported)
+    {
+        if (string.IsNullOrWhiteSpace(modelKey) || isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var acquired = false;
+        try
+        {
+            await semaphore.WaitAsync(snapshotToken);
+            acquired = true;
+
+            if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var outcome = await queryModelMetadataAsync(httpClient, modelKey, isCheckpoint, isDiffusionModel, snapshotToken);
+            if (outcome.EndpointUnsupported)
+            {
+                markEndpointUnsupported();
+                return;
+            }
+
+            if (outcome.HasResolved)
+            {
+                resolvedResults[index] = (true, outcome.ModelType);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+        {
+            // Keep existing filename fallback on per-file errors or cancellation.
+        }
+        finally
+        {
+            if (acquired)
+            {
+                semaphore.Release();
+            }
+        }
+    }
+
+    private static async Task<(bool HasResolved, ModelType? ModelType, bool EndpointUnsupported)> queryModelMetadataAsync(
+        HttpClient httpClient,
+        string modelKey,
+        bool isCheckpoint,
+        bool isDiffusionModel,
+        CancellationToken cancellationToken)
+    {
+        var folders = new List<string>(2);
+        if (isCheckpoint)
+        {
+            folders.Add("checkpoints");
+        }
+
+        if (isDiffusionModel)
+        {
+            folders.Add("diffusion_models");
+        }
+
+        if (folders.Count == 0)
+        {
+            folders.Add("checkpoints");
+        }
+
+        var sawNotFound = false;
+
+        foreach (var folder in folders)
+        {
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCts.CancelAfter(ModelMetadataRequestTimeout);
+
+            var endpoint = ComfyUiResourceHelper.BuildModelMetadataEndpoint(folder, modelKey);
+            using var response = await httpClient.GetAsync(endpoint, requestCts.Token);
+
+            if (isUnsupportedMetadataStatus(response.StatusCode))
+            {
+                return (false, null, true);
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                sawNotFound = true;
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return (false, null, false);
+            }
+
+            var metadataJson = await response.Content.ReadAsStringAsync(requestCts.Token);
+            if (ComfyUiResourceHelper.TryParseModelType(metadataJson, modelKey, out var parsedType))
+            {
+                return (true, parsedType, false);
+            }
+        }
+
+        if (sawNotFound)
+        {
+            // File has no safetensors __metadata__ header; cache filename fallback so it isn't re-queried on every launch.
+            ModelType? fallbackType = ModelTypeHelper.TryInferFromModelIdentity(modelKey, modelKey, out var inferred)
+                ? inferred
+                : null;
+            return (true, fallbackType, false);
+        }
+
+        return (false, null, false);
+    }
+
+    public Task<List<IUpscalerViewModel>> GetUpscalersAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_resourcesSync)
+        {
+            return Task.FromResult(_upscalerModels
+                .Select(name => (IUpscalerViewModel)new UpscalerViewModel
+                {
+                    Name = name,
+                    ModelName = name,
+                    Scale = 1.0
+                })
+                .ToList());
+        }
+    }
+
+    public Task<IModelViewModel?> GetSelectedModelAsync(CancellationToken cancellationToken = default)
+    {
+        List<IModelViewModel> models;
+        lock (_resourcesSync)
+        {
+            models = _models;
+        }
+
+        if (models.Count == 0)
+        {
+            return Task.FromResult<IModelViewModel?>(null);
+        }
+
+        IModelViewModel? selectedModel = null;
         var selectedModelKey = _preferences.Get(GetSelectedModelPreferenceKey(), string.Empty);
         if (!string.IsNullOrWhiteSpace(selectedModelKey))
         {
-            var selectedModel = _models.FirstOrDefault(m => m.Key == selectedModelKey);
-            if (selectedModel != null)
-            {
-                return selectedModel;
-            }
+            selectedModel = models.FirstOrDefault(m => string.Equals(m.Key, selectedModelKey, StringComparison.OrdinalIgnoreCase));
         }
 
         // Comfy backends do not expose an active server-side model selection endpoint.
         // Fall back to first known model when no persisted local selection exists.
-        return _models.FirstOrDefault();
+        selectedModel ??= models.FirstOrDefault();
+        if (selectedModel == null)
+        {
+            return Task.FromResult<IModelViewModel?>(null);
+        }
+
+        return Task.FromResult<IModelViewModel?>(new ModelViewModel
+        {
+            DisplayName = selectedModel.DisplayName,
+            Key = selectedModel.Key,
+            DetectedModelType = selectedModel.DetectedModelType
+        });
     }
 
-    public Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default)
+    public async Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default)
     {
-        return Task.FromResult((ModelType)_preferences.Get(GetModelTypePreferenceKey(), (int)ModelType.SDXL));
+        var selectedModel = await GetSelectedModelAsync(cancellationToken);
+        var savedModelKey = _preferences.Get(GetSelectedModelPreferenceKey(), string.Empty);
+
+        if (_preferences.ContainsKey(GetModelTypePreferenceKey()) &&
+            !string.IsNullOrWhiteSpace(savedModelKey) &&
+            selectedModel != null &&
+            string.Equals(savedModelKey, selectedModel.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            return (ModelType)_preferences.Get(GetModelTypePreferenceKey(), (int)ModelType.SDXL);
+        }
+
+        if (selectedModel != null)
+        {
+            var detected = selectedModel.DetectedModelType ?? await DetectModelTypeAsync(selectedModel, cancellationToken);
+            if (detected.HasValue)
+            {
+                return detected.Value;
+            }
+        }
+
+        return ModelType.SDXL;
+    }
+
+    public async Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default)
+    {
+        if (model == null || string.IsNullOrWhiteSpace(model.Key))
+        {
+            return null;
+        }
+
+        HttpClient? httpClient;
+        string? serverUrl;
+        int snapshotVersion;
+        bool isCheckpoint;
+        bool isDiffusionModel;
+
+        lock (_modelMetadataSync)
+        {
+            if (_cachedModelTypes.TryGetValue(model.Key, out var cached))
+            {
+                model.DetectedModelType = cached;
+                return cached;
+            }
+
+            if (_modelSources.TryGetValue(model.Key, out var source))
+            {
+                isCheckpoint = source.IsCheckpoint;
+                isDiffusionModel = source.IsDiffusionModel;
+            }
+            else
+            {
+                isCheckpoint = true;
+                isDiffusionModel = true;
+            }
+
+            snapshotVersion = _modelSnapshotVersion;
+            httpClient = _httpClient;
+            serverUrl = _cachedModelServerUrl ?? _baseUrl;
+        }
+
+        if (SupportsModelMetadataEndpoint && httpClient != null)
+        {
+            try
+            {
+                var outcome = await queryModelMetadataAsync(httpClient, model.Key, isCheckpoint, isDiffusionModel, cancellationToken);
+                if (outcome.HasResolved)
+                {
+                    Dictionary<string, ModelType?>? snapshotToPersist = null;
+                    bool snapshotStillCurrent;
+                    lock (_modelMetadataSync)
+                    {
+                        snapshotStillCurrent = snapshotVersion == _modelSnapshotVersion &&
+                            string.Equals(serverUrl, _cachedModelServerUrl ?? _baseUrl, StringComparison.OrdinalIgnoreCase);
+
+                        if (snapshotStillCurrent)
+                        {
+                            _cachedModelTypes[model.Key] = outcome.ModelType;
+                            if (!string.IsNullOrWhiteSpace(serverUrl))
+                            {
+                                snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                            }
+                        }
+                    }
+
+                    if (snapshotStillCurrent)
+                    {
+                        lock (_resourcesSync)
+                        {
+                            var existing = _models.FirstOrDefault(m => string.Equals(m.Key, model.Key, StringComparison.OrdinalIgnoreCase));
+                            if (existing != null)
+                            {
+                                existing.DetectedModelType = outcome.ModelType;
+                            }
+                        }
+
+                        model.DetectedModelType = outcome.ModelType;
+
+                        if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            _ = saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                        }
+                    }
+
+                    return outcome.ModelType;
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+            {
+                // Fall back to filename/identity inference below.
+            }
+        }
+
+        ModelType? inferredType = ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred)
+            ? inferred
+            : null;
+        model.DetectedModelType = inferredType;
+        return inferredType;
     }
 
     public Task SaveSettingsAsync(PromptSettings settings, CancellationToken cancellationToken = default)
@@ -1485,5 +2266,26 @@ public class ComfyUiService : IImageGenerationBackend
         {
             return false;
         }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        resetLoraMetadataState();
+        resetModelMetadataState();
+        disposeClients();
+        _softMaskProcessingGate.Dispose();
+    }
+
+    private void disposeClients()
+    {
+        var adapter = Interlocked.Exchange(ref _requestAdapter, null);
+        var httpClient = Interlocked.Exchange(ref _httpClient, null);
+        adapter?.Dispose();
+        httpClient?.Dispose();
     }
 }

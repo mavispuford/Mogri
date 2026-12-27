@@ -57,7 +57,8 @@ public static class GenerationTaskResultHelper
         GenerationTaskResult result,
         int startingImageNumber,
         IImageService imageService,
-        IFileService fileService)
+        IFileService fileService,
+        IHistoryService? historyService = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(response);
@@ -67,48 +68,139 @@ public static class GenerationTaskResultHelper
         ArgumentNullException.ThrowIfNull(fileService);
 
         var imageNumber = startingImageNumber;
-        if (generationResponse.Images == null || generationResponse.Images.Count == 0)
+        var hasBinaryImages = generationResponse.ImageBytes is { Count: > 0 };
+        var hasBase64Images = generationResponse.Images is { Count: > 0 };
+        if (!hasBinaryImages && !hasBase64Images)
         {
             return imageNumber;
         }
 
         var sanitizedPrompt = FileNameHelper.SanitizePrompt(request.SanitizedPrompt);
 
-        for (var responseImageIndex = 0; responseImageIndex < generationResponse.Images.Count; responseImageIndex++)
+        if (hasBinaryImages)
         {
-            var imageBase64 = generationResponse.Images[responseImageIndex];
-            var imageBytes = Convert.FromBase64String(imageBase64);
-            var imageSettings = request.Settings.Clone();
-            imageSettings.Seed = ResolveImageSeed(
-                generationResponse.Seeds,
-                request.Settings.Seed,
-                responseImageIndex,
-                imageNumber - 1);
-
-            using var imageStream = new MemoryStream(imageBytes);
-            var dimensions = imageService.GetImageDimensionsFromStream(imageStream);
-            if (dimensions.HasValue)
+            var binaryImages = generationResponse.ImageBytes!;
+            for (var responseImageIndex = 0; responseImageIndex < binaryImages.Count; responseImageIndex++)
             {
-                imageSettings.ActualWidth = dimensions.Value.Width;
-                imageSettings.ActualHeight = dimensions.Value.Height;
+                await saveImageBytesAsync(
+                    request,
+                    response,
+                    generationResponse.Seeds,
+                    result,
+                    sanitizedPrompt,
+                    binaryImages[responseImageIndex],
+                    responseImageIndex,
+                    imageNumber,
+                    imageService,
+                    fileService,
+                    historyService);
+
+                imageNumber++;
             }
 
-            imageBytes = PngMetadataHelper.WriteSettings(imageBytes, imageSettings);
+            return imageNumber;
+        }
 
-            var fileName = $"{sanitizedPrompt}-{imageSettings.Seed}-{DateTime.Now.Ticks}-{imageNumber}.png";
-            var internalUri = await fileService.WriteFileToInternalStorageAsync(fileName, imageBytes);
-
-            result.Images.Add(new GenerationResultImage
-            {
-                InternalUri = internalUri,
-                Settings = imageSettings,
-                Response = response,
-                ImageNumber = imageNumber
-            });
+        var base64Images = generationResponse.Images!;
+        for (var responseImageIndex = 0; responseImageIndex < base64Images.Count; responseImageIndex++)
+        {
+            var imageBytes = Convert.FromBase64String(base64Images[responseImageIndex]);
+            await saveImageBytesAsync(
+                request,
+                response,
+                generationResponse.Seeds,
+                result,
+                sanitizedPrompt,
+                imageBytes,
+                responseImageIndex,
+                imageNumber,
+                imageService,
+                fileService,
+                historyService);
 
             imageNumber++;
         }
 
         return imageNumber;
+    }
+
+    private static async Task saveImageBytesAsync(
+        GenerationTaskRequest request,
+        ApiResponse response,
+        IReadOnlyList<long>? responseSeeds,
+        GenerationTaskResult result,
+        string sanitizedPrompt,
+        byte[] imageBytes,
+        int responseImageIndex,
+        int imageNumber,
+        IImageService imageService,
+        IFileService fileService,
+        IHistoryService? historyService)
+    {
+        var imageSettings = request.Settings.Clone();
+        imageSettings.Seed = ResolveImageSeed(
+            responseSeeds,
+            request.Settings.Seed,
+            responseImageIndex,
+            imageNumber - 1);
+
+        using var imageStream = new MemoryStream(imageBytes);
+        var dimensions = imageService.GetImageDimensionsFromStream(imageStream);
+        if (dimensions.HasValue)
+        {
+            imageSettings.ActualWidth = dimensions.Value.Width;
+            imageSettings.ActualHeight = dimensions.Value.Height;
+        }
+
+        var fileName = $"{sanitizedPrompt}-{imageSettings.Seed}-{DateTime.Now.Ticks}-{imageNumber}.png";
+        using var pngStream = PngMetadataHelper.CreateStreamWithSettings(imageBytes, imageSettings);
+        var internalUri = await fileService.WriteFileToInternalStorageAsync(fileName, pngStream);
+
+        var thumbnailFileName = HistoryThumbnailHelper.GetJpegThumbnailFileName(fileName);
+        if (!string.IsNullOrEmpty(internalUri) && !string.IsNullOrEmpty(thumbnailFileName))
+        {
+            try
+            {
+                using var thumbnailSourceStream = new MemoryStream(imageBytes);
+                var thumbnailBytes = imageService.CreateJpegThumbnailBytes(thumbnailSourceStream);
+                if (thumbnailBytes is { Length: > 0 })
+                {
+                    await fileService.WriteFileToInternalStorageAsync(thumbnailFileName, thumbnailBytes);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[GenerationTaskResultHelper] Failed to save thumbnail for {fileName}: {ex.Message}");
+            }
+
+            if (historyService != null)
+            {
+                try
+                {
+                    var (combinedPrompt, combinedNegativePrompt) = imageSettings.GetCombinedPromptAndPromptStyles();
+                    await historyService.AddItemAsync(new HistoryEntity
+                    {
+                        ImageFileName = fileName,
+                        ThumbnailFileName = thumbnailFileName,
+                        UserPrompt = combinedPrompt ?? string.Empty,
+                        NegativePrompt = combinedNegativePrompt ?? string.Empty,
+                        CreatedAt = DateTime.Now,
+                        IsHidden = false
+                    });
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[GenerationTaskResultHelper] Failed to record history entry for {fileName}: {ex.Message}");
+                }
+            }
+        }
+
+        result.Images.Add(new GenerationResultImage
+        {
+            InternalUri = internalUri,
+            Settings = imageSettings,
+            Response = response,
+            ImageNumber = imageNumber
+        });
     }
 }

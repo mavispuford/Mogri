@@ -42,6 +42,8 @@ public interface IImageGenerationService
 
     Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default);
 
+    Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default);
+
     Task SaveSettingsAsync(PromptSettings settings, CancellationToken cancellationToken = default);
 
     Task<bool> CancelAsync(CancellationToken cancellationToken = default);

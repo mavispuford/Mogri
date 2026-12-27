@@ -19,11 +19,6 @@ public class BackendConnectionSettingsService : IBackendConnectionSettingsServic
     private readonly SemaphoreSlim _migrationLock = new(1, 1);
     private bool _migrationCompleted;
 
-    public BackendConnectionSettingsService()
-        : this(Preferences.Default, SecureStorage.Default)
-    {
-    }
-
     public BackendConnectionSettingsService(IPreferences preferences, ISecureStorage secureStorage)
     {
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));

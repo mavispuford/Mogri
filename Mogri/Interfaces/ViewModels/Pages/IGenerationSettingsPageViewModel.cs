@@ -15,6 +15,12 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 
     ModelTypeOption? SelectedModelTypeOption { get; set; }
 
+    string SelectedModelTypeDisplayText { get; }
+
+    bool IsModelTypeUnverified { get; }
+
+    IRelayCommand ExpandAdvancedCommand { get; }
+
     bool IsAdvancedExpanded { get; set; }
 
     IRelayCommand ToggleAdvancedCommand { get; }

@@ -63,6 +63,11 @@ public class PromptSettings
     public ModelType ModelType { get; set; } = ModelType.SDXL;
 
     /// <summary>
+    /// Indicates whether the user explicitly chose <see cref="ModelType"/> rather than relying on auto-detection or defaults.
+    /// </summary>
+    public bool IsModelTypeUserOverride { get; set; }
+
+    /// <summary>
     /// Number of sampling steps.
     /// </summary>
     public int Steps { get; set; } = 30;
@@ -251,6 +256,7 @@ public class PromptSettings
             Mask = Mask,
             MaskBlur = MaskBlur,
             ModelType = ModelType,
+            IsModelTypeUserOverride = IsModelTypeUserOverride,
             Steps = Steps,
             BatchCount = BatchCount,
             BatchSize = BatchSize,

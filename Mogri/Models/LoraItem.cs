@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Mogri.Models;
 
@@ -7,15 +7,15 @@ namespace Mogri.Models;
 /// </summary>
 public class LoraItem
 {
-    [JsonProperty("name")]
+    [JsonPropertyName("name")]
     public string? Name { get; set; }
 
-    [JsonProperty("alias")]
+    [JsonPropertyName("alias")]
     public string? Alias { get; set; }
 
-    [JsonProperty("path")]
+    [JsonPropertyName("path")]
     public string? Path { get; set; }
 
-    [JsonProperty("metadata")]
+    [JsonPropertyName("metadata")]
     public Dictionary<string, object>? Metadata { get; set; }
 }

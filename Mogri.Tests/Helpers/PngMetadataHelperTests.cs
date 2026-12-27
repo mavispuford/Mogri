@@ -269,6 +269,66 @@ public class PngMetadataHelperTests
     }
 
     [Fact]
+    public async Task CreateStreamWithSettings_MatchesWriteSettingsAndSupportsSeekAndChunkedReads()
+    {
+        // Arrange
+        var original = CreateMinimalPng();
+        var settings = new PromptSettings
+        {
+            Prompt = "a sunlit canyon",
+            NegativePrompt = "fog",
+            Steps = 25,
+            Seed = 4242,
+            Width = 1024,
+            Height = 768
+        };
+        var expected = PngMetadataHelper.WriteSettings(original, settings);
+
+        // Act
+        using var stream = PngMetadataHelper.CreateStreamWithSettings(original, settings);
+        var actualBytes = ReadChunked(stream, chunkSize: 5);
+
+        stream.Seek(0, SeekOrigin.Begin);
+        var roundTripped = await PngMetadataHelper.ReadSettingsFromStreamAsync(stream);
+
+        // Assert
+        Assert.Equal(expected, actualBytes);
+        Assert.NotNull(roundTripped);
+        Assert.Equal(settings.Prompt, roundTripped!.Prompt);
+        Assert.Equal(settings.Seed, roundTripped.Seed);
+    }
+
+    private static byte[] ReadChunked(Stream stream, int chunkSize)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[chunkSize];
+        int bytesRead;
+        while ((bytesRead = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            buffer.Write(chunk, 0, bytesRead);
+        }
+
+        return buffer.ToArray();
+    }
+
+    [Fact]
+    public void CreateStreamWithSettings_NullOrShortInput_ReturnsMatchingBytes()
+    {
+        // Arrange
+        var shortBytes = new byte[] { 1, 2, 3, 4 };
+
+        // Act
+        using var nullStream = PngMetadataHelper.CreateStreamWithSettings(null!, new PromptSettings());
+        using var shortStream = PngMetadataHelper.CreateStreamWithSettings(shortBytes, new PromptSettings());
+        using var shortCopy = new MemoryStream();
+        shortStream.CopyTo(shortCopy);
+
+        // Assert
+        Assert.Equal(0, nullStream.Length);
+        Assert.Equal(shortBytes, shortCopy.ToArray());
+    }
+
+    [Fact]
     public async Task ReadSettingsFromStreamAsync_NonSeekableChunkedStreamWithMdSettings_ReadsSettings()
     {
         // Arrange

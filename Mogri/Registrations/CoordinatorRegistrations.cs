@@ -18,6 +18,7 @@ public static class CoordinatorRegistrations
     {
         builder.Services.AddSingleton<ILoadingCoordinator, LoadingCoordinator>();
         builder.Services.AddSingleton<IImageGenerationCoordinator, ImageGenerationCoordinator>();
+        builder.Services.AddSingleton<IGenerationWorkflowCoordinator, GenerationWorkflowCoordinator>();
         builder.Services.AddSingleton<ICanvasWorkflowCoordinator, CanvasWorkflowCoordinator>();
         builder.Services.AddTransient<ICanvasSegmentationCoordinator, CanvasSegmentationCoordinator>();
 

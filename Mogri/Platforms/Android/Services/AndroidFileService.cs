@@ -281,12 +281,12 @@ public class AndroidFileService : IFileService
                 return null;
             }
 
-            using var reader = File.OpenText(fullPath);
-            var contents = await reader.ReadToEndAsync();
-
-            var mask = JsonSerializer.Deserialize<MaskViewModel>(contents, MogriJsonSerializer.Options);
-
-            return mask;
+            return await Task.Run(() =>
+            {
+                using var reader = File.OpenText(fullPath);
+                var contents = reader.ReadToEnd();
+                return JsonSerializer.Deserialize<MaskViewModel>(contents, MogriJsonSerializer.Options);
+            });
 
         }
         catch (Exception ex)
@@ -332,13 +332,16 @@ public class AndroidFileService : IFileService
 
         try
         {
-            var maskJson = JsonSerializer.Serialize(mask, MogriJsonSerializer.Options);
+            await Task.Run(() =>
+            {
+                var maskJson = JsonSerializer.Serialize(mask, MogriJsonSerializer.Options);
 
-            // Write to a temp file first, then atomically move into place to
-            // prevent corruption if the process is killed mid-write.
-            var tempPath = fullPath + ".tmp";
-            await File.WriteAllTextAsync(tempPath, maskJson);
-            File.Move(tempPath, fullPath, overwrite: true);
+                // Write to a temp file first, then atomically move into place to
+                // prevent corruption if the process is killed mid-write.
+                var tempPath = fullPath + ".tmp";
+                File.WriteAllText(tempPath, maskJson);
+                File.Move(tempPath, fullPath, overwrite: true);
+            });
 
             return fullPath;
         }
@@ -520,6 +523,19 @@ public class AndroidFileService : IFileService
         var fullPath = filePath.Contains(FileSystem.CacheDirectory) ? filePath : Path.Combine(FileSystem.CacheDirectory, filePath);
 
         return Task.FromResult(File.Exists(fullPath));
+    }
+
+    public Task<string?> TryGetExistingInternalFilePathAsync(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        var fullPath = fileName.Contains(FileSystem.CacheDirectory)
+            ? fileName
+            : Path.Combine(FileSystem.CacheDirectory, Path.GetFileName(fileName));
+        return Task.FromResult(File.Exists(fullPath) ? fullPath : null);
     }
 
     public Task<bool> DeleteFileFromInternalStorageAsync(string filePath)

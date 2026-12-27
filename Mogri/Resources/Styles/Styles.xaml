@@ -129,7 +129,7 @@
 
     <Style TargetType="Entry" BasedOn="{StaticResource DefaultEntryStyle}" />
 
-    <Style TargetType="ImageButton">
+    <Style TargetType="ImageButton" x:Key="DefaultImageButtonStyle">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="BorderColor" Value="Transparent"/>
         <Setter Property="BorderWidth" Value="0"/>
@@ -147,6 +147,8 @@
             </VisualStateGroupList>
         </Setter>
     </Style>
+
+    <Style TargetType="ImageButton" BasedOn="{StaticResource DefaultImageButtonStyle}" />
 
     <Style TargetType="Label" x:Key="DefaultLabelStyle">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource NeutralDarkGray}, Dark={StaticResource White}}" />

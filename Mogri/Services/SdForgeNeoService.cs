@@ -10,10 +10,10 @@ using Mogri.Helpers;
 using Microsoft.Kiota.Http.HttpClientLibrary;
 using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Abstractions.Serialization;
-using Newtonsoft.Json.Linq;
-using Newtonsoft.Json;
 using System.Globalization;
-using System.Text.RegularExpressions;
+using System.Net;
+using CommunityToolkit.Mvvm.Messaging;
+using Mogri.Messages;
 
 namespace Mogri.Services
 {
@@ -21,22 +21,37 @@ namespace Mogri.Services
     /// Implementation of IImageGenerationBackend for the "SD Forge Neo" (Automatic1111 fork) API.
     /// Handles communication with the /sdapi/v1 endpoints.
     /// </summary>
-    public class SdForgeNeoService : IImageGenerationBackend
+    public class SdForgeNeoService : IImageGenerationBackend, IDisposable
     {
         public string Name => Constants.BackendNames.SdForgeNeo;
         public BackendCapabilities Capabilities => BackendCapabilities.Full;
         
+        private const int MaxConcurrentModelMetadataRequests = 6;
+        private static readonly TimeSpan ModelMetadataRequestTimeout = TimeSpan.FromSeconds(5);
+
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IServiceProvider _serviceProvider;
         private readonly IBackendConnectionSettingsService _connectionSettingsService;
+        private readonly IModelMetadataCacheService _modelMetadataCacheService;
+        private readonly SemaphoreSlim _initializeLock = new(1, 1);
+        private readonly object _modelMetadataSync = new();
+        private Dictionary<string, ModelType?> _cachedModelTypes = new(StringComparer.OrdinalIgnoreCase);
+        private string? _cachedModelServerUrl;
+        private CancellationTokenSource? _modelMetadataCts;
+        private int _modelSnapshotVersion;
         private SdForgeNeoClient? _client;
         private SdForgeNeoClient? _progressClient;
+        private HttpClient? _httpClient;
+        private HttpClientRequestAdapter? _requestAdapter;
+        private HttpClient? _progressHttpClient;
+        private HttpClientRequestAdapter? _progressRequestAdapter;
         private string? _baseUrl;
         private Uri? _baseUri;
         private string? _authHeaderName;
         private string? _authHeaderValue;
         private CancellationTokenSource? _mainRequestCancellationSource;
         private Task? _initializeTask;
+        private int _disposed;
 
         private List<SamplerItem>? _samplers;
         private List<SchedulerItem>? _schedulers;
@@ -52,14 +67,39 @@ namespace Mogri.Services
         public SdForgeNeoService(
             IHttpClientFactory httpClientFactory,
             IServiceProvider serviceProvider,
-            IBackendConnectionSettingsService connectionSettingsService)
+            IBackendConnectionSettingsService connectionSettingsService,
+            IModelMetadataCacheService modelMetadataCacheService)
         {
             _httpClientFactory = httpClientFactory;
             _serviceProvider = serviceProvider;
             _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
+            _modelMetadataCacheService = modelMetadataCacheService ?? throw new ArgumentNullException(nameof(modelMetadataCacheService));
         }
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            Task initTask;
+            await _initializeLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (_initializeTask == null || _initializeTask.IsCompleted)
+                {
+                    _initializeTask = initializeCoreAsync();
+                }
+
+                initTask = _initializeTask;
+            }
+            finally
+            {
+                _initializeLock.Release();
+            }
+
+            await initTask.WaitAsync(cancellationToken);
+        }
+
+        private async Task initializeCoreAsync()
         {
             Initialized = false;
             _client = null;
@@ -68,8 +108,10 @@ namespace Mogri.Services
             _baseUri = null;
             _authHeaderName = null;
             _authHeaderValue = null;
+            resetModelMetadataState();
+            disposeClients();
 
-            var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name, cancellationToken);
+            var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name);
             var rawServerUrl = (connectionSettings.ServerUrl ?? string.Empty).Trim();
 
             if (string.IsNullOrEmpty(rawServerUrl))
@@ -94,36 +136,32 @@ namespace Mogri.Services
 
             // Initialize client
             var httpClient = createConfiguredHttpClient(_baseUri, Timeout.InfiniteTimeSpan);
+            _httpClient = httpClient;
 
             // Kiota setup
             var authProvider = new AnonymousAuthenticationProvider();
             var adapter = new HttpClientRequestAdapter(authProvider, httpClient: httpClient);
             adapter.BaseUrl = _baseUrl;
+            _requestAdapter = adapter;
             _client = new SdForgeNeoClient(adapter);
 
             // Initialize progress client
             var progressHttpClient = createConfiguredHttpClient(_baseUri, Timeout.InfiniteTimeSpan);
+            _progressHttpClient = progressHttpClient;
 
             var progressAdapter = new HttpClientRequestAdapter(authProvider, httpClient: progressHttpClient);
             progressAdapter.BaseUrl = _baseUrl;
+            _progressRequestAdapter = progressAdapter;
             _progressClient = new SdForgeNeoClient(progressAdapter);
 
-            if (_initializeTask == null || _initializeTask.Status != TaskStatus.Running)
+            var loadedModelCache = await _modelMetadataCacheService.LoadAsync(_baseUrl);
+            lock (_modelMetadataSync)
             {
-                _initializeTask = Task.Run(async () =>
-                {
-                    await RefreshResourcesAsync(cancellationToken);
-                }, cancellationToken);
+                _cachedModelTypes = new Dictionary<string, ModelType?>(loadedModelCache, StringComparer.OrdinalIgnoreCase);
+                _cachedModelServerUrl = _baseUrl;
             }
 
-            try 
-            {
-                await _initializeTask;
-            }
-            finally
-            {
-                _initializeTask = null;
-            }
+            await RefreshResourcesAsync();
 
             Initialized = true;
         }
@@ -209,57 +247,80 @@ namespace Mogri.Services
         {
             var request = txt2ImageRequestFromSettings(settings);
 
-            if (_mainRequestCancellationSource?.IsCancellationRequested == false)
-            {
-                _mainRequestCancellationSource.Cancel();
-            }
+            var mainRequestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(mainRequestCts.Token);
+            var mainToken = mainRequestCts.Token;
+            var progressToken = progressCts.Token;
 
-            _mainRequestCancellationSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressToken = progressCancellationTokenSource.Token;
+            var previousCts = Interlocked.Exchange(ref _mainRequestCancellationSource, mainRequestCts);
+            cancelCtsSafely(previousCts);
 
             TextToImageResponse? txt2ImgResponse = null;
+            var client = _client;
 
             var textToImageTask = Task.Run(async () =>
             {
-                if (_client == null) return;
+                if (client == null) return;
                 try
                 {
-                    txt2ImgResponse = await _client.Sdapi.V1.Txt2img.PostAsync(request, cancellationToken: _mainRequestCancellationSource.Token);
+                    txt2ImgResponse = await client.Sdapi.V1.Txt2img.PostAsync(request, cancellationToken: mainToken);
                 }
                 finally
                 {
-                    _mainRequestCancellationSource = null;
-                    progressCancellationTokenSource.Cancel();
+                    Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                    cancelCtsSafely(progressCts);
                 }
-            }, cancellationToken);
+            }, mainToken);
 
-            ApiResponse? apiResponse = null;
-            var skipCurrentImage = true;
-            var finished = false;
-
-            while (!finished)
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    yield break;
-                }
+                ApiResponse? apiResponse = null;
+                var skipCurrentImage = true;
+                var finished = false;
 
-                try
+                while (!finished)
                 {
-                    apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
-
-                    if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        try
-                        {
-                            await textToImageTask;
-                        }
-                        catch
-                        {
-                            // Ignore
-                        }
+                        yield break;
+                    }
 
+                    try
+                    {
+                        apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
+
+                        if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                        {
+                            try
+                            {
+                                await textToImageTask;
+                            }
+                            catch
+                            {
+                                // Ignore
+                            }
+
+                            var generationResponse = new GenerationResponse
+                            {
+                                Images = txt2ImgResponse?.Images ?? [],
+                                Info = txt2ImgResponse?.Info ?? string.Empty
+                            };
+                            PopulateSeeds(generationResponse);
+
+                            apiResponse = new ApiResponse
+                            {
+                                ResponseObject = generationResponse,
+                                Progress = 1f
+                            };
+
+                            finished = true;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await textToImageTask;
+
+                        // Set the final response
                         var generationResponse = new GenerationResponse
                         {
                             Images = txt2ImgResponse?.Images ?? [],
@@ -275,36 +336,34 @@ namespace Mogri.Services
 
                         finished = true;
                     }
+
+                    if (apiResponse != null)
+                    {
+                        yield return apiResponse;
+                    }
+
+                    // Skip current image every other time
+                    // skipCurrentImage = !skipCurrentImage;
+                    skipCurrentImage = true;
                 }
-                catch (OperationCanceledException)
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                cancelCtsSafely(mainRequestCts);
+                cancelCtsSafely(progressCts);
+
+                try
                 {
                     await textToImageTask;
-
-                    // Set the final response
-                    var generationResponse = new GenerationResponse
-                    {
-                        Images = txt2ImgResponse?.Images ?? [],
-                        Info = txt2ImgResponse?.Info ?? string.Empty
-                    };
-                    PopulateSeeds(generationResponse);
-
-                    apiResponse = new ApiResponse
-                    {
-                        ResponseObject = generationResponse,
-                        Progress = 1f
-                    };
-
-                    finished = true;
                 }
-
-                if (apiResponse != null)
+                catch
                 {
-                    yield return apiResponse;
+                    // Ensure background request unwinds before disposing linked CTS instances.
                 }
 
-                // Skip current image every other time
-                // skipCurrentImage = !skipCurrentImage;
-                skipCurrentImage = true;
+                mainRequestCts.Dispose();
+                progressCts.Dispose();
             }
         }
 
@@ -312,57 +371,78 @@ namespace Mogri.Services
         {
             var request = image2ImageRequestFromSettings(settings);
 
-            if (_mainRequestCancellationSource?.IsCancellationRequested == false)
-            {
-                _mainRequestCancellationSource.Cancel();
-            }
+            var mainRequestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var progressCts = CancellationTokenSource.CreateLinkedTokenSource(mainRequestCts.Token);
+            var mainToken = mainRequestCts.Token;
+            var progressToken = progressCts.Token;
 
-            _mainRequestCancellationSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var progressToken = progressCancellationTokenSource.Token;
+            var previousCts = Interlocked.Exchange(ref _mainRequestCancellationSource, mainRequestCts);
+            cancelCtsSafely(previousCts);
 
             ImageToImageResponse? img2ImgResponse = null;
+            var client = _client;
 
             var imgToImageTask = Task.Run(async () =>
             {
-                if (_client == null) return;
+                if (client == null) return;
                 try
                 {
-                    img2ImgResponse = await _client.Sdapi.V1.Img2img.PostAsync(request, cancellationToken: _mainRequestCancellationSource.Token);
+                    img2ImgResponse = await client.Sdapi.V1.Img2img.PostAsync(request, cancellationToken: mainToken);
                 }
                 finally
                 {
-                    _mainRequestCancellationSource = null;
-                    progressCancellationTokenSource.Cancel();
+                    Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                    cancelCtsSafely(progressCts);
                 }
-            }, cancellationToken);
+            }, mainToken);
 
-            ApiResponse? apiResponse = null;
-            var skipCurrentImage = true;
-            var finished = false;
-
-            while (!finished)
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    yield break;
-                }
+                ApiResponse? apiResponse = null;
+                var skipCurrentImage = true;
+                var finished = false;
 
-                try
+                while (!finished)
                 {
-                    apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
-
-                    if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        try
-                        {
-                            await imgToImageTask;
-                        }
-                        catch
-                        {
-                            // Ignore
-                        }
+                        yield break;
+                    }
 
+                    try
+                    {
+                        apiResponse = await getCurrentProgress(progressToken, skipCurrentImage);
+
+                        if (apiResponse.ResponseObject is ProgressResponse pr && pr.IsInterrupted)
+                        {
+                            try
+                            {
+                                await imgToImageTask;
+                            }
+                            catch
+                            {
+                                // Ignore
+                            }
+
+                            var generationResponse = await createImageToImageGenerationResponse(
+                                settings,
+                                img2ImgResponse,
+                                cancellationToken);
+
+                            apiResponse = new ApiResponse
+                            {
+                                ResponseObject = generationResponse,
+                                Progress = 1f
+                            };
+
+                            finished = true;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        await imgToImageTask;
+
+                        // Set the final response
                         var generationResponse = await createImageToImageGenerationResponse(
                             settings,
                             img2ImgResponse,
@@ -376,33 +456,33 @@ namespace Mogri.Services
 
                         finished = true;
                     }
+
+                    if (apiResponse != null)
+                    {
+                        yield return apiResponse;
+                    }
+
+                    // Skip current image every other time
+                    // skipCurrentImage = !skipCurrentImage;
                 }
-                catch (OperationCanceledException)
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _mainRequestCancellationSource, null, mainRequestCts);
+                cancelCtsSafely(mainRequestCts);
+                cancelCtsSafely(progressCts);
+
+                try
                 {
                     await imgToImageTask;
-
-                    // Set the final response
-                    var generationResponse = await createImageToImageGenerationResponse(
-                        settings,
-                        img2ImgResponse,
-                        cancellationToken);
-
-                    apiResponse = new ApiResponse
-                    {
-                        ResponseObject = generationResponse,
-                        Progress = 1f
-                    };
-
-                    finished = true;
                 }
-
-                if (apiResponse != null)
+                catch
                 {
-                    yield return apiResponse;
+                    // Ensure background request unwinds before disposing linked CTS instances.
                 }
 
-                // Skip current image every other time
-                // skipCurrentImage = !skipCurrentImage;
+                mainRequestCts.Dispose();
+                progressCts.Dispose();
             }
         }
 
@@ -473,58 +553,49 @@ namespace Mogri.Services
                 throw new InvalidOperationException("API Client not initialized");
             }
 
-            return await Task.Run(async () =>
+            await Task.Delay(500, token);
+
+            token.ThrowIfCancellationRequested();
+
+            var progressGetResponse = await _progressClient.Sdapi.V1.Progress.GetAsync((config) =>
             {
-                await Task.Delay(500, token);
+                config.QueryParameters.SkipCurrentImage = skipCurrentImage;
+            }, token);
 
-                token.ThrowIfCancellationRequested();
+            if (progressGetResponse == null)
+            {
+                return new ApiResponse { Progress = 0, ResponseObject = new ProgressResponse() };
+            }
 
-                // Note: Kiota client doesn't support query parameters easily in the generated method signature if not exposed.
-                // The generated method is: GetAsync(Action<RequestConfiguration<DefaultQueryParameters>>? requestConfiguration = default, CancellationToken cancellationToken = default)
-                // We need to set skip_current_image query param.
+            var progress = progressGetResponse.EtaRelative > 0 ? progressGetResponse.Progress : 1d;
 
-                var progressGetResponse = await _progressClient.Sdapi.V1.Progress.GetAsync((config) =>
+            var isInterrupted = false;
+            if (progressGetResponse.State?.AdditionalData != null &&
+                progressGetResponse.State.AdditionalData.TryGetValue("interrupted", out var interruptedObj))
+            {
+                if (interruptedObj is UntypedBoolean interruptedBool)
                 {
-                    config.QueryParameters.SkipCurrentImage = skipCurrentImage;
-                }, token);
-
-                if (progressGetResponse == null)
-                {
-                    return new ApiResponse { Progress = 0, ResponseObject = new ProgressResponse() };
+                    isInterrupted = interruptedBool.GetValue();
                 }
-
-                var progress = progressGetResponse.EtaRelative > 0 ? progressGetResponse.Progress : 1d;
-
-                var isInterrupted = false;
-                if (progressGetResponse.State?.AdditionalData != null &&
-                    progressGetResponse.State.AdditionalData.TryGetValue("interrupted", out var interruptedObj))
+                else if (interruptedObj is bool b)
                 {
-                    if (interruptedObj is UntypedBoolean interruptedBool)
-                    {
-                        isInterrupted = interruptedBool.GetValue();
-                    }
-                    else if (interruptedObj is bool b)
-                    {
-                        isInterrupted = b;
-                    }
+                    isInterrupted = b;
                 }
+            }
 
-                var progressResponse = new ProgressResponse
-                {
-                    Progress = progressGetResponse.Progress ?? 0,
-                    EtaRelative = progressGetResponse.EtaRelative ?? 0,
-                    CurrentImage = progressGetResponse.CurrentImage,
-                    IsInterrupted = isInterrupted
-                };
+            var progressResponse = new ProgressResponse
+            {
+                Progress = progressGetResponse.Progress ?? 0,
+                EtaRelative = progressGetResponse.EtaRelative ?? 0,
+                CurrentImage = progressGetResponse.CurrentImage,
+                IsInterrupted = isInterrupted
+            };
 
-                var progressApiResponse = new ApiResponse
-                {
-                    ResponseObject = progressResponse,
-                    Progress = progress ?? 0
-                };
-
-                return progressApiResponse;
-            });
+            return new ApiResponse
+            {
+                ResponseObject = progressResponse,
+                Progress = progress ?? 0
+            };
         }
 
         private StableDiffusionProcessingTxt2Img txt2ImageRequestFromSettings(PromptSettings settings)
@@ -658,26 +729,23 @@ namespace Mogri.Services
             return request;
         }
 
-        public Task<byte[]> GetImageBytesAsync(string url, CancellationToken cancellationToken = default)
+        public async Task<byte[]> GetImageBytesAsync(string url, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(url)) return Task.FromResult(Array.Empty<byte>());
+            if (string.IsNullOrEmpty(url)) return Array.Empty<byte>();
 
-            return Task.Run(async () =>
+            try
             {
-                try
-                {
-                    var isRelative = !Uri.TryCreate(url, UriKind.Absolute, out var targetUri);
-                    var shouldAttachAuth = _baseUri != null && (isRelative || BackendConnectionHelper.IsSameOrigin(_baseUri, targetUri));
-                    using var client = shouldAttachAuth
-                        ? createConfiguredHttpClient(_baseUri!)
-                        : _httpClientFactory.CreateClient();
-                    return await client.GetByteArrayAsync(url, cancellationToken);
-                }
-                catch
-                {
-                    return Array.Empty<byte>();
-                }
-            }, cancellationToken);
+                var isRelative = !Uri.TryCreate(url, UriKind.Absolute, out var targetUri);
+                var shouldAttachAuth = _baseUri != null && (isRelative || BackendConnectionHelper.IsSameOrigin(_baseUri, targetUri));
+                using var client = shouldAttachAuth
+                    ? createConfiguredHttpClient(_baseUri!)
+                    : _httpClientFactory.CreateClient();
+                return await client.GetByteArrayAsync(url, cancellationToken);
+            }
+            catch
+            {
+                return Array.Empty<byte>();
+            }
         }
 
         private HttpClient createConfiguredHttpClient(Uri baseUri, TimeSpan? timeout = null)
@@ -783,24 +851,13 @@ namespace Mogri.Services
         {
             if (_client == null || _baseUri == null) return;
 
-            // 1. Connectivity Probe
-            // We use a dedicated, short-lived HttpClient to perform a strict connectivity check.
-            // This bypasses any potential middleware/retries in the main client pipeline and enforces a hard timeout.
-            using (var probeClient = createConfiguredHttpClient(_baseUri, TimeSpan.FromSeconds(4)))
+            cancelModelMetadataPrefetch();
+
+            // 1. Connectivity probe + reuse the returned options payload so we only fetch it once.
+            using (var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                try
-                {
-                    using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    probeCts.CancelAfter(TimeSpan.FromSeconds(4));
-                    // Just fetch headers to be fast
-                    using var response = await probeClient.GetAsync("sdapi/v1/options", HttpCompletionOption.ResponseHeadersRead, probeCts.Token);
-                    response.EnsureSuccessStatusCode();
-                }
-                catch
-                {
-                    // If the probe fails (timeout, connection refused, 404, etc.), abort immediately.
-                    throw;
-                }
+                probeCts.CancelAfter(TimeSpan.FromSeconds(4));
+                _options = await _client.Sdapi.V1.OptionsPath.GetAsync(cancellationToken: probeCts.Token);
             }
 
             // 2. If connected, proceed with parallel resource fetching.
@@ -809,86 +866,19 @@ namespace Mogri.Services
 
             var tasks = new List<Task>
             {
-                // Options is strictly required and fetched first/parallel
-                Task.Run(async () => _options = await _client.Sdapi.V1.OptionsPath.GetAsync(cancellationToken: cts.Token), cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        _samplers = await _client.Sdapi.V1.Samplers.GetAsync(cancellationToken: cts.Token);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        _schedulers = await _client.Sdapi.V1.Schedulers.GetAsync(cancellationToken: cts.Token);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () => _models = await _client.Sdapi.V1.SdModels.GetAsync(cancellationToken: cts.Token), cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        using var modulesClient = createConfiguredHttpClient(_baseUri);
-                        using var response = await modulesClient.GetAsync("sdapi/v1/sd-modules", cts.Token);
-                        if (response.IsSuccessStatusCode)
-                        {
-                            var json = await response.Content.ReadAsStringAsync(cts.Token);
-                            var modules = JArray.Parse(json);
-                            
-                            _moduleVaes = new List<string>();
-                            _textEncoders = new List<string>();
-
-                            foreach (var module in modules)
-                            {
-                                var modelName = module["model_name"]?.ToString();
-                                var filename = module["filename"]?.ToString();
-
-                                if (!string.IsNullOrEmpty(modelName) && !string.IsNullOrEmpty(filename))
-                                {
-                                    if (filename.Contains("\\VAE\\", StringComparison.OrdinalIgnoreCase) || 
-                                        filename.Contains("/VAE/", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        _moduleVaes.Add(modelName);
-                                    }
-                                    else
-                                    {
-                                        _textEncoders.Add(modelName);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        var lorasNode = await _client.Sdapi.V1.Loras.GetAsync(cancellationToken: cts.Token);
-                        _loras = ParseLoras(lorasNode);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken),
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        _upscalers = await _client.Sdapi.V1.Upscalers.GetAsync(cancellationToken: cts.Token);
-                    }
-                    catch { /* Ignore if endpoint doesn't exist */ }
-                }, cancellationToken)
+                fetchSamplersAsync(cts.Token),
+                fetchSchedulersAsync(cts.Token),
+                fetchModelsAsync(cts.Token),
+                fetchModulesAsync(_baseUri, cts.Token),
+                fetchLorasAsync(cts.Token),
+                fetchUpscalersAsync(cts.Token)
             };
 
             try
             {
-                var remainingTasks = tasks.ToList();
-                while (remainingTasks.Count > 0)
+                while (tasks.Count > 0)
                 {
-                    var finishedTask = await Task.WhenAny(remainingTasks);
+                    var finishedTask = await Task.WhenAny(tasks);
 
                     if (finishedTask.IsFaulted || finishedTask.IsCanceled)
                     {
@@ -896,7 +886,7 @@ namespace Mogri.Services
                         await finishedTask;
                     }
 
-                    remainingTasks.Remove(finishedTask);
+                    tasks.Remove(finishedTask);
                 }
             }
             catch
@@ -904,6 +894,74 @@ namespace Mogri.Services
                 cts.Cancel();
                 throw;
             }
+        }
+
+        private async Task fetchSamplersAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                _samplers = await _client!.Sdapi.V1.Samplers.GetAsync(cancellationToken: cancellationToken);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchSchedulersAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                _schedulers = await _client!.Sdapi.V1.Schedulers.GetAsync(cancellationToken: cancellationToken);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchModelsAsync(CancellationToken cancellationToken)
+        {
+            _models = await _client!.Sdapi.V1.SdModels.GetAsync(cancellationToken: cancellationToken);
+            if (_models != null)
+            {
+                scheduleModelMetadataPrefetch(_models);
+            }
+        }
+
+        private async Task fetchModulesAsync(Uri baseUri, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var modulesClient = createConfiguredHttpClient(baseUri);
+                using var response = await modulesClient.GetAsync(
+                    "sdapi/v1/sd-modules",
+                    HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return;
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                var (vaes, textEncoders) = await SdForgeResponseHelper.ParseModulesAsync(stream, cancellationToken);
+                _moduleVaes = vaes;
+                _textEncoders = textEncoders;
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchLorasAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var lorasNode = await _client!.Sdapi.V1.Loras.GetAsync(cancellationToken: cancellationToken);
+                _loras = ParseLoras(lorasNode);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
+        }
+
+        private async Task fetchUpscalersAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                _upscalers = await _client!.Sdapi.V1.Upscalers.GetAsync(cancellationToken: cancellationToken);
+            }
+            catch { /* Ignore if endpoint doesn't exist */ }
         }
 
         private List<LoraItem> ParseLoras(UntypedNode? node)
@@ -1280,7 +1338,7 @@ namespace Mogri.Services
 
             await _client.Sdapi.V1.OptionsPath.PostAsync(requestBody, cancellationToken: cancellationToken);
 
-            await RefreshResourcesAsync(cancellationToken);
+            _options = await _client.Sdapi.V1.OptionsPath.GetAsync(cancellationToken: cancellationToken);
         }
 
         public async Task<bool> CancelAsync(CancellationToken cancellationToken = default)
@@ -1299,43 +1357,54 @@ namespace Mogri.Services
 
         private void PopulateSeeds(GenerationResponse response)
         {
-            if (string.IsNullOrEmpty(response.Info))
+            var seeds = SdForgeResponseHelper.ParseSeedsFromInfo(response.Info);
+            if (seeds != null)
+            {
+                response.Seeds = seeds;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            var activeCts = Interlocked.Exchange(ref _mainRequestCancellationSource, null);
+            cancelCtsSafely(activeCts);
+            resetModelMetadataState();
+            disposeClients();
+            _initializeLock.Dispose();
+        }
+
+        private void disposeClients()
+        {
+            var requestAdapter = Interlocked.Exchange(ref _requestAdapter, null);
+            var httpClient = Interlocked.Exchange(ref _httpClient, null);
+            var progressRequestAdapter = Interlocked.Exchange(ref _progressRequestAdapter, null);
+            var progressHttpClient = Interlocked.Exchange(ref _progressHttpClient, null);
+
+            requestAdapter?.Dispose();
+            httpClient?.Dispose();
+            progressRequestAdapter?.Dispose();
+            progressHttpClient?.Dispose();
+        }
+
+        private static void cancelCtsSafely(CancellationTokenSource? cts)
+        {
+            if (cts == null)
             {
                 return;
             }
 
             try
             {
-                var infoObject = JsonConvert.DeserializeObject<JObject>(response.Info);
-
-                if (infoObject != null)
-                {
-                    if (infoObject.ContainsKey("all_seeds"))
-                    {
-                        response.Seeds = infoObject["all_seeds"]?.ToObject<List<long>>();
-                        return;
-                    }
-
-                    if (infoObject.ContainsKey("seed"))
-                    {
-                        var seedToken = infoObject["seed"];
-                        if (seedToken != null)
-                        {
-                            var seed = seedToken.ToObject<long>();
-                            response.Seeds = new List<long> { seed };
-                            return;
-                        }
-                    }
-                }
+                cts.Cancel();
             }
-            catch
+            catch (ObjectDisposedException)
             {
-                // Ignore json errors
-            }
-
-            if (long.TryParse(response.Info, out var parsedSeed))
-            {
-                response.Seeds = new List<long> { parsedSeed };
+                // CTS was already disposed by its owning request scope.
             }
         }
 
@@ -1352,7 +1421,393 @@ namespace Mogri.Services
             viewModel.DisplayName = ModelIdentityHelper.GetDisplayName(model.ModelName, model.Title);
             viewModel.Key = model.Title ?? string.Empty;
 
+            ModelType? cachedType = null;
+            var hasCached = false;
+            lock (_modelMetadataSync)
+            {
+                if (!string.IsNullOrEmpty(viewModel.Key) && _cachedModelTypes.TryGetValue(viewModel.Key, out cachedType))
+                {
+                    hasCached = true;
+                }
+            }
+
+            viewModel.DetectedModelType = hasCached
+                ? cachedType
+                : detectForgeModelTypeFromOptionsAndIdentity(model);
+
             return viewModel;
+        }
+
+        private ModelType? detectForgeModelTypeFromOptionsAndIdentity(SDModelItem model)
+        {
+            var normalizedTitle = StripModelHash(model.Title) ?? string.Empty;
+            var fromOptions = detectForgeModelTypeFromOptions(normalizedTitle);
+            if (fromOptions.HasValue)
+            {
+                return fromOptions.Value;
+            }
+
+            var relativePath = SdForgeResponseHelper.ExtractRelativeModelPathHint(model.Filename);
+            return ModelTypeHelper.TryInferFromModelIdentity(out var inferred, normalizedTitle, model.ModelName, relativePath)
+                ? inferred
+                : null;
+        }
+
+        private ModelType? detectForgeModelTypeFromOptions(string normalizedModel)
+        {
+            if (_options == null || string.IsNullOrEmpty(normalizedModel))
+            {
+                return null;
+            }
+
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointSd)))
+            {
+                return ModelType.SD15;
+            }
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointXl)))
+            {
+                return ModelType.SDXL;
+            }
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointZit)))
+            {
+                return ModelType.ZImageTurbo;
+            }
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointFlux)))
+            {
+                return ModelType.Flux;
+            }
+
+            var kreaCheckpoint = StripModelHash(GetOptionValue(_options.ForgeCheckpointKrea));
+            if (normalizedModel == kreaCheckpoint)
+            {
+                return ModelTypeHelper.TryInferFromModelIdentity(normalizedModel, normalizedModel, out var kreaVariant) &&
+                       kreaVariant is ModelType.Krea2Raw or ModelType.Krea2Turbo
+                    ? kreaVariant
+                    : ModelType.Krea2Turbo;
+            }
+
+            return null;
+        }
+
+        private void cancelModelMetadataPrefetch()
+        {
+            CancellationTokenSource? previousCts;
+            lock (_modelMetadataSync)
+            {
+                _modelSnapshotVersion++;
+                previousCts = _modelMetadataCts;
+                _modelMetadataCts = null;
+            }
+
+            cancelCtsSafely(previousCts);
+        }
+
+        private void resetModelMetadataState()
+        {
+            CancellationTokenSource? previousCts;
+
+            lock (_modelMetadataSync)
+            {
+                _modelSnapshotVersion++;
+                previousCts = _modelMetadataCts;
+                _modelMetadataCts = null;
+                _cachedModelTypes.Clear();
+                _cachedModelServerUrl = null;
+            }
+
+            cancelCtsSafely(previousCts);
+        }
+
+        private void scheduleModelMetadataPrefetch(List<SDModelItem> discoveredModels)
+        {
+            var uncachedModels = new List<SDModelItem>();
+            var currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, ModelType?>? prunedCacheSnapshot = null;
+            CancellationTokenSource? previousCts;
+            CancellationTokenSource? newCts = null;
+            CancellationToken snapshotToken = default;
+            HttpClient? httpClient = null;
+            string? serverUrl;
+            int snapshotVersion;
+            bool cachePruned;
+
+            lock (_modelMetadataSync)
+            {
+                foreach (var model in discoveredModels)
+                {
+                    var key = model.Title ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(key))
+                    {
+                        continue;
+                    }
+
+                    currentKeys.Add(key);
+                    if (!_cachedModelTypes.ContainsKey(key))
+                    {
+                        uncachedModels.Add(model);
+                    }
+                }
+
+                var removedKeys = _cachedModelTypes.Keys
+                    .Where(key => !currentKeys.Contains(key))
+                    .ToList();
+                cachePruned = removedKeys.Count > 0;
+                foreach (var removedKey in removedKeys)
+                {
+                    _cachedModelTypes.Remove(removedKey);
+                }
+
+                _modelSnapshotVersion++;
+                snapshotVersion = _modelSnapshotVersion;
+                previousCts = _modelMetadataCts;
+                _modelMetadataCts = null;
+                serverUrl = _cachedModelServerUrl ?? _baseUrl;
+
+                if (uncachedModels.Count > 0 && _httpClient != null)
+                {
+                    newCts = new CancellationTokenSource();
+                    snapshotToken = newCts.Token;
+                    _modelMetadataCts = newCts;
+                    httpClient = _httpClient;
+                }
+                else if (cachePruned && !string.IsNullOrWhiteSpace(serverUrl))
+                {
+                    prunedCacheSnapshot = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+
+            cancelCtsSafely(previousCts);
+
+            if (newCts != null && httpClient != null)
+            {
+                _ = prefetchModelMetadataAsync(httpClient, serverUrl, uncachedModels, snapshotVersion, cachePruned, newCts, snapshotToken);
+            }
+            else if (prunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                _ = saveModelMetadataCacheSafelyAsync(serverUrl, prunedCacheSnapshot);
+            }
+        }
+
+        private async Task prefetchModelMetadataAsync(
+            HttpClient httpClient,
+            string? serverUrl,
+            List<SDModelItem> uncachedModels,
+            int snapshotVersion,
+            bool cachePruned,
+            CancellationTokenSource snapshotCts,
+            CancellationToken snapshotToken)
+        {
+            var resolvedResults = new (bool HasResolved, ModelType? ModelType)[uncachedModels.Count];
+            var endpointUnsupported = 0;
+
+            try
+            {
+                using var semaphore = new SemaphoreSlim(MaxConcurrentModelMetadataRequests, MaxConcurrentModelMetadataRequests);
+                var tasks = new Task[uncachedModels.Count];
+
+                for (var i = 0; i < uncachedModels.Count; i++)
+                {
+                    var resultIndex = i;
+                    var model = uncachedModels[i];
+                    tasks[i] = fetchSingleModelMetadataAsync(
+                        httpClient,
+                        model,
+                        resultIndex,
+                        resolvedResults,
+                        semaphore,
+                        snapshotToken,
+                        () => Volatile.Read(ref endpointUnsupported) != 0,
+                        () => Interlocked.Exchange(ref endpointUnsupported, 1));
+                }
+
+                await Task.WhenAll(tasks);
+            }
+            catch
+            {
+                // Keep existing fallback classifications when background prefetching fails unexpectedly.
+            }
+            finally
+            {
+                var anyChanged = false;
+                Dictionary<string, ModelType?>? snapshotToPersist = null;
+
+                lock (_modelMetadataSync)
+                {
+                    if (snapshotVersion == _modelSnapshotVersion && !snapshotToken.IsCancellationRequested)
+                    {
+                        var hasResolvedEntries = false;
+                        for (var i = 0; i < uncachedModels.Count; i++)
+                        {
+                            if (!resolvedResults[i].HasResolved)
+                            {
+                                continue;
+                            }
+
+                            var key = uncachedModels[i].Title ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(key))
+                            {
+                                continue;
+                            }
+
+                            var resolvedType = resolvedResults[i].ModelType;
+                            var previous = _cachedModelTypes.TryGetValue(key, out var existing) ? existing : null;
+                            _cachedModelTypes[key] = resolvedType;
+                            hasResolvedEntries = true;
+                            if (previous != resolvedType)
+                            {
+                                anyChanged = true;
+                            }
+                        }
+
+                        if ((hasResolvedEntries || cachePruned) && !string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    if (ReferenceEquals(_modelMetadataCts, snapshotCts))
+                    {
+                        _modelMetadataCts = null;
+                    }
+                }
+
+                snapshotCts.Dispose();
+
+                if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                {
+                    await saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                }
+
+                if (anyChanged)
+                {
+                    try
+                    {
+                        WeakReferenceMessenger.Default.Send(new ModelMetadataUpdatedMessage(Name));
+                    }
+                    catch
+                    {
+                        // Messenger subscriber exceptions must not fault background prefetching.
+                    }
+                }
+            }
+        }
+
+        private async Task saveModelMetadataCacheSafelyAsync(
+            string serverUrl,
+            IReadOnlyDictionary<string, ModelType?> snapshot)
+        {
+            try
+            {
+                await _modelMetadataCacheService.SaveAsync(serverUrl, snapshot);
+            }
+            catch
+            {
+                // Cache persistence failures should not disrupt active resource loading.
+            }
+        }
+
+        private async Task fetchSingleModelMetadataAsync(
+            HttpClient httpClient,
+            SDModelItem model,
+            int index,
+            (bool HasResolved, ModelType? ModelType)[] resolvedResults,
+            SemaphoreSlim semaphore,
+            CancellationToken snapshotToken,
+            Func<bool> isEndpointUnsupported,
+            Action markEndpointUnsupported)
+        {
+            if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var acquired = false;
+            try
+            {
+                await semaphore.WaitAsync(snapshotToken);
+                acquired = true;
+
+                if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var outcome = await queryCheckpointMetadataAsync(httpClient, model, snapshotToken);
+                if (outcome.EndpointUnsupported)
+                {
+                    markEndpointUnsupported();
+                    return;
+                }
+
+                if (outcome.HasResolved)
+                {
+                    resolvedResults[index] = (true, outcome.ModelType);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+            {
+                // Keep existing fallback classifications on per-model errors or cancellation.
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    semaphore.Release();
+                }
+            }
+        }
+
+        private async Task<(bool HasResolved, ModelType? ModelType, bool EndpointUnsupported)> queryCheckpointMetadataAsync(
+            HttpClient httpClient,
+            SDModelItem model,
+            CancellationToken cancellationToken)
+        {
+            var itemName = !string.IsNullOrWhiteSpace(model.ModelName)
+                ? model.ModelName
+                : StripModelHash(model.Title);
+
+            if (string.IsNullOrWhiteSpace(itemName))
+            {
+                return (false, null, false);
+            }
+
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCts.CancelAfter(ModelMetadataRequestTimeout);
+
+            var endpoint = "sd_extra_networks/metadata?page=checkpoints&item=" + Uri.EscapeDataString(itemName);
+            using var response = await httpClient.GetAsync(endpoint, requestCts.Token);
+
+            if (response.StatusCode is HttpStatusCode.Unauthorized
+                or HttpStatusCode.Forbidden
+                or HttpStatusCode.MethodNotAllowed
+                or HttpStatusCode.NotImplemented)
+            {
+                return (false, null, true);
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return (true, detectForgeModelTypeFromOptionsAndIdentity(model), false);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return (false, null, false);
+            }
+
+            var responseJson = await response.Content.ReadAsStringAsync(requestCts.Token);
+            var relativePath = SdForgeResponseHelper.ExtractRelativeModelPathHint(model.Filename);
+            var displayName = ModelIdentityHelper.GetDisplayName(model.ModelName, model.Title);
+            if (SdForgeResponseHelper.TryParseCheckpointMetadataOnly(responseJson, out var metadataDetected))
+            {
+                var normalizedTitle = StripModelHash(model.Title) ?? string.Empty;
+                var resolved = metadataDetected
+                    ?? detectForgeModelTypeFromOptions(normalizedTitle)
+                    ?? (ModelTypeHelper.TryInferFromModelIdentity(out var inferred, normalizedTitle, displayName, relativePath) ? inferred : (ModelType?)null);
+                return (true, resolved, false);
+            }
+
+            return (false, null, false);
         }
 
         private string? GetOptionValue(UntypedNode? node)
@@ -1408,37 +1863,108 @@ namespace Mogri.Services
             }
 
             var normalizedCurrentModel = StripModelHash(currentModel) ?? string.Empty;
-
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointSd)))
+            var fromOptions = detectForgeModelTypeFromOptions(normalizedCurrentModel);
+            if (fromOptions.HasValue)
             {
-                return Task.FromResult(ModelType.SD15);
-            }
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointXl)))
-            {
-                return Task.FromResult(ModelType.SDXL);
-            }
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointZit)))
-            {
-                return Task.FromResult(ModelType.ZImageTurbo);
-            }
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointFlux)))
-            {
-                return Task.FromResult(ModelType.Flux);
+                return Task.FromResult(fromOptions.Value);
             }
 
-            var kreaCheckpoint = StripModelHash(GetOptionValue(_options.ForgeCheckpointKrea));
-            if (normalizedCurrentModel == kreaCheckpoint ||
-                normalizedCurrentModel.Contains("krea", StringComparison.OrdinalIgnoreCase))
+            lock (_modelMetadataSync)
             {
-                if (normalizedCurrentModel.Contains("raw", StringComparison.OrdinalIgnoreCase))
+                if (_cachedModelTypes.TryGetValue(currentModel, out var cachedExact) && cachedExact.HasValue)
                 {
-                    return Task.FromResult(ModelType.Krea2Raw);
+                    return Task.FromResult(cachedExact.Value);
                 }
 
-                return Task.FromResult(ModelType.Krea2Turbo);
+                if (_cachedModelTypes.TryGetValue(normalizedCurrentModel, out var cachedNormalized) && cachedNormalized.HasValue)
+                {
+                    return Task.FromResult(cachedNormalized.Value);
+                }
+            }
+
+            if (ModelTypeHelper.TryInferFromModelIdentity(currentModel, normalizedCurrentModel, out var inferred))
+            {
+                return Task.FromResult(inferred);
             }
 
             return Task.FromResult(ModelType.SDXL);
+        }
+
+        public async Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default)
+        {
+            if (model == null || string.IsNullOrWhiteSpace(model.Key))
+            {
+                return null;
+            }
+
+            HttpClient? httpClient;
+            string? serverUrl;
+            int snapshotVersion;
+            lock (_modelMetadataSync)
+            {
+                if (_cachedModelTypes.TryGetValue(model.Key, out var cached))
+                {
+                    model.DetectedModelType = cached;
+                    return cached;
+                }
+
+                snapshotVersion = _modelSnapshotVersion;
+                httpClient = _httpClient;
+                serverUrl = _cachedModelServerUrl ?? _baseUrl;
+            }
+
+            var matchingModel = _models?.FirstOrDefault(m => string.Equals(m.Title, model.Key, StringComparison.OrdinalIgnoreCase));
+            var normalizedTitle = StripModelHash(matchingModel?.Title ?? model.Key) ?? string.Empty;
+            var fromOptions = detectForgeModelTypeFromOptions(normalizedTitle);
+            if (fromOptions.HasValue)
+            {
+                model.DetectedModelType = fromOptions.Value;
+                return fromOptions.Value;
+            }
+
+            if (matchingModel != null && httpClient != null)
+            {
+                try
+                {
+                    var outcome = await queryCheckpointMetadataAsync(httpClient, matchingModel, cancellationToken);
+                    if (outcome.HasResolved)
+                    {
+                        Dictionary<string, ModelType?>? snapshotToPersist = null;
+                        lock (_modelMetadataSync)
+                        {
+                            var snapshotStillCurrent = snapshotVersion == _modelSnapshotVersion &&
+                                string.Equals(serverUrl, _cachedModelServerUrl ?? _baseUrl, StringComparison.OrdinalIgnoreCase);
+
+                            if (snapshotStillCurrent)
+                            {
+                                _cachedModelTypes[model.Key] = outcome.ModelType;
+                                if (!string.IsNullOrWhiteSpace(serverUrl))
+                                {
+                                    snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                                }
+                            }
+                        }
+
+                        model.DetectedModelType = outcome.ModelType;
+                        if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            _ = saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                        }
+
+                        return outcome.ModelType;
+                    }
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+                {
+                    // Fall back to identity inference below.
+                }
+            }
+
+            ModelType? identityFallback = matchingModel != null
+                ? detectForgeModelTypeFromOptionsAndIdentity(matchingModel)
+                : (ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred) ? inferred : (ModelType?)null);
+            model.DetectedModelType = identityFallback;
+            return identityFallback;
         }
     }
 }

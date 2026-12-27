@@ -1,10 +1,14 @@
 using Microsoft.Maui.Devices;
 using Moq;
+using Mogri.Coordinators;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Models;
+using Mogri.Tests.TestSupport;
 using Mogri.ViewModels;
+using SkiaSharp;
+using SkiaSharp.Views.Maui.Controls;
 using Xunit;
 
 namespace Mogri.Tests.ViewModels;
@@ -515,20 +519,33 @@ public class MainPageViewModelTests
         var deviceDisplay = new Mock<IDeviceDisplay>();
         deviceDisplay.SetupProperty(d => d.KeepScreenOn);
 
+        var mainPopupService = new Mock<IPopupService>();
+        var imageService = new Mock<IImageService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var toastService = new Mock<IToastService>();
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            mainPopupService.Object);
+
         var mainViewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             new Mock<IGenerationTaskCoordinator>().Object,
             serviceProvider.Object,
-            new Mock<IImageService>().Object,
-            new Mock<IPopupService>().Object,
-            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            mainPopupService.Object,
             new Mock<IAnimationService>().Object,
-            new Mock<IToastService>().Object,
+            toastService.Object,
             new Mock<IHapticsService>().Object,
             new Mock<INavigationService>().Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object,
+            loadingCoordinator.Object,
             deviceDisplay.Object);
 
         mainViewModel.ApplyQueryAttributes(new Dictionary<string, object>
@@ -617,6 +634,166 @@ public class MainPageViewModelTests
         fileService.Verify(f => f.GetFileStreamFromInternalStorageAsync(It.IsAny<string>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(1, 1024)]
+    [InlineData(2, 640)]
+    public async Task OnGenerationCompleted_UsesDisplaySizedThumbnailAndDisposesOriginalDecodedBitmap(int imageCount, int expectedMaxDimension)
+    {
+        // Arrange
+        var decodedBitmaps = new List<SKBitmap>();
+        var resizedDimensions = new List<(int Width, int Height)>();
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.GetFileStreamFromInternalStorageAsync(It.IsAny<string>()))
+            .ReturnsAsync(() => new MemoryStream([1, 2, 3]));
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(s => s.GetSkBitmapFromStream(It.IsAny<Stream>()))
+            .Returns(() =>
+            {
+                var bmp = new SKBitmap(16, 16);
+                lock (decodedBitmaps)
+                {
+                    decodedBitmaps.Add(bmp);
+                }
+
+                return bmp;
+            });
+        imageService
+            .Setup(s => s.GetResizedSKBitmap(It.IsAny<SKBitmap>(), It.IsAny<int>(), It.IsAny<int>(), false, true, true))
+            .Returns<SKBitmap, int, int, bool, bool, bool>((_, w, h, _, _, _) =>
+            {
+                lock (resizedDimensions)
+                {
+                    resizedDimensions.Add((w, h));
+                }
+
+                return new SKBitmap(8, 8);
+            });
+
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true);
+        imageGenerationCoordinator.Setup(c => c.CheckServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(BackendCapabilities.None);
+
+        var generationTaskCoordinator = new Mock<IGenerationTaskCoordinator>();
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(IResultItemViewModel)))
+            .Returns(() =>
+            {
+                var item = new Mock<IResultItemViewModel>();
+                item.SetupAllProperties();
+                item.Object.IsLoading = true;
+                return item.Object;
+            });
+
+        var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
+        connectionSettingsService
+            .Setup(s => s.GetSelectedBackend(Constants.BackendNames.SdForgeNeo))
+            .Returns(Constants.BackendNames.SdForgeNeo);
+        connectionSettingsService
+            .Setup(s => s.HasConfiguredConnectionAsync(Constants.BackendNames.SdForgeNeo, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+
+        var popupService = new Mock<IPopupService>();
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var toastService = new Mock<IToastService>();
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService.Object,
+            popupService.Object);
+
+        var viewModel = new MainPageViewModel(
+            fileService.Object,
+            workflowCoordinator,
+            generationTaskCoordinator.Object,
+            serviceProvider.Object,
+            imageService.Object,
+            popupService.Object,
+            new Mock<IAnimationService>().Object,
+            toastService.Object,
+            new Mock<IHapticsService>().Object,
+            new Mock<INavigationService>().Object,
+            loadingCoordinator.Object,
+            deviceDisplay.Object);
+
+        await viewModel.OnNavigatedToAsync();
+
+        var images = Enumerable.Range(0, imageCount)
+            .Select(i => new GenerationResultImage
+            {
+                InternalUri = $"img-{i}.png",
+                Settings = new PromptSettings(),
+                Response = new ApiResponse(),
+                ImageNumber = i + 1
+            })
+            .ToList();
+
+        // Act
+        var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        viewModel.IsGenerating = true;
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainPageViewModel.IsGenerating) && !viewModel.IsGenerating)
+            {
+                completed.TrySetResult(true);
+            }
+        };
+
+        generationTaskCoordinator.Raise(
+            c => c.Completed += null,
+            generationTaskCoordinator.Object,
+            new GenerationTaskResult { Success = true, Images = images });
+
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        Assert.False(viewModel.IsGenerating);
+        Assert.Equal(imageCount, resizedDimensions.Count);
+        Assert.All(resizedDimensions, dims => Assert.Equal((expectedMaxDimension, expectedMaxDimension), dims));
+        Assert.All(decodedBitmaps, bmp => Assert.Equal(IntPtr.Zero, bmp.Handle));
+        Assert.All(viewModel.Results, item =>
+        {
+            Assert.False(item.IsLoading);
+            Assert.False(item.Failed);
+            var skSource = Assert.IsType<SKBitmapImageSource>(item.ImageSource);
+            Assert.NotNull(skSource.Bitmap);
+            skSource.Bitmap!.Dispose();
+        });
+    }
+
+    [Fact]
+    public async Task CreateCommand_DisposesPreviousResultBitmaps()
+    {
+        // Arrange
+        var (viewModel, _, _, _, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true);
+        var previousBitmap = new SKBitmap(16, 16);
+        var previousItem = new Mock<IResultItemViewModel>();
+        previousItem.SetupAllProperties();
+        previousItem.Object.ImageSource = new SKBitmapImageSource { Bitmap = previousBitmap };
+        viewModel.Results.Add(previousItem.Object);
+
+        // Act
+        await viewModel.CreateCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(IntPtr.Zero, previousBitmap.Handle);
+        Assert.Null(previousItem.Object.ImageSource);
+    }
+
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,
@@ -669,20 +846,31 @@ public class MainPageViewModelTests
         var deviceDisplay = new Mock<IDeviceDisplay>();
         deviceDisplay.SetupProperty(d => d.KeepScreenOn);
 
+        var loadingCoordinator = new Mock<ILoadingCoordinator>();
+        var toastService = toastServiceOverride ?? new Mock<IToastService>().Object;
+        var workflowCoordinator = new GenerationWorkflowCoordinator(
+            imageGenerationCoordinator.Object,
+            connectionSettingsService.Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            imageService.Object,
+            loadingCoordinator.Object,
+            new Mock<IPermissionsService>().Object,
+            new InMemoryPreferences(),
+            toastService,
+            popupService.Object);
+
         var viewModel = new MainPageViewModel(
             new Mock<IFileService>().Object,
-            imageGenerationCoordinator.Object,
+            workflowCoordinator,
             generationTaskCoordinator.Object,
             serviceProvider.Object,
             imageService.Object,
             popupService.Object,
-            new Mock<ICheckpointSettingsService>().Object,
             new Mock<IAnimationService>().Object,
-            toastServiceOverride ?? new Mock<IToastService>().Object,
+            toastService,
             new Mock<IHapticsService>().Object,
             navigationServiceOverride ?? new Mock<INavigationService>().Object,
-            new Mock<ILoadingCoordinator>().Object,
-            connectionSettingsService.Object,
+            loadingCoordinator.Object,
             deviceDisplay.Object);
 
         return (viewModel, popupService, imageGenerationCoordinator, generationTaskCoordinator, imageService);

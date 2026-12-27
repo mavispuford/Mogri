@@ -68,8 +68,6 @@ public static class MauiProgram
             .RegisterViews()
             .RegisterPopups();
 
-        builder.Services.AddSingleton(DeviceDisplay.Current);
-
 #if DEBUG
         builder.UseMemoryToolkit();
         builder.Logging.AddDebug();

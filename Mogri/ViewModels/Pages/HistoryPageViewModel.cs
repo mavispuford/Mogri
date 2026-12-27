@@ -83,10 +83,13 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
     private readonly object _searchDebounceLock = new();
     private CancellationTokenSource? _searchDebounceCts;
+    private readonly object _thumbnailLoadCtsLock = new();
+    private CancellationTokenSource? _thumbnailLoadCts;
 
     partial void OnSearchTextChanged(string? value)
     {
         var searchVersion = ++_searchVersion;
+        cancelThumbnailLoads();
         clearSelection();
 
         var cts = new CancellationTokenSource();
@@ -130,10 +133,11 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
                 {
                     if (token.IsCancellationRequested || searchVersion != _searchVersion) return;
 
+                    var loadToken = resetThumbnailLoadCts();
                     itemIndex = 0;
                     HistoryItems.Clear();
                     _loadedEntities.Clear();
-                    await LoadItemsCoreAsync(initialLoadTakeCount);
+                    await LoadItemsCoreAsync(initialLoadTakeCount, loadToken);
                 }
                 finally
                 {
@@ -189,6 +193,56 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         }
     }
 
+    private void cancelThumbnailLoads()
+    {
+        CancellationTokenSource? cts;
+        lock (_thumbnailLoadCtsLock)
+        {
+            cts = _thumbnailLoadCts;
+            _thumbnailLoadCts = null;
+        }
+
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
+    private CancellationToken resetThumbnailLoadCts()
+    {
+        var nextCts = new CancellationTokenSource();
+        CancellationTokenSource? previousCts;
+        lock (_thumbnailLoadCtsLock)
+        {
+            previousCts = _thumbnailLoadCts;
+            _thumbnailLoadCts = nextCts;
+        }
+
+        if (previousCts != null)
+        {
+            previousCts.Cancel();
+            previousCts.Dispose();
+        }
+
+        return nextCts.Token;
+    }
+
+    private CancellationToken getOrCreateThumbnailLoadToken()
+    {
+        lock (_thumbnailLoadCtsLock)
+        {
+            if (_thumbnailLoadCts == null || _thumbnailLoadCts.IsCancellationRequested)
+            {
+                var previousCts = _thumbnailLoadCts;
+                _thumbnailLoadCts = new CancellationTokenSource();
+                previousCts?.Dispose();
+            }
+
+            return _thumbnailLoadCts.Token;
+        }
+    }
+
     public ICommand? HideBottomPanelCommand { get; set; }
 
     public ICommand? ShowBottomPanelCommand { get; set; }
@@ -219,6 +273,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         await base.OnNavigatedToAsync();
 
         _navigationVersion++;
+        var navigationVersion = _navigationVersion;
         var shouldReload = _reloadOnNextNavigation || IsVaultMode;
         _reloadOnNextNavigation = false;
         IsVaultMode = false;
@@ -226,6 +281,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         _refreshRequested = false;
         _lastPullDownTimestamp = DateTime.MinValue;
         cancelSearchDebounce();
+        cancelThumbnailLoads();
         _isInitialized = false;
 
         _ = Task.Run(async () =>
@@ -236,8 +292,14 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
                 await _mainThreadService.InvokeOnMainThreadAsync(async () =>
                 {
+                    if (navigationVersion != _navigationVersion)
+                    {
+                        return;
+                    }
+
                     if (shouldReload || hasChanges || HistoryItems.Count == 0 || !string.IsNullOrWhiteSpace(SearchText))
                     {
+                        resetThumbnailLoadCts();
                         resetSelectionMode();
                         itemIndex = 0;
                         HistoryItems.Clear();
@@ -247,7 +309,17 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
                     }
                     else
                     {
+                        resetThumbnailLoadCts();
+                        var token = _thumbnailLoadCts?.Token ?? CancellationToken.None;
                         _isInitialized = true;
+
+                        foreach (var item in HistoryItems)
+                        {
+                            if (item.ThumbnailImageSource == null && _loadedEntities.TryGetValue(item, out var entity))
+                            {
+                                _ = InitializeHistoryItemAsync(item, entity, token);
+                            }
+                        }
                     }
                 });
             }
@@ -259,7 +331,10 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
             {
                 await _mainThreadService.InvokeOnMainThreadAsync(() =>
                 {
-                    IsLoading = false;
+                    if (navigationVersion == _navigationVersion)
+                    {
+                        IsLoading = false;
+                    }
                 });
             }
         });
@@ -275,6 +350,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         _refreshRequested = false;
         _lastPullDownTimestamp = DateTime.MinValue;
         cancelSearchDebounce();
+        cancelThumbnailLoads();
 
         await base.OnNavigatedFromAsync();
     }
@@ -364,6 +440,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         await _semaphore.WaitAsync();
         try
         {
+            var loadToken = resetThumbnailLoadCts();
             itemIndex = 0;
             HistoryItems.Clear();
             _loadedEntities.Clear();
@@ -371,7 +448,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
             if (_isInitialized)
             {
-                await LoadItemsCoreAsync(initialLoadTakeCount);
+                await LoadItemsCoreAsync(initialLoadTakeCount, loadToken);
             }
         }
         finally
@@ -398,6 +475,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         await _semaphore.WaitAsync();
         try
         {
+            cancelThumbnailLoads();
             itemIndex = 0;
             HistoryItems.Clear();
             _loadedEntities.Clear();
@@ -478,7 +556,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
 
         try
         {
-            await LoadItemsCoreAsync(takeCount);
+            await LoadItemsCoreAsync(takeCount, getOrCreateThumbnailLoadToken());
         }
         finally
         {
@@ -486,17 +564,59 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         }
     }
 
-    private async Task LoadItemsCoreAsync(int takeCount)
+    private async Task LoadItemsCoreAsync(int takeCount, CancellationToken cancellationToken)
     {
         var results = (await _historyService.SearchAsync(SearchText ?? string.Empty, itemIndex, takeCount, isHidden: IsVaultMode) ?? []).ToList();
-        var newItems = new List<(IHistoryItemViewModel ViewModel, HistoryEntity Entity)>();
+        if (cancellationToken.IsCancellationRequested || results.Count == 0)
+        {
+            return;
+        }
 
-        foreach (var entity in results)
+        List<(HistoryEntity Entity, string? CachedThumbnailPath)> resolvedEntities;
+        try
+        {
+            resolvedEntities = await Task.Run(async () =>
+            {
+                var list = new List<(HistoryEntity Entity, string? CachedThumbnailPath)>(results.Count);
+                foreach (var entity in results)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var cachedPath = await resolveCachedThumbnailPathAsync(entity);
+                    list.Add((entity, cachedPath));
+                }
+
+                return list;
+            }, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var newItems = new List<(IHistoryItemViewModel ViewModel, HistoryEntity Entity, bool HasCachedThumbnail)>(resolvedEntities.Count);
+
+        foreach (var (entity, cachedPath) in resolvedEntities)
         {
             var historyItem = _serviceProvider.GetService<IHistoryItemViewModel>();
             if (historyItem != null)
             {
-                newItems.Add((historyItem, entity));
+                var hasCachedThumbnail = !string.IsNullOrEmpty(cachedPath);
+                if (hasCachedThumbnail)
+                {
+                    historyItem.InitWithCachedThumbnail(entity, cachedPath!);
+                }
+                else
+                {
+                    historyItem.Entity = entity;
+                    historyItem.FileName = entity.ImageFileName;
+                }
+
+                newItems.Add((historyItem, entity, hasCachedThumbnail));
             }
         }
 
@@ -521,19 +641,63 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
                 addVisibleSelectedItem(item.ViewModel);
             }
 
-            _ = InitializeHistoryItemAsync(item.ViewModel, item.Entity);
+            if (!item.HasCachedThumbnail)
+            {
+                _ = InitializeHistoryItemAsync(item.ViewModel, item.Entity, cancellationToken);
+            }
         }
 
         itemIndex += results.Count;
     }
 
-    private async Task InitializeHistoryItemAsync(IHistoryItemViewModel historyItem, HistoryEntity entity)
+    private async Task<string?> resolveCachedThumbnailPathAsync(HistoryEntity entity)
     {
-        await _thumbnailLoadSemaphore.WaitAsync();
+        var jpegName = HistoryThumbnailHelper.GetJpegThumbnailFileName(entity.ImageFileName);
+        if (!string.IsNullOrEmpty(jpegName))
+        {
+            var jpegPath = await _fileService.TryGetExistingInternalFilePathAsync(jpegName);
+            if (!string.IsNullOrEmpty(jpegPath))
+            {
+                return jpegPath;
+            }
+        }
 
+        var legacyPngName = HistoryThumbnailHelper.GetLegacyPngThumbnailFileName(entity.ImageFileName);
+        if (!string.IsNullOrEmpty(legacyPngName))
+        {
+            var legacyPngPath = await _fileService.TryGetExistingInternalFilePathAsync(legacyPngName);
+            if (!string.IsNullOrEmpty(legacyPngPath))
+            {
+                return legacyPngPath;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(entity.ThumbnailFileName))
+        {
+            var entityThumbName = Path.GetFileName(entity.ThumbnailFileName);
+            if (!string.Equals(entityThumbName, jpegName, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(entityThumbName, legacyPngName, StringComparison.OrdinalIgnoreCase))
+            {
+                return await _fileService.TryGetExistingInternalFilePathAsync(entityThumbName);
+            }
+        }
+
+        return null;
+    }
+
+    private async Task InitializeHistoryItemAsync(IHistoryItemViewModel historyItem, HistoryEntity entity, CancellationToken cancellationToken)
+    {
+        var lockAcquired = false;
         try
         {
-            await Task.Run(() => historyItem.InitWith(entity, _fileService, _imageService));
+            await _thumbnailLoadSemaphore.WaitAsync(cancellationToken);
+            lockAcquired = true;
+
+            await Task.Run(() => historyItem.InitWith(entity, _fileService, _imageService, cancellationToken), cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when search, Vault toggle, or navigation supersedes in-flight thumbnail work.
         }
         catch (Exception ex)
         {
@@ -541,7 +705,10 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         }
         finally
         {
-            _thumbnailLoadSemaphore.Release();
+            if (lockAcquired)
+            {
+                _thumbnailLoadSemaphore.Release();
+            }
         }
     }
 
@@ -574,7 +741,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         try
         {
             itemIndex = Math.Max(0, itemIndex - removedCount);
-            await LoadItemsCoreAsync(removedCount);
+            await LoadItemsCoreAsync(removedCount, getOrCreateThumbnailLoadToken());
         }
         finally
         {
@@ -620,7 +787,7 @@ public partial class HistoryPageViewModel : PageViewModel, IHistoryPageViewModel
         try
         {
             itemIndex = Math.Max(0, itemIndex - removedCount);
-            await LoadItemsCoreAsync(removedCount);
+            await LoadItemsCoreAsync(removedCount, getOrCreateThumbnailLoadToken());
         }
         finally
         {

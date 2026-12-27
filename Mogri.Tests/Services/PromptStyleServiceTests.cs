@@ -1,4 +1,5 @@
 using LiteDB;
+using Mogri.Helpers;
 using Mogri.Models;
 using Mogri.Services;
 using Xunit;
@@ -81,6 +82,72 @@ public class PromptStyleServiceTests
 
         // Assert
         Assert.Null(exception);
+    }
+
+    [Fact]
+    public void LiteDbMapperFactory_CreatePromptStyleMapper_RoundTripsAllFieldsAndGeneratesObjectId()
+    {
+        // Arrange
+        var mapper = LiteDbMapperFactory.CreatePromptStyleMapper();
+        var entity = new PromptStyleEntity
+        {
+            Name = "Noir",
+            Prompt = "high contrast black and white",
+            NegativePrompt = "color, saturated"
+        };
+        using var stream = new MemoryStream();
+
+        // Act
+        PromptStyleEntity? loaded;
+        using (var db = new LiteDatabase(stream, mapper))
+        {
+            var collection = db.GetCollection<PromptStyleEntity>("promptstyles");
+            collection.Insert(entity);
+            loaded = collection.FindById(entity.Id);
+        }
+
+        // Assert
+        Assert.NotNull(entity.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(entity.Id, loaded!.Id);
+        Assert.Equal("Noir", loaded.Name);
+        Assert.Equal("high contrast black and white", loaded.Prompt);
+        Assert.Equal("color, saturated", loaded.NegativePrompt);
+    }
+
+    [Fact]
+    public void CreatePromptStyleMapper_ReadsDatabaseWrittenByDefaultBsonMapper()
+    {
+        // Arrange
+        var original = new PromptStyleEntity
+        {
+            Name = "Cinematic",
+            Prompt = "dramatic lighting",
+            NegativePrompt = "flat"
+        };
+        using var stream = new MemoryStream();
+        using (var legacyDb = new LiteDatabase(stream))
+        {
+            var legacyCollection = legacyDb.GetCollection<PromptStyleEntity>("promptstyles");
+            legacyCollection.Insert(original);
+        }
+
+        stream.Position = 0;
+
+        // Act
+        PromptStyleEntity? loaded;
+        using (var explicitDb = new LiteDatabase(stream, LiteDbMapperFactory.CreatePromptStyleMapper()))
+        {
+            var explicitCollection = explicitDb.GetCollection<PromptStyleEntity>("promptstyles");
+            loaded = explicitCollection.FindById(original.Id);
+        }
+
+        // Assert
+        Assert.NotNull(loaded);
+        Assert.Equal(original.Id, loaded!.Id);
+        Assert.Equal("Cinematic", loaded.Name);
+        Assert.Equal("dramatic lighting", loaded.Prompt);
+        Assert.Equal("flat", loaded.NegativePrompt);
     }
 
     private static Task[] BuildConcurrentOperations(PromptStyleService service, PromptStyleEntity customStyle)

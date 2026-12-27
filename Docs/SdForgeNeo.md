@@ -76,7 +76,11 @@ Refreshing SD Forge Neo resources queries the following endpoints:
 
 Some resource endpoints are optional for compatibility with Forge installations that do not expose them. If a picker is empty, refresh resources and confirm that the server version or extension set provides the corresponding endpoint.
 
-When saving settings, Mogri can update Forge's active checkpoint, VAE selection, additional modules, and the UNet storage setting used by some newer model families. The server remains the source of truth for the final resource names.
+When saving settings, Mogri can update Forge's active checkpoint, VAE selection, additional modules, and the UNet storage setting used by some newer model families, then refreshes only Forge's options state rather than reloading all resource lists. The server remains the source of truth for the final resource names.
+
+### Model Type Detection
+
+Mogri determines each checkpoint's model family using Forge's configured checkpoint options (`forge_checkpoint_sd`, `forge_checkpoint_xl`, `forge_checkpoint_zit`, `forge_checkpoint_flux`, `forge_checkpoint_krea`), optional background/on-demand metadata lookups against `/sd_extra_networks/metadata?page=checkpoints&item=...`, and identity/relative-path heuristics. Resolved results are cached per server URL in `model_metadata_cache.json`. Manual overrides set in **Generation Settings → Advanced → Model Type** are persisted per checkpoint and take precedence over auto-detection. **Generation Settings** displays the active model type badge next to the Model picker and shows an unverified-model hint when a model's type cannot be detected automatically (or does not match the current selection) without a manual override.
 
 ## Hires Fix and Upscaling
 

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LiteDB;
 using Microsoft.Maui.Storage;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Models;
 
@@ -30,7 +31,7 @@ public class PromptStyleService : IPromptStyleService, IDisposable
 
     private LiteDatabase getDatabaseLocked()
     {
-        return _database ??= new LiteDatabase(_dbPath);
+        return _database ??= new LiteDatabase(_dbPath, LiteDbMapperFactory.CreatePromptStyleMapper());
     }
 
     private ILiteCollection<PromptStyleEntity> getCollectionLocked(LiteDatabase db)
