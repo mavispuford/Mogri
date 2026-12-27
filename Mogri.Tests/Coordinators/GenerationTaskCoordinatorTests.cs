@@ -229,15 +229,7 @@ public class GenerationTaskCoordinatorTests
         Assert.False(result!.Success);
         Assert.Equal("Request Timed Out", result.ErrorTitle);
         Assert.NotEqual("Generation cancelled.", result.ErrorMessage);
-    }
-
-    private static async IAsyncEnumerable<ApiResponse> ThrowTimeoutAsync()
-    {
-        await Task.Yield();
-        throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
-#pragma warning disable CS0162
-        yield break;
-#pragma warning restore CS0162
+        Assert.Empty(savedFiles);
     }
 
     [Theory]
@@ -267,13 +259,26 @@ public class GenerationTaskCoordinatorTests
     [Fact]
     public void ResolveImageSeed_WhenIncrementWouldOverflowLongMaxValue_ReturnsBaseSeedWithoutOverflow()
     {
-        // Arrange & Act
-        var fromReturnedSeed = GenerationTaskResultHelper.ResolveImageSeed([long.MaxValue], 0, responseImageIndex: 2, overallImageIndex: 2);
-        var fromRequestSeed = GenerationTaskResultHelper.ResolveImageSeed(null, long.MaxValue, responseImageIndex: 1, overallImageIndex: 1);
+        // Arrange
+        var fromReturnedSeed = 0L;
+        var fromRequestSeed = 0L;
+
+        // Act
+        fromReturnedSeed = GenerationTaskResultHelper.ResolveImageSeed([long.MaxValue], 0, responseImageIndex: 2, overallImageIndex: 2);
+        fromRequestSeed = GenerationTaskResultHelper.ResolveImageSeed(null, long.MaxValue, responseImageIndex: 1, overallImageIndex: 1);
 
         // Assert
         Assert.Equal(long.MaxValue, fromReturnedSeed);
         Assert.Equal(long.MaxValue, fromRequestSeed);
+    }
+
+    private static async IAsyncEnumerable<ApiResponse> ThrowTimeoutAsync()
+    {
+        await Task.Yield();
+        throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
     }
 
     private static IGenerationTaskCoordinator CreateCoordinator(

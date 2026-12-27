@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using Microsoft.Extensions.DependencyInjection;
 using Mogri.Enums;
 using Mogri.Helpers;
 using Mogri.Interfaces.Coordinators;
@@ -24,6 +25,11 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     private readonly IServiceProvider _serviceProvider;
 
     private List<ILoraViewModel> _allLoras = [];
+    private List<ILoraCatalogItemViewModel> _cachedBaseCatalog = [];
+    private bool _cachedSupportsMetadata;
+    private bool _cachedShowAllLoras;
+    private bool _isBaseCatalogDirty = true;
+    private CancellationTokenSource? _refreshCts;
     private PromptSettings? _settings;
     private bool _hasLoadedLoras;
 
@@ -74,6 +80,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
 
     partial void OnShowAllLorasChanged(bool value)
     {
+        _isBaseCatalogDirty = true;
         updateAvailableLoras();
     }
 
@@ -119,15 +126,20 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         await base.OnNavigatedToAsync();
 
         WeakReferenceMessenger.Default.Unregister<LoraMetadataUpdatedMessage>(this);
-        WeakReferenceMessenger.Default.Register<LoraMetadataUpdatedMessage>(this);
 
         try
         {
             var capabilities = _stableDiffusionService.Capabilities ?? BackendCapabilities.None;
             IsShowAllLorasVisible = capabilities.SupportsLoraMetadata;
 
-            _allLoras = await _stableDiffusionService.GetLorasAsync();
-            _hasLoadedLoras = true;
+            var fetchedLoras = await _stableDiffusionService.GetLorasAsync();
+            if (fetchedLoras == null)
+            {
+                throw new InvalidOperationException("Failed to load LoRAs.");
+            }
+
+            _allLoras = fetchedLoras;
+            _isBaseCatalogDirty = true;
 
             var selectedItems = new List<ISelectedLoraItemViewModel>();
             if (_settings?.Loras?.Any() == true)
@@ -136,24 +148,28 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
                 var availableByName = _allLoras
                     .GroupBy(available => available.Name, StringComparer.Ordinal)
                     .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                var seenNames = new HashSet<string>(StringComparer.Ordinal);
 
                 foreach (var savedLora in _settings.Loras)
                 {
-                    if (!availableByName.TryGetValue(savedLora.Name, out var lora))
+                    if (!seenNames.Add(savedLora.Name) ||
+                        !availableByName.TryGetValue(savedLora.Name, out var lora))
                     {
                         continue;
                     }
 
-                    lora.Strength = savedLora.Strength;
-                    selectedItems.Add(createSelectedLoraItem(lora));
+                    selectedItems.Add(createSelectedLoraItem(cloneLora(lora, savedLora.Strength)));
                 }
             }
 
             SelectedLoras = new ObservableCollection<ISelectedLoraItemViewModel>(selectedItems);
             IsBrowseTabSelected = SelectedLoras.Count == 0;
+            _hasLoadedLoras = true;
 
             updateSelectedState();
             updateAvailableLoras();
+
+            WeakReferenceMessenger.Default.Register<LoraMetadataUpdatedMessage>(this);
         }
         catch (Exception ex)
         {
@@ -164,37 +180,89 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
     public override async Task OnNavigatedFromAsync()
     {
         WeakReferenceMessenger.Default.Unregister<LoraMetadataUpdatedMessage>(this);
+        cancelAndDisposeRefreshCts();
         await base.OnNavigatedFromAsync();
     }
 
     public void Receive(LoraMetadataUpdatedMessage message)
     {
+        if (!_hasLoadedLoras)
+        {
+            return;
+        }
+
         _ = refreshAvailableLorasAsync();
     }
 
     private async Task refreshAvailableLorasAsync()
     {
+        cancelAndDisposeRefreshCts();
+        var cts = new CancellationTokenSource();
+        _refreshCts = cts;
+        var token = cts.Token;
+
         try
         {
-            var latestLoras = await _stableDiffusionService.GetLorasAsync();
+            var latestLoras = await _stableDiffusionService.GetLorasAsync(token);
+            if (latestLoras == null || token.IsCancellationRequested)
+            {
+                return;
+            }
+
             await _mainThreadService.InvokeOnMainThreadAsync(() =>
             {
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 _allLoras = latestLoras;
+                var latestByName = latestLoras
+                    .GroupBy(lora => lora.Name, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                foreach (var selectedItem in SelectedLoras)
+                {
+                    if (latestByName.TryGetValue(selectedItem.Name, out var updated))
+                    {
+                        selectedItem.Lora.BaseModel = updated.BaseModel;
+                    }
+                }
+
+                _isBaseCatalogDirty = true;
                 updateAvailableLoras();
             });
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another metadata update or navigation away.
         }
         catch
         {
             // Keep the current catalog list if a background refresh fails.
         }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _refreshCts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
+        }
     }
 
-    private void updateAvailableLoras()
+    private void cancelAndDisposeRefreshCts()
     {
-        var supportsMetadata = IsShowAllLorasVisible;
-        var hasSearch = !string.IsNullOrWhiteSpace(SearchText);
-        HasSearchText = hasSearch;
+        var cts = Interlocked.Exchange(ref _refreshCts, null);
+        if (cts == null)
+        {
+            return;
+        }
 
+        cts.Cancel();
+        cts.Dispose();
+    }
+
+    private void rebuildBaseCatalog(bool supportsMetadata, IReadOnlySet<string> selectedNames)
+    {
         IEnumerable<ILoraViewModel> baseFiltered;
         if (!supportsMetadata || ShowAllLoras || _settings == null)
         {
@@ -209,35 +277,67 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
                 .OrderBy(l => l.BaseModel == LoraBaseModel.Unknown ? 1 : 0);
         }
 
-        var baseList = baseFiltered.ToList();
-        var filteredList = hasSearch
-            ? baseList
-                .Where(l => SearchableOptionHelper.MatchesQuery(SearchText, l.Alias, l.Name))
-                .ToList()
-            : baseList;
-
-        var selectedNames = SelectedLoras
-            .Select(item => item.Name)
-            .ToHashSet(StringComparer.Ordinal);
-
-        AvailableLoras = filteredList
+        _cachedBaseCatalog = baseFiltered
             .Select(lora => createCatalogLoraItem(
                 lora,
                 supportsLoraMetadata: supportsMetadata,
                 showAllLoras: ShowAllLoras,
                 isSelected: selectedNames.Contains(lora.Name)))
             .ToList();
+        _cachedSupportsMetadata = supportsMetadata;
+        _cachedShowAllLoras = ShowAllLoras;
+        _isBaseCatalogDirty = false;
+    }
 
-        BrowseTabLabel = $"Browse ({baseList.Count})";
+    private void updateAvailableLoras()
+    {
+        var supportsMetadata = IsShowAllLorasVisible;
+        var hasSearch = !string.IsNullOrWhiteSpace(SearchText);
+        HasSearchText = hasSearch;
+
+        var selectedNames = SelectedLoras
+            .Select(item => item.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (_isBaseCatalogDirty ||
+            _cachedSupportsMetadata != supportsMetadata ||
+            _cachedShowAllLoras != ShowAllLoras)
+        {
+            rebuildBaseCatalog(supportsMetadata, selectedNames);
+        }
+        else
+        {
+            foreach (var catalogItem in _cachedBaseCatalog)
+            {
+                catalogItem.IsSelected = selectedNames.Contains(catalogItem.Name);
+            }
+        }
+
+        var tokens = hasSearch ? SearchableOptionHelper.SplitQueryTokens(SearchText) : Array.Empty<string>();
+        var filteredList = tokens.Length > 0
+            ? _cachedBaseCatalog
+                .Where(item => SearchableOptionHelper.MatchesTokens(
+                    tokens,
+                    item.Alias,
+                    item.Name,
+                    item.Title,
+                    item.FolderSubtitle))
+                .ToList()
+            : _cachedBaseCatalog.ToList();
+
+        AvailableLoras = filteredList;
+
+        var baseCount = _cachedBaseCatalog.Count;
+        BrowseTabLabel = $"Browse ({baseCount})";
 
         if (hasSearch)
         {
-            BrowseCountSummary = $"{filteredList.Count} of {baseList.Count}";
+            BrowseCountSummary = $"{filteredList.Count} of {baseCount}";
             EmptyBrowseMessage = "No matching LoRAs found.";
         }
         else
         {
-            BrowseCountSummary = baseList.Count == 1 ? "1 LoRA" : $"{baseList.Count} LoRAs";
+            BrowseCountSummary = baseCount == 1 ? "1 LoRA" : $"{baseCount} LoRAs";
             EmptyBrowseMessage = supportsMetadata && !ShowAllLoras && _allLoras.Count > 0
                 ? "No compatible LoRAs found for this model type."
                 : "No LoRAs available.";
@@ -246,7 +346,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         CanOfferShowAllInEmptyState = supportsMetadata &&
             !ShowAllLoras &&
             filteredList.Count == 0 &&
-            _allLoras.Count > baseList.Count;
+            _allLoras.Count > baseCount;
     }
 
     private void updateSelectedState()
@@ -313,7 +413,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         }
         else
         {
-            SelectedLoras.Add(createSelectedLoraItem(item.Lora));
+            SelectedLoras.Add(createSelectedLoraItem(cloneLora(item.Lora, 1.0)));
             item.IsSelected = true;
         }
 
@@ -376,10 +476,20 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         ShowAllLoras = true;
     }
 
+    private static ILoraViewModel cloneLora(ILoraViewModel source, double strength)
+    {
+        return new LoraViewModel
+        {
+            Name = source.Name,
+            Alias = source.Alias,
+            BaseModel = source.BaseModel,
+            Strength = strength
+        };
+    }
+
     private ISelectedLoraItemViewModel createSelectedLoraItem(ILoraViewModel lora)
     {
-        var item = _serviceProvider.GetService(typeof(ISelectedLoraItemViewModel)) as ISelectedLoraItemViewModel
-            ?? new SelectedLoraItemViewModel();
+        var item = _serviceProvider.GetRequiredService<ISelectedLoraItemViewModel>();
         item.InitWith(lora);
         return item;
     }
@@ -390,8 +500,7 @@ public partial class LoraSelectionPageViewModel : PageViewModel, ILoraSelectionP
         bool showAllLoras,
         bool isSelected)
     {
-        var item = _serviceProvider.GetService(typeof(ILoraCatalogItemViewModel)) as ILoraCatalogItemViewModel
-            ?? new LoraCatalogItemViewModel();
+        var item = _serviceProvider.GetRequiredService<ILoraCatalogItemViewModel>();
         item.InitWith(lora, supportsLoraMetadata, showAllLoras, isSelected);
         return item;
     }

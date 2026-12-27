@@ -28,6 +28,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
     private CancellationTokenSource? _maskCancellationTokenSource;
 
     private bool _isSyncingStrength;
+    private bool _isNavigatedAway;
 
     [ObservableProperty]
     public partial bool FitImageClientSide { get; set; } = true;
@@ -538,55 +539,69 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
             if (forInitImage)
             {
-                _settings.InitImage = formattedImageString;
-                updateImagePresenceState();
-
                 memoryStream.Seek(0, SeekOrigin.Begin);
                 var bitmap = _imageService.GetSkBitmapFromStream(memoryStream);
-
-                if (bitmap != null)
+                if (bitmap == null)
                 {
-                    var ownershipTransferred = false;
-                    try
+                    await _popupService.DisplayAlertAsync("Error", "Could not decode the selected image.", "OK");
+                    return;
+                }
+
+                if (_isNavigatedAway)
+                {
+                    bitmap.Dispose();
+                    return;
+                }
+
+                var ownershipTransferred = false;
+                try
+                {
+                    _settings.InitImage = formattedImageString;
+                    _settings.InitImageThumbnail = _imageService.GetThumbnailString(bitmap, contentType);
+
+                    // Attempt to match the aspect ratio of the image within the resolution constraints
+                    var constrainedDimensions = MathHelper.GetAspectCorrectConstrainedDimensions(bitmap.Width, bitmap.Height, 0, 0, MathHelper.DimensionConstraint.ClosestMatch);
+
+                    _settings.Width = constrainedDimensions.Width;
+                    _settings.Height = constrainedDimensions.Height;
+
+                    replaceInitImageSource(new SKBitmapImageSource
                     {
-                        _settings.InitImageThumbnail = _imageService.GetThumbnailString(bitmap, contentType);
-
-                        // Attempt to match the aspect ratio of the image within the resolution constraints
-                        var constrainedDimensions = MathHelper.GetAspectCorrectConstrainedDimensions(bitmap.Width, bitmap.Height, 0, 0, MathHelper.DimensionConstraint.ClosestMatch);
-
-                        _settings.Width = constrainedDimensions.Width;
-                        _settings.Height = constrainedDimensions.Height;
-
-                        replaceInitImageSource(new SKBitmapImageSource
-                        {
-                            Bitmap = bitmap
-                        });
-                        ownershipTransferred = true;
-                    }
-                    finally
+                        Bitmap = bitmap
+                    });
+                    ownershipTransferred = true;
+                    updateImagePresenceState();
+                }
+                finally
+                {
+                    if (!ownershipTransferred)
                     {
-                        if (!ownershipTransferred)
-                        {
-                            bitmap.Dispose();
-                        }
+                        bitmap.Dispose();
                     }
                 }
             }
             else
             {
-                _settings.Mask = formattedImageString;
-                updateImagePresenceState();
-
                 memoryStream.Seek(0, SeekOrigin.Begin);
                 var maskBitmap = _imageService.GetSkBitmapFromStream(memoryStream);
-
-                if (maskBitmap != null)
+                if (maskBitmap == null)
                 {
-                    replaceMaskImageSource(new SKBitmapImageSource
-                    {
-                        Bitmap = maskBitmap
-                    });
+                    await _popupService.DisplayAlertAsync("Error", "Could not decode the selected image.", "OK");
+                    return;
                 }
+
+                if (_isNavigatedAway)
+                {
+                    maskBitmap.Dispose();
+                    return;
+                }
+
+                _settings.Mask = formattedImageString;
+                replaceMaskImageSource(new SKBitmapImageSource
+                {
+                    Bitmap = maskBitmap
+                });
+                updateImagePresenceState();
             }
         }
         catch (Exception ex)
@@ -608,6 +623,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
     public override async Task OnNavigatedToAsync()
     {
+        _isNavigatedAway = false;
         await base.OnNavigatedToAsync();
 
         await mapSettingsToPropertiesAsync();
@@ -615,6 +631,7 @@ public partial class ImageToImageSettingsPageViewModel : PageViewModel, IImageTo
 
     public override async Task OnNavigatedFromAsync()
     {
+        _isNavigatedAway = true;
         cancelInitImageLoading();
         cancelMaskImageLoading();
         IsLoadingInitImage = false;

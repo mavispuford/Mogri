@@ -284,7 +284,6 @@ public class CanvasPageViewModelTests
         using var ctx = CreateViewModel();
         ctx.ViewModel.BoundingBox = new SKRect(10, 20, 110, 120);
         ctx.ViewModel.BoundingBoxScale = 2.0;
-        var stitched = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         ctx.WorkflowCoordinator
             .Setup(w => w.CreateCropNavigationAsync(It.IsAny<CanvasCropWorkflowRequest>()))
@@ -300,13 +299,20 @@ public class CanvasPageViewModelTests
         ctx.HistoryService
             .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
             .ReturnsAsync("stitch-snap");
+        var stitchedBitmap = CreateBitmap(SKColors.Green);
+        var sourceBitmapReplaced = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.ViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(CanvasPageViewModel.SourceBitmap) &&
+                ReferenceEquals(ctx.ViewModel.SourceBitmap, stitchedBitmap))
+            {
+                sourceBitmapReplaced.TrySetResult(true);
+            }
+        };
+
         ctx.CanvasBitmapService
             .Setup(s => s.StitchBitmapIntoSource(It.IsAny<SKBitmap>(), It.IsAny<SKBitmap>(), new SKRect(10, 20, 110, 120), 2.0, It.IsAny<double>()))
-            .Returns(() =>
-            {
-                stitched.TrySetResult(true);
-                return CreateBitmap(SKColors.Green);
-            });
+            .Returns(stitchedBitmap);
 
         await ctx.ViewModel.BeginCropImageRectCommand.ExecuteAsync(null);
         // Switch away from BoundingBox tool before returning!
@@ -318,9 +324,10 @@ public class CanvasPageViewModelTests
             { NavigationParams.CanvasImageString, "data:image/png;base64," + Convert.ToBase64String(pngBytes) },
             { NavigationParams.IsBoundingBoxSnip, true }
         });
-        await stitched.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await sourceBitmapReplaced.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         // Assert
+        Assert.Same(stitchedBitmap, ctx.ViewModel.SourceBitmap);
         ctx.CanvasBitmapService.Verify(
             s => s.StitchBitmapIntoSource(It.IsAny<SKBitmap>(), It.IsAny<SKBitmap>(), new SKRect(10, 20, 110, 120), 2.0, It.IsAny<double>()),
             Times.Once);
@@ -455,8 +462,154 @@ public class CanvasPageViewModelTests
         // Assert
         Assert.Single(ctx.ViewModel.TextElements);
         Assert.Equal("Keep me", ctx.ViewModel.TextElements[0].Text);
+        Assert.Empty(ctx.ViewModel.CanvasActions);
         Assert.False(ctx.ViewModel.CanRedo);
-        ctx.HistoryService.Verify(h => h.DeleteSnapshotAsync("temp-redo-snap"), Times.Once);
+        ctx.HistoryService.Verify(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()), Times.Never);
+        ctx.HistoryService.Verify(h => h.DeleteSnapshotAsync("temp-redo-snap"), Times.Never);
+    }
+
+    [Fact]
+    public async Task UndoAndRedo_BitmapSnapshot_RestoresBeforeSavingNewSnapshot()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var callOrder = new List<string>();
+        ctx.ViewModel.CanvasActions.Add(new SnapshotCanvasActionViewModel
+        {
+            Order = 1,
+            SnapshotId = "orig-snap",
+            Description = "Flatten",
+            IncludesCanvasActions = false
+        });
+
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync(It.IsAny<string>()))
+            .Callback<string>(id => callOrder.Add($"restore:{id}"))
+            .ReturnsAsync((CreateBitmap(SKColors.Blue), (List<CanvasActionViewModel>?)null, (List<TextElementViewModel>?)null));
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .Callback(() => callOrder.Add("save"))
+            .ReturnsAsync("redo-snap");
+
+        // Act
+        await ctx.ViewModel.UndoCommand.ExecuteAsync(null);
+        await ctx.ViewModel.RedoCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(["restore:orig-snap", "save", "restore:redo-snap", "save"], callOrder);
+    }
+
+    [Fact]
+    public async Task ShowHistoryCommand_WhenTopSnapshotUnavailable_RemovesDeadMarker()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var deadSnapshot = new SnapshotCanvasActionViewModel
+        {
+            Order = 1,
+            SnapshotId = "missing-snap",
+            Description = "Flatten"
+        };
+        ctx.ViewModel.CanvasActions.Add(deadSnapshot);
+        Func<SnapshotCanvasActionViewModel, Task>? onSnapshotDelete = null;
+
+        ctx.PopupService
+            .Setup(p => p.ShowPopupAsync("CanvasHistoryPopup", It.IsAny<IDictionary<string, object>>()))
+            .Callback<string, IDictionary<string, object>>((_, parameters) =>
+            {
+                onSnapshotDelete = parameters["OnSnapshotDelete"] as Func<SnapshotCanvasActionViewModel, Task>;
+            })
+            .Returns(Task.CompletedTask);
+        ctx.HistoryService
+            .Setup(h => h.RestoreSnapshotAsync("missing-snap"))
+            .ReturnsAsync(((SKBitmap?)null, (List<CanvasActionViewModel>?)null, (List<TextElementViewModel>?)null));
+
+        await ctx.ViewModel.ShowHistoryCommand.ExecuteAsync(null);
+        Assert.NotNull(onSnapshotDelete);
+
+        // Act
+        await onSnapshotDelete!(deadSnapshot);
+
+        // Assert
+        Assert.Empty(ctx.ViewModel.CanvasActions);
+        ctx.ToastService.Verify(t => t.ShowAsync("That checkpoint is no longer available."), Times.Once);
+    }
+
+    [Fact]
+    public async Task BeginCropImageRectCommand_WhenStitchReturnsNull_PreservesSourceBitmap()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var originalBitmap = ctx.ViewModel.SourceBitmap;
+        ctx.ViewModel.BoundingBox = new SKRect(10, 20, 110, 120);
+        ctx.ViewModel.BoundingBoxScale = 2.0;
+
+        ctx.WorkflowCoordinator
+            .Setup(w => w.CreateCropNavigationAsync(It.IsAny<CanvasCropWorkflowRequest>()))
+            .ReturnsAsync((CanvasWorkflowNavigationResult?)null);
+
+        using var stitchSource = CreateBitmap(SKColors.Red);
+        using var stitchImage = SKImage.FromBitmap(stitchSource);
+        using var data = stitchImage.Encode(SKEncodedImageFormat.Png, 100);
+        var pngBytes = data.ToArray();
+        ctx.ImageService
+            .Setup(s => s.GetStreamFromContentTypeStringAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(pngBytes));
+        ctx.HistoryService
+            .Setup(h => h.SaveSnapshotAsync(It.IsAny<SKBitmap>(), It.IsAny<IList<CanvasActionViewModel>?>(), It.IsAny<IList<TextElementViewModel>?>()))
+            .ReturnsAsync("stitch-snap");
+
+        var stitchCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.CanvasBitmapService
+            .Setup(s => s.StitchBitmapIntoSource(It.IsAny<SKBitmap>(), It.IsAny<SKBitmap>(), It.IsAny<SKRect>(), It.IsAny<double>(), It.IsAny<double>()))
+            .Returns(() =>
+            {
+                stitchCalled.TrySetResult(true);
+                return null!;
+            });
+
+        await ctx.ViewModel.BeginCropImageRectCommand.ExecuteAsync(null);
+
+        // Act
+        ctx.ViewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.CanvasImageString, "data:image/png;base64," + Convert.ToBase64String(pngBytes) },
+            { NavigationParams.IsBoundingBoxSnip, true }
+        });
+        await stitchCalled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Task.Delay(50);
+
+        // Assert
+        Assert.Same(originalBitmap, ctx.ViewModel.SourceBitmap);
+        Assert.Empty(ctx.ViewModel.CanvasActions);
+    }
+
+    [Fact]
+    public async Task ShowColorPickerCommand_WithSelectedTextElement_UpdatesSelectedTextColorAndPushesUndoSnapshot()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        ctx.ViewModel.CurrentTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.Text);
+        var textElement = new TextElementViewModel("text-color-1", 1)
+        {
+            Text = "Hello",
+            Color = Colors.White
+        };
+        ctx.ViewModel.TextElements.Add(textElement);
+        ctx.ViewModel.SelectedTextElement = textElement;
+
+        ctx.PopupService
+            .Setup(p => p.ShowPopupForResultAsync("ColorPickerPopup", It.IsAny<IDictionary<string, object>>()))
+            .ReturnsAsync(Colors.Coral);
+
+        // Act
+        await ctx.ViewModel.ShowColorPickerCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(Colors.Coral, textElement.Color);
+        Assert.Equal(Colors.Coral, ctx.ViewModel.CurrentColor);
+        var snapshot = Assert.Single(ctx.ViewModel.CanvasActions.OfType<TextSnapshotCanvasActionViewModel>());
+        Assert.Equal(Colors.White, snapshot.TextElementsSnapshot[0].Color);
     }
 
     private sealed class TestContext(

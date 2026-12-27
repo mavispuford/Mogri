@@ -452,7 +452,9 @@ public class LoraSelectionPageViewModelTests
         try
         {
             await viewModel.OnNavigatedToAsync();
-            viewModel.SelectedLoras.Add(new SelectedLoraItemViewModel(lora));
+            var addedItem = new SelectedLoraItemViewModel();
+            addedItem.InitWith(lora);
+            viewModel.SelectedLoras.Add(addedItem);
 
             // Act
             var handled = viewModel.OnBackButtonPressed();
@@ -475,7 +477,8 @@ public class LoraSelectionPageViewModelTests
     {
         // Arrange
         var lora = CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 1.0);
-        var item = new SelectedLoraItemViewModel(lora);
+        var item = new SelectedLoraItemViewModel();
+        item.InitWith(lora);
 
         // Act
         item.SliderStrength = 1.23;
@@ -498,7 +501,8 @@ public class LoraSelectionPageViewModelTests
     {
         // Arrange
         var lora = CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 1.0);
-        var item = new SelectedLoraItemViewModel(lora);
+        var item = new SelectedLoraItemViewModel();
+        item.InitWith(lora);
 
         // Act
         item.StrengthText = text;
@@ -517,7 +521,8 @@ public class LoraSelectionPageViewModelTests
     {
         // Arrange
         var lora = CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 0.73);
-        var item = new SelectedLoraItemViewModel(lora);
+        var item = new SelectedLoraItemViewModel();
+        item.InitWith(lora);
 
         // Act (simulates iOS UISlider echoing back a 32-bit float representation)
         item.SliderStrength = 0.730000019;
@@ -533,7 +538,8 @@ public class LoraSelectionPageViewModelTests
     {
         // Arrange
         var lora = CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 0.85);
-        var item = new SelectedLoraItemViewModel(lora);
+        var item = new SelectedLoraItemViewModel();
+        item.InitWith(lora);
 
         // Act
         item.StrengthText = "not-a-number";
@@ -560,11 +566,18 @@ public class LoraSelectionPageViewModelTests
         };
         var viewModel = CreateViewModel(settings, catalog);
 
-        // Act
-        await viewModel.OnNavigatedToAsync();
+        try
+        {
+            // Act
+            await viewModel.OnNavigatedToAsync();
 
-        // Assert
-        Assert.Equal(["flux.safetensors", "sdxl.safetensors"], viewModel.SelectedLoras.Select(l => l.Name).ToArray());
+            // Assert
+            Assert.Equal(["flux.safetensors", "sdxl.safetensors"], viewModel.SelectedLoras.Select(l => l.Name).ToArray());
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
     }
 
     [Fact]
@@ -587,16 +600,147 @@ public class LoraSelectionPageViewModelTests
         coordinator.Setup(c => c.GetLorasAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("offline"));
 
         var viewModel = CreateViewModel(settings, coordinator.Object, navigationService.Object);
-        await viewModel.OnNavigatedToAsync();
+        try
+        {
+            await viewModel.OnNavigatedToAsync();
 
-        // Act
-        await viewModel.ConfirmCommand.ExecuteAsync(null);
+            // Act
+            await viewModel.ConfirmCommand.ExecuteAsync(null);
 
-        // Assert
-        Assert.NotNull(returnedParams);
-        var returnedSettings = Assert.IsType<PromptSettings>(returnedParams![NavigationParams.PromptSettings]);
-        Assert.Single(returnedSettings.Loras);
-        Assert.Equal("sdxl.safetensors", returnedSettings.Loras[0].Name);
+            // Assert
+            Assert.NotNull(returnedParams);
+            var returnedSettings = Assert.IsType<PromptSettings>(returnedParams![NavigationParams.PromptSettings]);
+            Assert.Single(returnedSettings.Loras);
+            Assert.Equal("sdxl.safetensors", returnedSettings.Loras[0].Name);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ConfirmCommand_WhenGetLorasReturnsNull_CancelsWithoutWipingSavedLoras()
+    {
+        // Arrange
+        var settings = new PromptSettings
+        {
+            ModelType = ModelType.SDXL,
+            Loras = [CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 0.9)]
+        };
+        var navigationService = new Mock<INavigationService>();
+        IDictionary<string, object>? returnedParams = null;
+        navigationService
+            .Setup(n => n.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback<IDictionary<string, object>>(p => returnedParams = p)
+            .Returns(Task.CompletedTask);
+        var coordinator = new Mock<IImageGenerationCoordinator>();
+        coordinator.SetupGet(c => c.Capabilities).Returns(BackendCapabilities.Full);
+        coordinator.Setup(c => c.GetLorasAsync(It.IsAny<CancellationToken>())).ReturnsAsync((List<ILoraViewModel>)null!);
+
+        var viewModel = CreateViewModel(settings, coordinator.Object, navigationService.Object);
+        try
+        {
+            await viewModel.OnNavigatedToAsync();
+
+            // Act
+            await viewModel.ConfirmCommand.ExecuteAsync(null);
+
+            // Assert
+            Assert.NotNull(returnedParams);
+            var returnedSettings = Assert.IsType<PromptSettings>(returnedParams![NavigationParams.PromptSettings]);
+            Assert.Single(returnedSettings.Loras);
+            Assert.Equal("sdxl.safetensors", returnedSettings.Loras[0].Name);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithDuplicateConfiguredLoras_DeduplicatesSelectedLoras()
+    {
+        // Arrange
+        var catalog = CreateFullCatalog();
+        var settings = new PromptSettings
+        {
+            ModelType = ModelType.SDXL,
+            Loras =
+            [
+                CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 0.7),
+                CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 1.3)
+            ]
+        };
+        var viewModel = CreateViewModel(settings, catalog);
+        try
+        {
+            // Act
+            await viewModel.OnNavigatedToAsync();
+
+            // Assert
+            var selected = Assert.Single(viewModel.SelectedLoras);
+            Assert.Equal("sdxl.safetensors", selected.Name);
+            Assert.Equal(0.7, selected.Strength, precision: 6);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ToggleLoraCommand_WhenRemovedAndReAdded_ResetsStrengthToDefault()
+    {
+        // Arrange
+        var catalog = CreateFullCatalog();
+        var settings = new PromptSettings
+        {
+            ModelType = ModelType.SDXL,
+            Loras = [CreateLora("sdxl.safetensors", LoraBaseModel.SDXL, 0.4)]
+        };
+        var viewModel = CreateViewModel(settings, catalog);
+        try
+        {
+            await viewModel.OnNavigatedToAsync();
+            var catalogItem = viewModel.AvailableLoras.First(l => l.Name == "sdxl.safetensors");
+
+            // Act
+            viewModel.ToggleLoraCommand.Execute(catalogItem);
+            viewModel.ToggleLoraCommand.Execute(catalogItem);
+
+            // Assert
+            var reAdded = Assert.Single(viewModel.SelectedLoras);
+            Assert.Equal(1.0, reAdded.Strength, precision: 6);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
+    }
+
+    [Fact]
+    public async Task SearchText_WithFormattedFolderSubtitle_MatchesBackslashPath()
+    {
+        // Arrange
+        var lora = CreateLora(@"SDXL\styles\neon.safetensors", LoraBaseModel.SDXL);
+        var settings = new PromptSettings { ModelType = ModelType.SDXL };
+        var viewModel = CreateViewModel(settings, [lora]);
+        try
+        {
+            await viewModel.OnNavigatedToAsync();
+
+            // Act
+            viewModel.SearchText = "SDXL / styles";
+
+            // Assert
+            var match = Assert.Single(viewModel.AvailableLoras);
+            Assert.Equal(@"SDXL\styles\neon.safetensors", match.Name);
+        }
+        finally
+        {
+            await viewModel.OnNavigatedFromAsync();
+        }
     }
 
     private static List<ILoraViewModel> CreateFullCatalog()
@@ -654,13 +798,24 @@ public class LoraSelectionPageViewModelTests
             .Returns(Task.CompletedTask);
         var loadingMock = new Mock<ILoadingCoordinator>();
 
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(ILoraViewModel)))
+            .Returns(() => new LoraViewModel());
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(ISelectedLoraItemViewModel)))
+            .Returns(() => new SelectedLoraItemViewModel());
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(ILoraCatalogItemViewModel)))
+            .Returns(() => new LoraCatalogItemViewModel());
+
         var viewModel = new LoraSelectionPageViewModel(
             imageGenerationCoordinator,
             popupMock.Object,
             mainThreadMock.Object,
             navigationService ?? Mock.Of<INavigationService>(),
             loadingMock.Object,
-            Mock.Of<IServiceProvider>());
+            serviceProvider.Object);
 
         viewModel.ApplyQueryAttributes(new Dictionary<string, object>
         {

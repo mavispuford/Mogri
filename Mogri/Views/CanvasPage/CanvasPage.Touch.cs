@@ -152,7 +152,7 @@ public partial class CanvasPage
             capturePreTouchState();
         }
 
-        if (_activePrimaryTouchId.HasValue && _activePrimaryTouchId.Value != e.Id)
+        if (!_activePrimaryTouchId.HasValue || _activePrimaryTouchId.Value != e.Id)
         {
             e.Handled = true;
             return;
@@ -272,8 +272,11 @@ public partial class CanvasPage
 
                         var bounds = new SKRect(left, top, right, bottom);
 
-                        if (bounds.Size.Width < (10 * scale) &&
-                            bounds.Size.Height < (10 * scale))
+                        var zoomScale = Math.Max(1f, (float)MaskGrid.Scale);
+                        var tapThreshold = (10f * scale) / zoomScale;
+
+                        if (bounds.Size.Width < tapThreshold &&
+                            bounds.Size.Height < tapThreshold)
                         {
                             DoSegmentationCommand?.Execute([imageLocation]);
                         }

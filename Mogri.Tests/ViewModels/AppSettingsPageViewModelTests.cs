@@ -298,6 +298,40 @@ public class AppSettingsPageViewModelTests
         Assert.False(viewModel.IsConnectionTestSuccess);
     }
 
+    [Fact]
+    public async Task ServerUrl_WhenEditedDuringInFlightConnectionTest_ResetsIsTestingConnection()
+    {
+        // Arrange
+        var store = CreateDefaultStore();
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<BackendConnectionTestResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backendMock = new Mock<IImageGenerationBackend>();
+        backendMock.SetupGet(b => b.Name).Returns(Constants.BackendNames.SdForgeNeo);
+        backendMock
+            .Setup(b => b.TestConnectionAsync(It.IsAny<BackendConnectionSettings>(), It.IsAny<CancellationToken>()))
+            .Returns<BackendConnectionSettings, CancellationToken>(async (_, token) =>
+            {
+                started.TrySetResult(true);
+                using var registration = token.Register(() => release.TrySetCanceled(token));
+                return await release.Task;
+            });
+
+        var (viewModel, _, _) = CreateViewModel(store, Constants.BackendNames.SdForgeNeo, forgeBackendOverride: backendMock.Object);
+        await viewModel.OnNavigatedToAsync();
+
+        var testTask = viewModel.TestConnectionCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(viewModel.IsTestingConnection);
+
+        // Act
+        viewModel.ServerUrl = "http://changed-during-test.local:7860";
+        await testTask;
+
+        // Assert
+        Assert.False(viewModel.IsTestingConnection);
+        Assert.False(viewModel.HasConnectionTestResult);
+    }
+
     private static Dictionary<string, BackendConnectionSettings> CreateDefaultStore()
     {
         return new Dictionary<string, BackendConnectionSettings>(StringComparer.Ordinal)

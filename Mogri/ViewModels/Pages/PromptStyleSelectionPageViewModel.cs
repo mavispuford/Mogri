@@ -19,6 +19,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
     private readonly IServiceProvider _serviceProvider;
     private List<IPromptStyleViewModel> _allPromptStyles = new();
     private PromptSettings? _settings;
+    private bool _hasInitializedSelection;
 
     [ObservableProperty]
     public partial string FilterText { get; set; } = string.Empty;
@@ -64,7 +65,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .ToHashSet(StringComparer.Ordinal);
 
-        if (selectedStyleNames.Count == 0 && _settings?.PromptStyles?.Any() == true)
+        if (!_hasInitializedSelection && _settings?.PromptStyles?.Any() == true)
         {
             selectedStyleNames = _settings.PromptStyles
                 .Select(ps => ps.Name)
@@ -74,6 +75,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
 
         var entities = await _promptStyleService.GetAllAsync();
         _allPromptStyles = entities.Select(mapEntityToPromptStyleViewModel).ToList();
+        _hasInitializedSelection = true;
 
         applyFilter(FilterText);
 
@@ -124,6 +126,7 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
             promptSettingsParam is PromptSettings promptSettings)
         {
             _settings = promptSettings;
+            _hasInitializedSelection = false;
         }
         else
         {
@@ -270,7 +273,14 @@ internal partial class PromptStyleSelectionPageViewModel : PageViewModel, IPromp
             return;
         }
 
-        await showPromptStyleEditPopup(promptStyleViewModel);
+        try
+        {
+            await showPromptStyleEditPopup(promptStyleViewModel);
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to edit prompt style. Please try again.");
+        }
     }
 
     public override bool OnBackButtonPressed()

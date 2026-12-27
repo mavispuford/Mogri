@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Mogri.Enums;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Popups;
@@ -345,7 +346,12 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
     private async Task ClearAll()
     {
         var result = await _popupService.DisplayAlertAsync("Clear all?", "This will clear all items including image undo checkpoints. Continue?", "YES", "Cancel");
-        if (result)
+        if (!result)
+        {
+            return;
+        }
+
+        try
         {
             if (_onClearAllCallback != null)
             {
@@ -364,10 +370,14 @@ public partial class CanvasHistoryPopupViewModel : PopupBaseViewModel, ICanvasHi
                 }
                 await _canvasHistoryService.ClearAllAsync();
             }
-            
+
             disposeItems();
 
             await ClosePopupAsync();
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to clear canvas items. Please try again.");
         }
     }
 

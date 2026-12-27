@@ -16,6 +16,11 @@ public static class LoraStrengthHelper
     /// </summary>
     public static double SnapToSliderStep(double value)
     {
+        if (!double.IsFinite(value))
+        {
+            return SliderMinimum;
+        }
+
         var snapped = Math.Clamp(
             Math.Round(value / SliderStep, MidpointRounding.AwayFromZero) * SliderStep,
             SliderMinimum,
@@ -29,6 +34,11 @@ public static class LoraStrengthHelper
     /// </summary>
     public static double ClampToSliderRange(double strength)
     {
+        if (!double.IsFinite(strength))
+        {
+            return SliderMinimum;
+        }
+
         return Math.Clamp(strength, SliderMinimum, SliderMaximum);
     }
 
@@ -54,13 +64,19 @@ public static class LoraStrengthHelper
         }
 
         var trimmed = text.Trim();
-        var parsed = double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
-            double.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
+        const NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+        var parsed = double.TryParse(trimmed, styles, CultureInfo.InvariantCulture, out value) ||
+            double.TryParse(trimmed, styles, CultureInfo.CurrentCulture, out value);
 
         if (!parsed || !double.IsFinite(value))
         {
             value = 0.0;
             return false;
+        }
+
+        if (Math.Abs(value) < 1e-9)
+        {
+            value = 0.0;
         }
 
         return true;

@@ -1,3 +1,4 @@
+using LiteDB;
 using Moq;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
@@ -129,6 +130,51 @@ public class PromptStyleSelectionPageViewModelTests
         var returnedSettings = Assert.IsType<PromptSettings>(returnedParams![NavigationParams.PromptSettings]);
         Assert.Same(originalSettings, returnedSettings);
         Assert.Empty(returnedSettings.PromptStyles);
+    }
+
+    [Fact]
+    public async Task ResetAndCreateStyle_WhenSaved_DoesNotResurrectOriginalSettingsSelection()
+    {
+        // Arrange
+        var existingEntity = new PromptStyleEntity { Id = ObjectId.NewObjectId(), Name = "Existing", Prompt = "p", NegativePrompt = string.Empty };
+        var newEntity = new PromptStyleEntity { Id = ObjectId.NewObjectId(), Name = "NewStyle", Prompt = "p2", NegativePrompt = string.Empty };
+        var callCount = 0;
+        var promptStyleService = new Mock<IPromptStyleService>();
+        promptStyleService
+            .Setup(s => s.GetAllAsync())
+            .ReturnsAsync(() => ++callCount == 1 ? [existingEntity] : [existingEntity, newEntity]);
+
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(p => p.ShowPopupForResultAsync("PromptStyleEditPopup", It.IsAny<IDictionary<string, object>>()))
+            .ReturnsAsync(true);
+
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(IPromptStyleViewModel)))
+            .Returns(() => new PromptStyleViewModel());
+
+        var viewModel = CreateSelectionViewModel(
+            promptStyleService.Object,
+            popupService.Object,
+            serviceProvider.Object,
+            new Mock<ILoadingCoordinator>().Object,
+            new Mock<INavigationService>().Object);
+
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { PromptStyles = [new PromptStyleViewModel { Name = "Existing" }] } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        Assert.Single(viewModel.SelectedPromptStyles);
+
+        // Act
+        viewModel.ResetCommand.Execute(null);
+        await viewModel.CreatePromptStyleCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Empty(viewModel.SelectedPromptStyles);
+        Assert.Equal(2, viewModel.AvailablePromptStyles.Count);
     }
 
     private static PromptStyleSelectionPageViewModel CreateSelectionViewModel(

@@ -18,11 +18,11 @@
             Padding="16">
         <Border.Resources>
             <ResourceDictionary>
-                <Style TargetType="Label">
+                <Style TargetType="Label" BasedOn="{StaticResource DefaultLabelStyle}">
                     <Setter Property="FontSize" Value="16" />
                 </Style>
 
-                <Style TargetType="Entry">
+                <Style TargetType="Entry" BasedOn="{StaticResource DefaultEntryStyle}">
                     <Setter Property="FontSize" Value="16" />
                 </Style>
 
@@ -188,6 +188,7 @@
                                x:Name="AspectRatioEntry"
                                Text="{Binding AspectRatioEntryValue}"
                                Placeholder="e.g. 3:2"
+                               ReturnCommand="{Binding UpdateAllValuesCommand}"
                                VerticalOptions="Center"
                                HorizontalOptions="Fill"
                                HorizontalTextAlignment="End">
@@ -219,7 +220,7 @@
 
                     <Grid ColumnDefinitions="auto,*">
                         <Label Grid.Column="0" Text="Width:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
-                        <Entry Grid.Column="1" x:Name="WidthEntry" Text="{Binding WidthEntryValue}" Keyboard="Numeric" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
+                        <Entry Grid.Column="1" x:Name="WidthEntry" Text="{Binding WidthEntryValue}" Keyboard="Numeric" ReturnCommand="{Binding UpdateAllValuesCommand}" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
                             <Entry.Behaviors>
                                 <behaviors:CursorToEndOnFocusBehavior />
                                 <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />
@@ -230,7 +231,7 @@
 
                     <Grid ColumnDefinitions="auto,*">
                         <Label Grid.Column="0" Text="Height:" Style="{StaticResource LabelHeader}" VerticalTextAlignment="Center" />
-                        <Entry Grid.Column="1" x:Name="HeightEntry" Text="{Binding HeightEntryValue}" Keyboard="Numeric" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
+                        <Entry Grid.Column="1" x:Name="HeightEntry" Text="{Binding HeightEntryValue}" Keyboard="Numeric" ReturnCommand="{Binding UpdateAllValuesCommand}" VerticalOptions="Center" HorizontalOptions="Fill" HorizontalTextAlignment="End">
                             <Entry.Behaviors>
                                 <behaviors:CursorToEndOnFocusBehavior />
                                 <toolkit:EventToCommandBehavior EventName="Unfocused" Command="{Binding UpdateAllValuesCommand}" />

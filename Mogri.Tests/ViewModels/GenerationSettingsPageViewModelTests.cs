@@ -1101,6 +1101,184 @@ public class GenerationSettingsPageViewModelTests
         Assert.Equal(ModelType.SDXL, savedSettings.ModelType);
     }
 
+    [Fact]
+    public async Task OnSelectedModelTypeChanged_WithComfyUiSnakeCaseLists_ResolvesSamplerAndScheduler()
+    {
+        // Arrange
+        var backend = CreateBackendMock(BackendCapabilities.Full, [CreateModel("sdxl.safetensors")], null);
+        backend
+            .Setup(s => s.GetSamplersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, string>
+            {
+                ["euler"] = "euler",
+                ["dpmpp_2m"] = "dpmpp_2m"
+            });
+        backend
+            .Setup(s => s.GetSchedulersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["simple", "karras", "beta"]);
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            new Mock<IPopupService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { ModelType = ModelType.Flux, Sampler = "euler", Scheduler = "beta" } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.SelectedModelType = ModelType.SDXL;
+
+        // Assert
+        Assert.Equal("dpmpp_2m", viewModel.Sampler);
+        Assert.Equal("karras", viewModel.Scheduler);
+    }
+
+    [Fact]
+    public async Task ConfirmSettingsCommand_WhenForgeUserKeepsCurrentModelAfterModelSwitch_RestoresKeptCheckpointSettings()
+    {
+        // Arrange
+        var currentModel = CreateModel("sdxl-base.safetensors");
+        var fluxModel = CreateModel("flux-dev.safetensors");
+        PromptSettings? savedSettings = null;
+        var backend = CreateBackendMock(BackendCapabilities.Full, [currentModel, fluxModel], currentModel);
+        backend
+            .Setup(service => service.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Callback<PromptSettings, CancellationToken>((settings, _) => savedSettings = settings)
+            .Returns(Task.CompletedTask);
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(p => p.DisplayAlertAsync("Confirm Model Change", It.IsAny<string>(), "CHANGE", "Keep"))
+            .ReturnsAsync(false);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+        checkpointService
+            .Setup(s => s.Load(currentModel.Key))
+            .Returns(new CheckpointSettings { ModelType = ModelType.SDXL, Steps = 32, GuidanceScale = 6.5, Width = 896, Height = 1152, Sampler = "DPM++ 2M", Scheduler = "Karras", BatchCount = 1, BatchSize = 1 });
+        checkpointService
+            .Setup(s => s.Load(fluxModel.Key))
+            .Returns(new CheckpointSettings { ModelType = ModelType.Flux, Steps = 20, GuidanceScale = 1.0, DistilledCfgScale = 3.5, Width = 1024, Height = 1024, Sampler = "Euler", Scheduler = "Beta", BatchCount = 2, BatchSize = 1 });
+
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            checkpointService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = currentModel, ModelType = ModelType.SDXL, Steps = 32, GuidanceScale = 6.5 } }
+        });
+        await viewModel.OnNavigatedToAsync();
+        viewModel.Model = fluxModel;
+
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(savedSettings);
+        Assert.Same(currentModel, savedSettings!.Model);
+        Assert.Equal(ModelType.SDXL, savedSettings.ModelType);
+        Assert.Equal(32, savedSettings.Steps);
+        Assert.Equal(6.5, savedSettings.GuidanceScale);
+        Assert.Equal(896, savedSettings.Width);
+        Assert.Equal(1152, savedSettings.Height);
+    }
+
+    [Fact]
+    public async Task ConfirmSettingsCommand_WhenModelIsNullAndModelsExist_BlocksSaveAndPromptsUser()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        var backend = CreateBackendMock(BackendCapabilities.Full, [CreateModel("sdxl.safetensors")], null);
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = null, ModelType = ModelType.SDXL } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        popupService.Verify(p => p.DisplayAlertAsync("Model Required", It.IsAny<string>(), "OK"), Times.Once);
+        backend.Verify(b => b.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmSettingsCommand_WithFluxAuxiliaryResourcesInPortableHost_SucceedsWithoutPreferencesException()
+    {
+        // Arrange
+        var fluxModel = CreateModel("flux-dev.safetensors");
+        var backend = CreateBackendMock(BackendCapabilities.Full with { ReloadsGlobalCheckpointOnModelChange = false }, [fluxModel], fluxModel);
+        var popupService = new Mock<IPopupService>();
+        var navigationService = new Mock<INavigationService>();
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            navigationService.Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = fluxModel, ModelType = ModelType.Flux, Vae = "ae.safetensors", TextEncoder = "qwen_3_4b.safetensors" } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        backend.Verify(b => b.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()), Times.Once);
+        navigationService.Verify(n => n.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SavePresetCommand_WhenSwitchingFromFluxToSdxl_ClearsStaleDistilledCfgScale()
+    {
+        // Arrange
+        PromptSettings? savedPreset = null;
+        var presetService = new Mock<IPresetService>();
+        presetService.Setup(p => p.GetPresetsAsync()).ReturnsAsync([]);
+        presetService
+            .Setup(p => p.SavePresetAsync("MyPreset", It.IsAny<PromptSettings>()))
+            .Callback<string, PromptSettings>((_, s) => savedPreset = s)
+            .Returns(Task.CompletedTask);
+
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(p => p.DisplayPromptAsync("Save Preset", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<Keyboard?>(), It.IsAny<string>()))
+            .ReturnsAsync("MyPreset");
+
+        var viewModel = CreateViewModel(
+            new PromptSettings { ModelType = ModelType.Flux, DistilledCfgScale = 3.5 },
+            BackendCapabilities.Full,
+            models: [CreateModel("sdxl.safetensors")],
+            popupService: popupService,
+            presetService: presetService);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.SelectedModelType = ModelType.SDXL;
+
+        // Act
+        await viewModel.SavePresetCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(savedPreset);
+        Assert.Null(savedPreset!.DistilledCfgScale);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,

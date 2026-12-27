@@ -74,6 +74,7 @@
                             <Entry Grid.Column="2"
                                    Text="{Binding StrengthText}"
                                    Keyboard="Numeric"
+                                   ReturnCommand="{Binding CommitStrengthTextCommand}"
                                    FontSize="16"
                                    MaxLength="5"
                                    HorizontalTextAlignment="End"

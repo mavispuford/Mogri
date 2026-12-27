@@ -136,6 +136,60 @@ public class MainPageViewModelConnectionTests
             Times.Exactly(2));
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenSwitchedToUnconfiguredBackend_ResetsActiveBackendAndStaysDisconnected()
+    {
+        // Arrange
+        var activeBackend = Constants.BackendNames.SdForgeNeo;
+        var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
+        connectionSettingsService
+            .Setup(s => s.GetSelectedBackend(Constants.BackendNames.SdForgeNeo))
+            .Returns(() => activeBackend);
+        connectionSettingsService
+            .Setup(s => s.HasConfiguredConnectionAsync(Constants.BackendNames.SdForgeNeo, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        connectionSettingsService
+            .Setup(s => s.HasConfiguredConnectionAsync(Constants.BackendNames.ComfyCloud, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(Mogri.Models.BackendCapabilities.Full);
+
+        var generationTaskCoordinator = new Mock<IGenerationTaskCoordinator>();
+        generationTaskCoordinator.SetupGet(c => c.IsRunning).Returns(false);
+
+        var viewModel = new MainPageViewModel(
+            new Mock<IFileService>().Object,
+            imageGenerationCoordinator.Object,
+            generationTaskCoordinator.Object,
+            new Mock<IServiceProvider>().Object,
+            new Mock<IImageService>().Object,
+            new Mock<IPopupService>().Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            new Mock<IAnimationService>().Object,
+            new Mock<IToastService>().Object,
+            new Mock<IHapticsService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            connectionSettingsService.Object);
+
+        await viewModel.OnNavigatedToAsync();
+        Assert.True(viewModel.ServerConnected);
+
+        // Act
+        activeBackend = Constants.BackendNames.ComfyCloud;
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object> { { NavigationParams.ForceReinitialize, true } });
+        await viewModel.OnNavigatedToAsync();
+        await viewModel.OnNavigatedToAsync();
+
+        // Assert
+        Assert.False(viewModel.ServerConnected);
+        Assert.True(viewModel.ShowDisconnectedBanner);
+        Assert.Equal("No Comfy Cloud API key configured.", viewModel.DisconnectedBannerMessage);
+        imageGenerationCoordinator.Verify(c => c.ResetActiveBackend(), Times.AtLeastOnce);
+    }
+
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,

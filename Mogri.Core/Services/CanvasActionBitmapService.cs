@@ -35,6 +35,11 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
             .Where(action => action is ICanvasMaskStrokeAction or ICanvasBitmapMaskAction)
             .ToList();
 
+        if (maskActions.Count == 0)
+        {
+            return null;
+        }
+
         IEnumerable<ICanvasRenderAction> actionsToRender;
         if (useLastOnly)
         {
@@ -87,9 +92,10 @@ public sealed class CanvasActionBitmapService : ICanvasActionBitmapService
 
     private static bool hasMaskPixels(SKBitmap mask)
     {
-        foreach (var pixel in mask.Pixels)
+        ReadOnlySpan<byte> pixels = mask.GetPixelSpan();
+        for (var i = 0; i + 3 < pixels.Length; i += 4)
         {
-            if (pixel.Red > 0 || pixel.Green > 0 || pixel.Blue > 0)
+            if (pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0)
             {
                 return true;
             }

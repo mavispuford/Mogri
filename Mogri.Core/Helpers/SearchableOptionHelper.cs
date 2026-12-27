@@ -36,12 +36,25 @@ public static class SearchableOptionHelper
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> when every whitespace-delimited token in <paramref name="query"/>
-    /// matches at least one non-empty entry in <paramref name="searchableFields"/> (case-insensitive).
+    /// Splits a search query into trimmed, non-empty whitespace-delimited tokens.
     /// </summary>
-    public static bool MatchesQuery(string? query, params string?[] searchableFields)
+    public static string[] SplitQueryTokens(string? query)
     {
         if (string.IsNullOrWhiteSpace(query))
+        {
+            return Array.Empty<string>();
+        }
+
+        return query.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when every token in <paramref name="tokens"/>
+    /// matches at least one non-empty entry in <paramref name="searchableFields"/> (case-insensitive).
+    /// </summary>
+    public static bool MatchesTokens(IReadOnlyList<string>? tokens, params string?[] searchableFields)
+    {
+        if (tokens is null || tokens.Count == 0)
         {
             return true;
         }
@@ -49,12 +62,6 @@ public static class SearchableOptionHelper
         if (searchableFields is null || searchableFields.Length == 0)
         {
             return false;
-        }
-
-        var tokens = query.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (tokens.Length == 0)
-        {
-            return true;
         }
 
         foreach (var token in tokens)
@@ -76,5 +83,14 @@ public static class SearchableOptionHelper
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when every whitespace-delimited token in <paramref name="query"/>
+    /// matches at least one non-empty entry in <paramref name="searchableFields"/> (case-insensitive).
+    /// </summary>
+    public static bool MatchesQuery(string? query, params string?[] searchableFields)
+    {
+        return MatchesTokens(SplitQueryTokens(query), searchableFields);
     }
 }

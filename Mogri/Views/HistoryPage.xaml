@@ -93,7 +93,7 @@
                         Command="{Binding ExitVaultModeCommand}"
                         FontSize="12"
                         Padding="14,5"
-                        MinimumHeightRequest="34"
+                        MinimumHeightRequest="40"
                         CornerRadius="14"
                         SemanticProperties.Description="Exit vault mode" />
             </Grid>

@@ -420,6 +420,19 @@ public partial class AppSettingsPageViewModel : PageViewModel, IAppSettingsPageV
     {
         // Disposal is owned by TestConnection's `using` block so in-flight linked CTS calls never hit ObjectDisposedException.
         var cts = Interlocked.Exchange(ref _testConnectionCts, null);
-        cts?.Cancel();
+        IsTestingConnection = false;
+        if (cts == null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed by TestConnection's using block.
+        }
     }
 }

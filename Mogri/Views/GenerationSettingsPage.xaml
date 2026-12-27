@@ -431,7 +431,7 @@
                                 </Image>
                                 <Label Grid.Column="1" Text="Seed:" Style="{StaticResource SettingLabel}" />
                                 <Entry Grid.Column="2"
-                                       Placeholder="Random (-1)"
+                                       Placeholder="Random"
                                        Text="{Binding Seed}"
                                        Keyboard="Numeric"
                                        FontSize="16"

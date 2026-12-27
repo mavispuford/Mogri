@@ -63,7 +63,7 @@ public partial class CanvasPageViewModel
         await (PrepareForSavingCommand?.ExecuteAsync(FinishSavingCommand) ?? Task.CompletedTask);
     }
 
-    private async Task<bool> AskUseCanvasMode(string title, bool isSnip)
+    private async Task<bool> askUseCanvasModeAsync(string title, bool isSnip)
     {
         if (!hasMaskActions())
         {
@@ -106,7 +106,7 @@ public partial class CanvasPageViewModel
     }
 
     [RelayCommand]
-    private async Task SendToImageToImageWithOptions()
+    private async Task SendToImageToImageWithOptionsAsync()
     {
         ShowActions = false;
 
@@ -119,7 +119,7 @@ public partial class CanvasPageViewModel
 
         try
         {
-            if (!await AskUseCanvasMode("Send Canvas As", isSnip: false))
+            if (!await askUseCanvasModeAsync("Send Canvas As", isSnip: false))
             {
                 return;
             }
@@ -153,7 +153,7 @@ public partial class CanvasPageViewModel
     }
 
     [RelayCommand]
-    private async Task BeginCropImageRectWithOptions()
+    private async Task BeginCropImageRectWithOptionsAsync()
     {
         ShowActions = false;
 
@@ -166,7 +166,7 @@ public partial class CanvasPageViewModel
 
         try
         {
-            if (!await AskUseCanvasMode("Snip Selection As", isSnip: true))
+            if (!await askUseCanvasModeAsync("Snip Selection As", isSnip: true))
             {
                 return;
             }

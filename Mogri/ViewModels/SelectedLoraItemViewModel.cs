@@ -25,10 +25,6 @@ public partial class SelectedLoraItemViewModel : BaseViewModel, ISelectedLoraIte
 
     public bool HasFolderSubtitle => !string.IsNullOrWhiteSpace(FolderSubtitle);
 
-    public double SliderMinimum => LoraStrengthHelper.SliderMinimum;
-
-    public double SliderMaximum => LoraStrengthHelper.SliderMaximum;
-
     [ObservableProperty]
     public partial double Strength { get; set; }
 
@@ -43,11 +39,6 @@ public partial class SelectedLoraItemViewModel : BaseViewModel, ISelectedLoraIte
 
     public SelectedLoraItemViewModel()
     {
-    }
-
-    public SelectedLoraItemViewModel(ILoraViewModel lora)
-    {
-        InitWith(lora);
     }
 
     public void InitWith(ILoraViewModel lora)
@@ -83,9 +74,9 @@ public partial class SelectedLoraItemViewModel : BaseViewModel, ISelectedLoraIte
 
     partial void OnSliderStrengthChanged(double value)
     {
-        // Ignore programmatic updates and iOS UISlider 32-bit float echoes so loaded/typed
+        // Ignore programmatic updates, non-finite inputs, and iOS UISlider 32-bit float echoes so loaded/typed
         // out-of-range or off-grid values are never silently clamped or snapped.
-        if (_isSyncingStrength || Math.Abs(value - _lastProgrammaticSliderStrength) < SliderEchoTolerance)
+        if (!double.IsFinite(value) || _isSyncingStrength || Math.Abs(value - _lastProgrammaticSliderStrength) < SliderEchoTolerance)
         {
             return;
         }

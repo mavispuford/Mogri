@@ -52,19 +52,24 @@ public class CanvasHistoryPopupViewModelTests
             { "Actions", new ObservableCollection<CanvasActionViewModel> { olderSnapshot, newerSnapshot, maskLine } }
         });
 
-        // Assert
-        Assert.Equal(3, viewModel.Items.Count);
-        Assert.True(viewModel.HasLayers);
-        Assert.True(viewModel.HasCheckpoints);
-        Assert.False(viewModel.IsEmpty);
-        Assert.Single(viewModel.LayerItems);
-        Assert.Equal(2, viewModel.CheckpointItems.Count);
-        Assert.True(viewModel.CheckpointItems[0].IsDeletable);
-        Assert.Equal("Smart Remove", viewModel.CheckpointItems[0].Description);
-        Assert.False(viewModel.CheckpointItems[1].IsDeletable);
-        Assert.Equal("Flatten", viewModel.CheckpointItems[1].Description);
-
-        await viewModel.OnDisappearingAsync();
+        try
+        {
+            // Assert
+            Assert.Equal(3, viewModel.Items.Count);
+            Assert.True(viewModel.HasLayers);
+            Assert.True(viewModel.HasCheckpoints);
+            Assert.False(viewModel.IsEmpty);
+            Assert.Single(viewModel.LayerItems);
+            Assert.Equal(2, viewModel.CheckpointItems.Count);
+            Assert.True(viewModel.CheckpointItems[0].IsDeletable);
+            Assert.Equal("Smart Remove", viewModel.CheckpointItems[0].Description);
+            Assert.False(viewModel.CheckpointItems[1].IsDeletable);
+            Assert.Equal("Flatten", viewModel.CheckpointItems[1].Description);
+        }
+        finally
+        {
+            await viewModel.OnDisappearingAsync();
+        }
     }
 
     [Fact]
@@ -83,14 +88,19 @@ public class CanvasHistoryPopupViewModelTests
             { "TextElements", new ObservableCollection<TextElementViewModel>() }
         });
 
-        // Assert
-        Assert.Empty(viewModel.Items);
-        Assert.Empty(viewModel.LayerItems);
-        Assert.Empty(viewModel.CheckpointItems);
-        Assert.False(viewModel.HasLayers);
-        Assert.False(viewModel.HasCheckpoints);
-        Assert.True(viewModel.IsEmpty);
-
-        await viewModel.OnDisappearingAsync();
+        try
+        {
+            // Assert
+            Assert.Empty(viewModel.Items);
+            Assert.Empty(viewModel.LayerItems);
+            Assert.Empty(viewModel.CheckpointItems);
+            Assert.False(viewModel.HasLayers);
+            Assert.False(viewModel.HasCheckpoints);
+            Assert.True(viewModel.IsEmpty);
+        }
+        finally
+        {
+            await viewModel.OnDisappearingAsync();
+        }
     }
 }

@@ -126,6 +126,40 @@ public class PromptPageViewModelTests
     }
 
     [Fact]
+    public async Task OnNavigatedToAsync_WhenSelectedStyleDeleted_UpdatesConfirmedSettingsPromptStyles()
+    {
+        // Arrange
+        var deletedStyle = CreatePromptStyle("DeletedStyle");
+        var keptStyle = CreatePromptStyle("KeptStyle");
+        var styleEntities = new List<PromptStyleEntity>
+        {
+            new() { Id = ObjectId.NewObjectId(), Name = "KeptStyle", Prompt = "updated prompt", NegativePrompt = string.Empty }
+        };
+        IDictionary<string, object>? confirmedParams = null;
+        var navigationService = new Mock<INavigationService>();
+        navigationService
+            .Setup(n => n.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback<IDictionary<string, object>>(p => confirmedParams = p)
+            .Returns(Task.CompletedTask);
+
+        var (viewModel, _, _) = CreateViewModel(styleEntities, [], navigationServiceOverride: navigationService.Object);
+        viewModel.SelectedPromptStyles.Add(deletedStyle);
+        viewModel.SelectedPromptStyles.Add(keptStyle);
+        ApplyPromptSettings(viewModel, new PromptSettings { PromptStyles = [deletedStyle, keptStyle] });
+
+        // Act
+        await viewModel.OnNavigatedToAsync();
+        await viewModel.ConfirmCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.NotNull(confirmedParams);
+        var confirmedSettings = Assert.IsType<PromptSettings>(confirmedParams![NavigationParams.PromptSettings]);
+        var remaining = Assert.Single(confirmedSettings.PromptStyles);
+        Assert.Equal("KeptStyle", remaining.Name);
+        Assert.Equal("updated prompt", remaining.Prompt);
+    }
+
+    [Fact]
     public async Task ResetPageCommand_ClearsSelectedCollectionsAndUnderlyingSettings()
     {
         // Arrange

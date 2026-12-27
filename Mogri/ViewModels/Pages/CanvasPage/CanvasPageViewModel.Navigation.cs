@@ -106,22 +106,34 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        var snapshotId = await pushSnapshotAsync("To Canvas", false);
-
-        _pendingBoundingBoxSnip = null;
-        PreserveZoomOnNextBitmapChange = SourceBitmap != null &&
-            SourceBitmap.Width == resultBitmap.Width &&
-            SourceBitmap.Height == resultBitmap.Height;
-        replaceSourceBitmap(resultBitmap);
-
-        if (resolveTextLayers)
+        var ownershipTransferred = false;
+        try
         {
-            TextElements.Clear();
+            var snapshotId = await pushSnapshotAsync("To Canvas", false);
+
+            _pendingBoundingBoxSnip = null;
+            PreserveZoomOnNextBitmapChange = SourceBitmap != null &&
+                SourceBitmap.Width == resultBitmap.Width &&
+                SourceBitmap.Height == resultBitmap.Height;
+            replaceSourceBitmap(resultBitmap);
+            ownershipTransferred = true;
+
+            if (resolveTextLayers)
+            {
+                TextElements.Clear();
+            }
+
+            if (snapshotId != null)
+            {
+                insertSnapshotMarker(snapshotId, "To Canvas", false);
+            }
         }
-
-        if (snapshotId != null)
+        finally
         {
-            insertSnapshotMarker(snapshotId, "To Canvas", false);
+            if (!ownershipTransferred)
+            {
+                resultBitmap.Dispose();
+            }
         }
     }
 
@@ -150,6 +162,11 @@ public partial class CanvasPageViewModel
                 pendingSnip.BoundingBox,
                 pendingSnip.BoundingBoxScale,
                 BoundingBoxEdgeBlend);
+
+            if (finalBitmap == null)
+            {
+                return;
+            }
 
             if (snapshotId != null)
             {

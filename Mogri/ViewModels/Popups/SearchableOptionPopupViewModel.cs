@@ -121,14 +121,15 @@ public partial class SearchableOptionPopupViewModel : PopupBaseViewModel, ISearc
     {
         HasSearchText = !string.IsNullOrWhiteSpace(SearchText);
 
-        var filtered = HasSearchText
+        var tokens = HasSearchText ? SearchableOptionHelper.SplitQueryTokens(SearchText) : Array.Empty<string>();
+        var filtered = tokens.Length > 0
             ? _allOptions
-                .Where(item => SearchableOptionHelper.MatchesQuery(
-                    SearchText,
-                    item.EffectiveSearchText,
+                .Where(item => SearchableOptionHelper.MatchesTokens(
+                    tokens,
                     item.Title,
                     item.Subtitle,
-                    item.Key))
+                    item.Key,
+                    item.SearchText))
                 .ToList()
             : _allOptions.ToList();
 

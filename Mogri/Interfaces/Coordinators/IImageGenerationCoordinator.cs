@@ -7,4 +7,8 @@ namespace Mogri.Interfaces.Coordinators;
 /// </summary>
 public interface IImageGenerationCoordinator : IImageGenerationService
 {
+    /// <summary>
+    /// Clears the cached active backend so subsequent operations re-resolve from current connection settings.
+    /// </summary>
+    void ResetActiveBackend();
 }

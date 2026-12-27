@@ -36,7 +36,7 @@
         <ToolbarItem Command="{Binding ResetPageCommand}"
                      Text="Reset">
             <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
+                <FontImageSource Glyph="&#xf053;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
     </views:BasePage.ToolbarItems>
@@ -86,7 +86,7 @@
                         IsVisible="{Binding HasSelectedPromptStyles}"
                         FontSize="12"
                         Padding="12,5"
-                        MinimumHeightRequest="34"
+                        MinimumHeightRequest="40"
                         CornerRadius="12"
                         VerticalOptions="Center"
                         BackgroundColor="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetDark}}"

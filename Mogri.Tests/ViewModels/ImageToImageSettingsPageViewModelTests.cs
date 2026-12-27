@@ -315,6 +315,54 @@ public class ImageToImageSettingsPageViewModelTests
         navigationService.Verify(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ShowMediaPickerCommand_WhenImageDecodeReturnsNull_PreservesExistingInitImageAndThumbnail()
+    {
+        // Arrange
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(service => service.PickSinglePhotoAsync())
+            .ReturnsAsync(new FileResult("corrupt.png"));
+
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(service => service.OpenNormalizedPhotoStreamAsync(It.IsAny<FileResult>()))
+            .ReturnsAsync((new MemoryStream([1, 2, 3]), "image/png"));
+
+        var imageService = new Mock<IImageService>();
+        imageService
+            .Setup(service => service.GetSkBitmapFromStream(It.IsAny<Stream>()))
+            .Returns((SKBitmap?)null);
+
+        IDictionary<string, object>? confirmedParams = null;
+        var navigationService = new Mock<INavigationService>();
+        navigationService
+            .Setup(service => service.GoBackAsync(It.IsAny<IDictionary<string, object>>()))
+            .Callback<IDictionary<string, object>>(p => confirmedParams = p)
+            .Returns(Task.CompletedTask);
+
+        var viewModel = CreateViewModel(
+            fileService: fileService.Object,
+            imageService: imageService.Object,
+            popupService: popupService.Object,
+            navigationService: navigationService.Object);
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { InitImage = "original-init", InitImageThumbnail = "original-thumb" } }
+        });
+
+        // Act
+        await viewModel.ShowMediaPickerCommand.ExecuteAsync(true);
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert
+        popupService.Verify(service => service.DisplayAlertAsync("Error", "Could not decode the selected image.", "OK"), Times.Once);
+        Assert.NotNull(confirmedParams);
+        var saved = Assert.IsType<PromptSettings>(confirmedParams![NavigationParams.PromptSettings]);
+        Assert.Equal("original-init", saved.InitImage);
+        Assert.Equal("original-thumb", saved.InitImageThumbnail);
+    }
+
     private static Mock<IImageService> CreateImageServiceWithBitmaps(SKBitmap initBitmap, SKBitmap maskBitmap)
     {
         var imageService = new Mock<IImageService>();
@@ -333,7 +381,8 @@ public class ImageToImageSettingsPageViewModelTests
     private static ImageToImageSettingsPageViewModel CreateViewModel(
         IImageService? imageService = null,
         IPopupService? popupService = null,
-        INavigationService? navigationService = null)
+        INavigationService? navigationService = null,
+        IFileService? fileService = null)
     {
         var mainThreadService = new Mock<IMainThreadService>();
         mainThreadService
@@ -345,7 +394,7 @@ public class ImageToImageSettingsPageViewModelTests
             });
 
         return new ImageToImageSettingsPageViewModel(
-            new Mock<IFileService>().Object,
+            fileService ?? new Mock<IFileService>().Object,
             imageService ?? new Mock<IImageService>().Object,
             popupService ?? new Mock<IPopupService>().Object,
             mainThreadService.Object,

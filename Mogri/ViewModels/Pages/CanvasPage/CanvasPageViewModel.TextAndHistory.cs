@@ -67,6 +67,10 @@ public partial class CanvasPageViewModel
 
         _isMutatingHistory = true;
         notifyHistoryCommandsChanged();
+        string? redoSnapshotId = null;
+        SKBitmap? restoredBitmap = null;
+        List<CanvasActionViewModel>? restoredActions = null;
+        var committed = false;
         try
         {
             var lastAction = CanvasActions.Last();
@@ -77,43 +81,58 @@ public partial class CanvasPageViewModel
                 removeCanvasAction(lastAction);
                 restoreTextElements(textSnapshot.TextElementsSnapshot.Select(cloneTextElement));
                 _redoStack.Push(CanvasRedoEntry.ForText(redoTextElements, textSnapshot.Order));
+                committed = true;
                 return;
             }
 
             if (lastAction is SnapshotCanvasActionViewModel snapshot)
             {
-                // Remove the snapshot marker before saving the redo snapshot so Flatten checkpoints
-                // do not capture a marker whose backing file is about to be deleted by RestoreSnapshotAsync.
-                CanvasActions.Remove(lastAction);
+                // Restore before pushing the redo snapshot so CanvasHistoryService's 15-snapshot cap
+                // frees this checkpoint's slot first and cannot self-evict a valid snapshot.
+                var restoreResult = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
+                restoredBitmap = restoreResult.Bitmap;
+                restoredActions = restoreResult.CanvasActions;
+                var textElements = restoreResult.TextElements;
 
-                var redoSnapshotId = await pushSnapshotAsync(snapshot.Description, snapshot.IncludesCanvasActions);
-                var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
-
-                if (bitmap == null)
+                if (restoredBitmap == null)
                 {
-                    await deleteSnapshotSafelyAsync(redoSnapshotId);
-                    disposeCanvasActions(actions);
+                    CanvasActions.Remove(lastAction);
+                    disposeCanvasActions(restoredActions);
+                    restoredActions = null;
                     await _toastService.ShowAsync("That checkpoint is no longer available.");
                     return;
                 }
 
-                PreserveZoomOnNextBitmapChange = true;
-                replaceSourceBitmap(bitmap);
+                // Remove the snapshot marker before saving the redo snapshot so Flatten checkpoints
+                // do not capture a marker whose backing file was just consumed by RestoreSnapshotAsync.
+                CanvasActions.Remove(lastAction);
+
+                redoSnapshotId = await pushSnapshotAsync(snapshot.Description, snapshot.IncludesCanvasActions);
+
+                PreserveZoomOnNextBitmapChange = SourceBitmap != null
+                    && SourceBitmap.Width == restoredBitmap.Width
+                    && SourceBitmap.Height == restoredBitmap.Height;
+                replaceSourceBitmap(restoredBitmap);
+                restoredBitmap = null;
                 restoreTextElements(textElements);
 
                 if (snapshot.IncludesCanvasActions)
                 {
-                    restoreCanvasActions(actions);
+                    restoreCanvasActions(restoredActions);
                 }
                 else
                 {
-                    disposeCanvasActions(actions);
+                    disposeCanvasActions(restoredActions);
                 }
+
+                restoredActions = null;
 
                 if (redoSnapshotId != null)
                 {
                     _redoStack.Push(CanvasRedoEntry.ForSnapshot(redoSnapshotId, snapshot.Description, snapshot.IncludesCanvasActions, snapshot.Order));
                 }
+
+                committed = true;
             }
             else
             {
@@ -121,10 +140,27 @@ public partial class CanvasPageViewModel
                 {
                     _redoStack.Push(CanvasRedoEntry.ForAction(lastAction));
                 }
+
+                committed = true;
             }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Canvas undo failed: {ex}");
+            await _toastService.ShowAsync("Unable to undo that change.");
         }
         finally
         {
+            if (!committed)
+            {
+                restoredBitmap?.Dispose();
+                disposeCanvasActions(restoredActions);
+                if (redoSnapshotId != null)
+                {
+                    await deleteSnapshotSafelyAsync(redoSnapshotId);
+                }
+            }
+
             _isMutatingHistory = false;
             notifyHistoryCommandsChanged();
         }
@@ -141,12 +177,17 @@ public partial class CanvasPageViewModel
         var entry = _redoStack.Pop();
         _isMutatingHistory = true;
         notifyHistoryCommandsChanged();
+        string? undoSnapshotId = null;
+        SKBitmap? restoredBitmap = null;
+        List<CanvasActionViewModel>? restoredActions = null;
+        var committed = false;
         try
         {
             switch (entry.Kind)
             {
                 case RedoEntryKind.Action when entry.Action != null:
                     CanvasActions.Add(entry.Action);
+                    committed = true;
                     break;
                 case RedoEntryKind.TextSnapshot when entry.TextElements != null:
                     CanvasActions.Add(new TextSnapshotCanvasActionViewModel
@@ -155,42 +196,70 @@ public partial class CanvasPageViewModel
                         TextElementsSnapshot = TextElements.Select(cloneTextElement).ToList()
                     });
                     restoreTextElements(entry.TextElements.Select(cloneTextElement));
+                    committed = true;
                     break;
                 case RedoEntryKind.BitmapSnapshot when !string.IsNullOrEmpty(entry.SnapshotId):
-                    var undoSnapshotId = await pushSnapshotAsync(entry.Description ?? "Redo", entry.IncludesCanvasActions);
-                    var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(entry.SnapshotId);
+                    // Restore before pushing the undo snapshot so CanvasHistoryService's 15-snapshot cap
+                    // frees this checkpoint's slot first and cannot self-evict a valid snapshot.
+                    var restoreResult = await _canvasHistoryService.RestoreSnapshotAsync(entry.SnapshotId);
+                    restoredBitmap = restoreResult.Bitmap;
+                    restoredActions = restoreResult.CanvasActions;
+                    var textElements = restoreResult.TextElements;
 
-                    if (bitmap == null)
+                    if (restoredBitmap == null)
                     {
-                        await deleteSnapshotSafelyAsync(undoSnapshotId);
-                        disposeCanvasActions(actions);
+                        disposeCanvasActions(restoredActions);
+                        restoredActions = null;
                         await _toastService.ShowAsync("That checkpoint is no longer available.");
                         return;
                     }
 
-                    PreserveZoomOnNextBitmapChange = true;
-                    replaceSourceBitmap(bitmap);
+                    undoSnapshotId = await pushSnapshotAsync(entry.Description ?? "Redo", entry.IncludesCanvasActions);
+
+                    PreserveZoomOnNextBitmapChange = SourceBitmap != null
+                        && SourceBitmap.Width == restoredBitmap.Width
+                        && SourceBitmap.Height == restoredBitmap.Height;
+                    replaceSourceBitmap(restoredBitmap);
+                    restoredBitmap = null;
                     restoreTextElements(textElements);
 
                     if (entry.IncludesCanvasActions)
                     {
-                        restoreCanvasActions(actions);
+                        restoreCanvasActions(restoredActions);
                     }
                     else
                     {
-                        disposeCanvasActions(actions);
+                        disposeCanvasActions(restoredActions);
                     }
+
+                    restoredActions = null;
 
                     if (undoSnapshotId != null)
                     {
                         insertSnapshotMarker(undoSnapshotId, entry.Description ?? "Redo", entry.IncludesCanvasActions);
                     }
 
+                    committed = true;
                     break;
             }
         }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Canvas redo failed: {ex}");
+            await _toastService.ShowAsync("Unable to redo that change.");
+        }
         finally
         {
+            if (!committed)
+            {
+                restoredBitmap?.Dispose();
+                disposeCanvasActions(restoredActions);
+                if (undoSnapshotId != null)
+                {
+                    await deleteSnapshotSafelyAsync(undoSnapshotId);
+                }
+            }
+
             _isMutatingHistory = false;
             notifyHistoryCommandsChanged();
         }
@@ -287,13 +356,16 @@ public partial class CanvasPageViewModel
                     var (bitmap, actions, textElements) = await _canvasHistoryService.RestoreSnapshotAsync(snapshot.SnapshotId);
                     if (bitmap == null)
                     {
+                        removeCanvasAction(snapshot);
                         disposeCanvasActions(actions);
                         await _toastService.ShowAsync("That checkpoint is no longer available.");
                         return;
                     }
 
                     removeCanvasAction(snapshot);
-                    PreserveZoomOnNextBitmapChange = true;
+                    PreserveZoomOnNextBitmapChange = SourceBitmap != null
+                        && SourceBitmap.Width == bitmap.Width
+                        && SourceBitmap.Height == bitmap.Height;
                     replaceSourceBitmap(bitmap);
                     restoreTextElements(textElements);
                     if (snapshot.IncludesCanvasActions)
@@ -331,7 +403,9 @@ public partial class CanvasPageViewModel
                         disposeCanvasActions(actions);
                         if (bitmap != null)
                         {
-                            PreserveZoomOnNextBitmapChange = true;
+                            PreserveZoomOnNextBitmapChange = SourceBitmap != null
+                                && SourceBitmap.Width == bitmap.Width
+                                && SourceBitmap.Height == bitmap.Height;
                             replaceSourceBitmap(bitmap);
                         }
                     }

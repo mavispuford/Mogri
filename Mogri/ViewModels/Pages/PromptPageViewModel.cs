@@ -21,6 +21,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     private readonly IMainThreadService _mainThreadService;
 
     private PromptSettings? _settings;
+    private int _loadVersion;
 
     [ObservableProperty]
     public partial string? Prompt { get; set; }
@@ -88,6 +89,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [RelayCommand]
     private void ResetPage()
     {
+        Interlocked.Increment(ref _loadVersion);
         Prompt = string.Empty;
         NegativePrompt = string.Empty;
         SelectedPromptStyles.Clear();
@@ -102,6 +104,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
     public override void ApplyQueryAttributes(IDictionary<string, object> query)
     {
+        Interlocked.Increment(ref _loadVersion);
         if (query.TryGetValue(NavigationParams.PromptSettings, out var promptSettings) &&
             promptSettings is PromptSettings settings)
         {
@@ -132,6 +135,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
             return;
         }
 
+        var loadVersion = Volatile.Read(ref _loadVersion);
         var configuredStyles = _settings.PromptStyles?.ToList();
         var configuredLoras = _settings.Loras?.ToList();
 
@@ -159,8 +163,17 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
                     await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
+                        if (loadVersion != Volatile.Read(ref _loadVersion))
+                        {
+                            return;
+                        }
+
                         AvailablePromptStyles = availablePromptStyles;
                         reconcileCollection(SelectedPromptStyles, matchingStyles, style => style.Name);
+                        if (_settings != null)
+                        {
+                            _settings.PromptStyles = SelectedPromptStyles.Distinct().ToList();
+                        }
                     });
                 }),
                 Task.Run(async () =>
@@ -175,8 +188,17 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
 
                     await _mainThreadService.InvokeOnMainThreadAsync(() =>
                     {
+                        if (loadVersion != Volatile.Read(ref _loadVersion))
+                        {
+                            return;
+                        }
+
                         AvailableLoras = availableLoras;
                         reconcileCollection(SelectedLoras, matchingLoras, lora => lora.Name);
+                        if (_settings != null)
+                        {
+                            _settings.Loras = SelectedLoras.Distinct().ToList();
+                        }
                     });
                 }));
         }
@@ -189,6 +211,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [RelayCommand]
     private void RemovePromptStyle(IPromptStyleViewModel promptStyleViewModel)
     {
+        Interlocked.Increment(ref _loadVersion);
         SelectedPromptStyles.Remove(promptStyleViewModel);
 
         if (_settings != null)
@@ -200,6 +223,7 @@ public partial class PromptPageViewModel : PageViewModel, IPromptPageViewModel
     [RelayCommand]
     private void RemoveLora(ILoraViewModel loraViewModel)
     {
+        Interlocked.Increment(ref _loadVersion);
         SelectedLoras.Remove(loraViewModel);
 
         if (_settings != null)

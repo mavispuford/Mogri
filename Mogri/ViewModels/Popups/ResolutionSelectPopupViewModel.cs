@@ -1,3 +1,4 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mogri.Enums;
@@ -108,7 +109,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
             Width = width;
         }
         else if (widthParam is string widthString &&
-            double.TryParse(widthString, out double widthParsed))
+            tryParseNumber(widthString, out double widthParsed))
         {
             Width = widthParsed;
         }
@@ -123,7 +124,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
             Height = height;
         }
         else if (heightParam is string heightString &&
-            double.TryParse(heightString, out double heightParsed))
+            tryParseNumber(heightString, out double heightParsed))
         {
             Height = heightParsed;
         }
@@ -239,7 +240,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
                     return _imageService.GetImageDimensionsFromStream(stream);
                 }, token);
 
-                if (!token.IsCancellationRequested && !_isDisappearing &&
+                if (!token.IsCancellationRequested && !_isDisappearing && ReferenceEquals(_loadImageCts, cts) &&
                     dimensions is { Width: > 0, Height: > 0 })
                 {
                     _sourceImageAspectWidth = dimensions.Value.Width;
@@ -249,7 +250,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
                 }
             }
 
-            if (!_isDisappearing && !token.IsCancellationRequested &&
+            if (!_isDisappearing && !token.IsCancellationRequested && ReferenceEquals(_loadImageCts, cts) &&
                 InitImageSource is SKBitmapImageSource { Bitmap: { Width: > 0, Height: > 0 } bitmap })
             {
                 _sourceImageAspectWidth = bitmap.Width;
@@ -261,6 +262,13 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
         {
             // Popup closed before image loading completed.
         }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _loadImageCts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
+        }
     }
 
     public override Task OnDisappearingAsync()
@@ -268,8 +276,9 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
         _isDisappearing = true;
         cancelAndDisposeLoadImageCts();
 
-        disposeImageSource(InitImageSource);
+        var oldSource = InitImageSource;
         InitImageSource = null;
+        disposeImageSource(oldSource);
 
         return base.OnDisappearingAsync();
     }
@@ -400,7 +409,7 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
     partial void OnWidthEntryValueChanged(string? value)
     {
         if (_isUpdating) return;
-        if (double.TryParse(value, out double width) && double.IsFinite(width))
+        if (tryParseNumber(value, out double width))
         {
             updateWidth(width, nameof(WidthEntryValue));
         }
@@ -409,10 +418,32 @@ public partial class ResolutionSelectPopupViewModel : PopupBaseViewModel, IResol
     partial void OnHeightEntryValueChanged(string? value)
     {
         if (_isUpdating) return;
-        if (double.TryParse(value, out double height) && double.IsFinite(height))
+        if (tryParseNumber(value, out double height))
         {
             updateHeight(height, nameof(HeightEntryValue));
         }
+    }
+
+    private static bool tryParseNumber(string? text, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        const NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+        var parsed = double.TryParse(trimmed, styles, CultureInfo.InvariantCulture, out value) ||
+                     double.TryParse(trimmed, styles, CultureInfo.CurrentCulture, out value);
+
+        if (!parsed || !double.IsFinite(value))
+        {
+            value = 0;
+            return false;
+        }
+
+        return true;
     }
 
     private void applyAspectRatio(double aspectWidth, double aspectHeight, params string[] excludeFromUpdate)

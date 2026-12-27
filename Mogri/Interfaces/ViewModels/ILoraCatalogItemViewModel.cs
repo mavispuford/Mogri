@@ -21,8 +21,6 @@ public interface ILoraCatalogItemViewModel : IBaseViewModel
 
     bool HasMetadataBadge { get; }
 
-    bool IsUnknownBaseModel { get; }
-
     bool IsSelected { get; set; }
 
     void InitWith(ILoraViewModel lora, bool supportsLoraMetadata, bool showAllLoras, bool isSelected);

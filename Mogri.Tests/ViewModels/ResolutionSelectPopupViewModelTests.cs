@@ -254,6 +254,35 @@ public class ResolutionSelectPopupViewModelTests
     }
 
     [Fact]
+    public void WidthEntryValue_UnderCommaDecimalCulture_DoesNotTreatDotAsThousandsSeparator()
+    {
+        // Arrange
+        var originalCulture = System.Globalization.CultureInfo.CurrentCulture;
+        var viewModel = CreateViewModel();
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.Width, 512d },
+            { NavigationParams.Height, 512d },
+            { NavigationParams.ModelType, ModelType.SD15 }
+        });
+
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+
+            // Act
+            viewModel.WidthEntryValue = "512.5";
+
+            // Assert
+            Assert.Equal(512, viewModel.Width);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
     public async Task MatchSourceImageAspectRatioCommand_RestoresSourceImageRatio_AndOnDisappearingDisposesBitmap()
     {
         // Arrange

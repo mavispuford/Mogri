@@ -15,10 +15,15 @@ public class LoraStrengthHelperTests
     [InlineData(1.0, 1.0)]
     [InlineData(1.98, 2.0)]
     [InlineData(3.5, 2.0)]
+    [InlineData(double.NaN, 0.0)]
+    [InlineData(double.PositiveInfinity, 0.0)]
     public void SnapToSliderStep_VariousValues_SnapsToStepAndClamps(double input, double expected)
     {
-        // Arrange & Act
-        var result = LoraStrengthHelper.SnapToSliderStep(input);
+        // Arrange
+        var value = input;
+
+        // Act
+        var result = LoraStrengthHelper.SnapToSliderStep(value);
 
         // Assert
         Assert.Equal(expected, result, precision: 6);
@@ -54,10 +59,13 @@ public class LoraStrengthHelperTests
 
     [Theory]
     [InlineData("0", true, 0.0)]
+    [InlineData("-0.0", true, 0.0)]
     [InlineData("1.25", true, 1.25)]
     [InlineData("-0.5", true, -0.5)]
     [InlineData("3.5", true, 3.5)]
     [InlineData("  0.8  ", true, 0.8)]
+    [InlineData("2e100", false, 0.0)]
+    [InlineData("1e5", false, 0.0)]
     [InlineData("", false, 0.0)]
     [InlineData("   ", false, 0.0)]
     [InlineData("-", false, 0.0)]
@@ -69,11 +77,15 @@ public class LoraStrengthHelperTests
         bool expectedSuccess,
         double expectedValue)
     {
-        // Arrange & Act
-        var success = LoraStrengthHelper.TryParseStrength(input, out var value);
+        // Arrange
+        var text = input;
+
+        // Act
+        var success = LoraStrengthHelper.TryParseStrength(text, out var value);
 
         // Assert
         Assert.Equal(expectedSuccess, success);
         Assert.Equal(expectedValue, value, precision: 6);
+        Assert.False(double.IsNegative(value) && value == 0.0);
     }
 }

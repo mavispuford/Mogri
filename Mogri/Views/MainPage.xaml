@@ -127,12 +127,12 @@
                                 BorderWidth="1"
                                 FontSize="12"
                                 Padding="12,6"
-                                MinimumHeightRequest="34" />
+                                MinimumHeightRequest="40" />
                         <Button Text="App Settings"
                                 Command="{Binding ShowAppSettingsCommand}"
                                 FontSize="12"
                                 Padding="12,6"
-                                MinimumHeightRequest="34" />
+                                MinimumHeightRequest="40" />
                     </HorizontalStackLayout>
                 </Grid>
             </Border>
@@ -190,7 +190,7 @@
                     <Border Style="{StaticResource AccentChipBorderStyle}"
                             IsVisible="{Binding HasSeedChip}"
                             Padding="10,2,2,2">
-                        <Grid ColumnDefinitions="auto, 36" ColumnSpacing="4" VerticalOptions="Center">
+                        <Grid ColumnDefinitions="auto, 40" ColumnSpacing="4" VerticalOptions="Center">
                             <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
                                 <HorizontalStackLayout.GestureRecognizers>
                                     <TapGestureRecognizer Command="{Binding ShowPromptSettingsCommand}" />
@@ -203,9 +203,9 @@
                                 <Label Text="{Binding SeedChipText}" Style="{StaticResource StatusChipLabelStyle}" />
                             </HorizontalStackLayout>
                             <ImageButton Grid.Column="1"
-                                         WidthRequest="36"
-                                         HeightRequest="36"
-                                         Padding="9"
+                                         WidthRequest="40"
+                                         HeightRequest="40"
+                                         Padding="10"
                                          BackgroundColor="Transparent"
                                          Command="{Binding ClearSeedCommand}"
                                          SemanticProperties.Description="Clear locked seed">
@@ -220,7 +220,7 @@
                     <Border Style="{StaticResource AccentChipBorderStyle}"
                             IsVisible="{Binding HasSourceChip}"
                             Padding="10,2,2,2">
-                        <Grid ColumnDefinitions="auto, 36" ColumnSpacing="4" VerticalOptions="Center">
+                        <Grid ColumnDefinitions="auto, 40" ColumnSpacing="4" VerticalOptions="Center">
                             <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
                                 <HorizontalStackLayout.GestureRecognizers>
                                     <TapGestureRecognizer Command="{Binding ShowImageToImageSettingsCommand}" />
@@ -233,9 +233,9 @@
                                 <Label Text="{Binding SourceChipText}" Style="{StaticResource StatusChipLabelStyle}" />
                             </HorizontalStackLayout>
                             <ImageButton Grid.Column="1"
-                                         WidthRequest="36"
-                                         HeightRequest="36"
-                                         Padding="9"
+                                         WidthRequest="40"
+                                         HeightRequest="40"
+                                         Padding="10"
                                          BackgroundColor="Transparent"
                                          Command="{Binding ClearSourceImageCommand}"
                                          SemanticProperties.Description="Clear source image">
@@ -357,7 +357,9 @@
                         HeightRequest="44"
                         VerticalOptions="Center"
                         BackgroundColor="{AppThemeBinding Light={StaticResource Primary}, Dark=Transparent}"
+                        TextColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource White}}"
                         BorderColor="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource Primary}}"
+                        BorderWidth="1"
                         IsVisible="{Binding ShowCancelButton}"/>
 
                 <VerticalStackLayout Grid.Column="1"

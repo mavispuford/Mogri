@@ -23,7 +23,7 @@
         <ToolbarItem Command="{Binding ResetValuesCommand}"
                      Text="Reset">
             <ToolbarItem.IconImageSource>
-                <FontImageSource Glyph="&#xe872;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
+                <FontImageSource Glyph="&#xf053;" FontFamily="{StaticResource IconFontRegular}" Size="24" Color="{OnPlatform Android={StaticResource MutedPeach}}" />
             </ToolbarItem.IconImageSource>
         </ToolbarItem>
     </views:BasePage.ToolbarItems>
@@ -42,7 +42,7 @@
 
                 <Image Grid.Row="0" Grid.Column="0" WidthRequest="32">
                     <Image.Source>
-                        <FontImageSource Glyph="&#xeb3f;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xeb3f;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </Image.Source>
                 </Image>
                 <Label Grid.Row="0" Grid.Column="1" Text="Backend:" VerticalTextAlignment="Center" Style="{StaticResource LabelHeader}" />
@@ -51,7 +51,7 @@
                 <!-- Server URL Section -->
                 <Image Grid.Row="2" Grid.Column="0" WidthRequest="32" IsVisible="{Binding IsServerUrlVisible}">
                     <Image.Source>
-                        <FontImageSource Glyph="&#xe30a;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xe30a;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </Image.Source>
                 </Image>
                 <Label Grid.Row="2" Grid.Column="1" Text="Server URL:" VerticalTextAlignment="Center" Style="{StaticResource LabelHeader}" IsVisible="{Binding IsServerUrlVisible}"/>
@@ -60,7 +60,7 @@
                 <!-- Auth Header Name Section -->
                 <Image Grid.Row="4" Grid.Column="0" WidthRequest="32" IsVisible="{Binding IsServerUrlVisible}">
                     <Image.Source>
-                        <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </Image.Source>
                 </Image>
                 <Label Grid.Row="4" Grid.Column="1" Text="Auth Header Name (optional):" VerticalTextAlignment="Center" Style="{StaticResource LabelHeader}" IsVisible="{Binding IsServerUrlVisible}"/>
@@ -69,7 +69,7 @@
                 <!-- Auth Header Value Section -->
                 <Image Grid.Row="6" Grid.Column="0" WidthRequest="32" IsVisible="{Binding IsServerUrlVisible}">
                     <Image.Source>
-                        <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </Image.Source>
                 </Image>
                 <Label Grid.Row="6" Grid.Column="1" Text="Auth Header Value (optional):" VerticalTextAlignment="Center" Style="{StaticResource LabelHeader}" IsVisible="{Binding IsServerUrlVisible}"/>
@@ -78,7 +78,7 @@
                 <!-- Comfy Cloud API Key Section -->
                 <Image Grid.Row="8" Grid.Column="0" WidthRequest="32" IsVisible="{Binding IsComfyCloudSelected}">
                     <Image.Source>
-                        <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{StaticResource Tertiary}" />
+                        <FontImageSource Glyph="&#xe897;" FontFamily="{StaticResource IconFontRegular}" Size="32" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                     </Image.Source>
                 </Image>
                 <Label Grid.Row="8" Grid.Column="1" Text="Comfy Cloud API Key:" VerticalTextAlignment="Center" Style="{StaticResource LabelHeader}" IsVisible="{Binding IsComfyCloudSelected}"/>

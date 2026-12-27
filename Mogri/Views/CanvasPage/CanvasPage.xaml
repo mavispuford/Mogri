@@ -84,8 +84,8 @@
                 <Setter Property="HeightRequest" Value="40" />
             </Style>
 
-            <Style x:Key="SecondaryContextButtonStyle" TargetType="Button">
-                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Secondary}, Dark=Transparent}" />
+            <Style x:Key="SecondaryContextButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Secondary}, Dark={StaticResource CadetEightyPercent}}" />
                 <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Primary}, Dark=White}" />
                 <Setter Property="BorderColor" Value="{AppThemeBinding Light=Transparent, Dark={StaticResource CadetFortyPercent}}" />
                 <Setter Property="BorderWidth" Value="1" />
@@ -274,7 +274,8 @@
                              CascadeInputTransparent="False"
                              Spacing="10">
             
-            <ScrollView Orientation="Horizontal"
+            <ScrollView x:Name="ContextButtonsScrollView"
+                        Orientation="Horizontal"
                         HorizontalScrollBarVisibility="Never"
                         HorizontalOptions="Center">
                 <HorizontalStackLayout x:Name="ContextButtonsLayout"
@@ -654,7 +655,7 @@
                         FontSize="12"
                         Padding="10,8"
                         MinimumWidthRequest="0"
-                        BackgroundColor="Transparent"
+                        BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource CadetEightyPercent}}"
                         TextColor="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}"
                         BorderColor="{AppThemeBinding Light={StaticResource SteelRed}, Dark={StaticResource Eva}}"
                         BorderWidth="1"

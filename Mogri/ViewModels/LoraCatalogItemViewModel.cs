@@ -26,22 +26,11 @@ public partial class LoraCatalogItemViewModel : BaseViewModel, ILoraCatalogItemV
 
     public bool HasMetadataBadge => !string.IsNullOrWhiteSpace(MetadataBadgeText);
 
-    public bool IsUnknownBaseModel => Lora.BaseModel == LoraBaseModel.Unknown;
-
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
 
     public LoraCatalogItemViewModel()
     {
-    }
-
-    public LoraCatalogItemViewModel(
-        ILoraViewModel lora,
-        bool supportsLoraMetadata,
-        bool showAllLoras,
-        bool isSelected)
-    {
-        InitWith(lora, supportsLoraMetadata, showAllLoras, isSelected);
     }
 
     public void InitWith(
@@ -66,7 +55,6 @@ public partial class LoraCatalogItemViewModel : BaseViewModel, ILoraCatalogItemV
         MetadataBadgeText = resolveMetadataBadge(lora.BaseModel, supportsLoraMetadata, showAllLoras);
         OnPropertyChanged(nameof(MetadataBadgeText));
         OnPropertyChanged(nameof(HasMetadataBadge));
-        OnPropertyChanged(nameof(IsUnknownBaseModel));
         IsSelected = isSelected;
     }
 

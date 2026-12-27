@@ -189,18 +189,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
     {
         _lastInitShowedErrorAlert = false;
 
-        if (_stableDiffusionService.Initialized && !_forceReinitialize)
-        {
-            ServerConnected = true;
-            CurrentCapabilities = _stableDiffusionService.Capabilities;
-            _hasAttemptedConnection = true;
-            _isConnectionConfigured = true;
-            refreshStatusSummary();
-            return true;
-        }
-
-        _forceReinitialize = false;
         var selectedBackend = getSelectedBackendName();
+        var backendChanged = !string.Equals(ActiveBackendName, selectedBackend, StringComparison.Ordinal);
         ActiveBackendName = selectedBackend;
 
         try
@@ -208,9 +198,33 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
             _isConnectionConfigured = await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend);
             if (!_isConnectionConfigured)
             {
+                _forceReinitialize = false;
+                _stableDiffusionService.ResetActiveBackend();
                 ServerConnected = false;
                 CurrentCapabilities = BackendCapabilities.None;
+                _hasAttemptedConnection = true;
+                if (backendChanged)
+                {
+                    _settings.Model = null;
+                }
+
+                refreshStatusSummary();
                 return false;
+            }
+
+            if (_stableDiffusionService.Initialized && !_forceReinitialize && !backendChanged)
+            {
+                ServerConnected = true;
+                CurrentCapabilities = _stableDiffusionService.Capabilities;
+                _hasAttemptedConnection = true;
+                refreshStatusSummary();
+                return true;
+            }
+
+            _forceReinitialize = false;
+            if (backendChanged)
+            {
+                _settings.Model = null;
             }
 
             await LoadingCoordinator.ShowAsync("Connecting...");
@@ -424,9 +438,11 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         ActiveBackendName = selectedBackend;
         if (!await _connectionSettingsService.HasConfiguredConnectionAsync(selectedBackend))
         {
+            _stableDiffusionService.ResetActiveBackend();
             _isConnectionConfigured = false;
             _hasAttemptedConnection = true;
             ServerConnected = false;
+            CurrentCapabilities = BackendCapabilities.None;
             refreshStatusSummary();
 
             var openSettings = BackendConnectionHelper.IsComfyCloudBackend(selectedBackend)
@@ -555,6 +571,15 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
         }
         catch (Exception e)
         {
+            foreach (var resultItem in Results)
+            {
+                if (resultItem.IsLoading)
+                {
+                    resultItem.IsLoading = false;
+                    resultItem.Failed = true;
+                }
+            }
+
             await _popupService.DisplayErrorAsync(e, "Unable to start image generation. Please try again.");
             IsGenerating = false;
             setKeepScreenOn(false);
@@ -588,6 +613,8 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                     }
                 }
 
+                var wasCancelled = !result.Success && string.Equals(result.ErrorMessage, "Generation cancelled.", StringComparison.Ordinal);
+
                 if (result.Success)
                 {
                     foreach (var image in result.Images)
@@ -599,11 +626,20 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                             resultItem.Settings = image.Settings;
                             resultItem.InternalUri = image.InternalUri;
 
-                            await retrieveResultImageAsync(resultItem, image.InternalUri);
+                            try
+                            {
+                                await retrieveResultImageAsync(resultItem, image.InternalUri);
+                            }
+                            catch (Exception ex)
+                            {
+                                System.Diagnostics.Debug.WriteLine($"Error retrieving result image '{image.InternalUri}': {ex}");
+                                resultItem.IsLoading = false;
+                                resultItem.Failed = true;
+                            }
                         }
                     }
                 }
-                else if (result.ErrorMessage != "Generation cancelled.")
+                else if (!wasCancelled)
                 {
                     var userError = !string.IsNullOrWhiteSpace(result.ErrorTitle) && !string.IsNullOrWhiteSpace(result.ErrorMessage)
                         ? new UserErrorMessage(result.ErrorTitle, result.ErrorMessage, result.ErrorDetails)
@@ -612,13 +648,24 @@ public partial class MainPageViewModel : PageViewModel, IMainPageViewModel
                     await _popupService.DisplayErrorAsync(userError);
                 }
 
-                // Any remaining results that weren't set have failed
-                foreach (var resultItem in Results)
+                if (wasCancelled)
                 {
-                    if (resultItem.IsLoading)
+                    var pendingItems = Results.Where(item => item.IsLoading).ToList();
+                    foreach (var pendingItem in pendingItems)
                     {
-                        resultItem.IsLoading = false;
-                        resultItem.Failed = true;
+                        Results.Remove(pendingItem);
+                    }
+                }
+                else
+                {
+                    // Any remaining results that weren't set have failed
+                    foreach (var resultItem in Results)
+                    {
+                        if (resultItem.IsLoading)
+                        {
+                            resultItem.IsLoading = false;
+                            resultItem.Failed = true;
+                        }
                     }
                 }
 

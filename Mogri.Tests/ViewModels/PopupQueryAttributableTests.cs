@@ -14,6 +14,11 @@ public class PopupQueryAttributableTests
     [InlineData(typeof(PopupBaseViewModel))]
     [InlineData(typeof(HistoryItemPopupViewModel))]
     [InlineData(typeof(ResultItemPopupViewModel))]
+    [InlineData(typeof(CanvasSendModePopupViewModel))]
+    [InlineData(typeof(SearchableOptionPopupViewModel))]
+    [InlineData(typeof(CanvasHistoryPopupViewModel))]
+    [InlineData(typeof(PromptStyleEditPopupViewModel))]
+    [InlineData(typeof(ResolutionSelectPopupViewModel))]
     public void PopupViewModel_ImplementsPopupQueryAttributableAndNotShellQueryAttributable(Type viewModelType)
     {
         // Arrange / Act

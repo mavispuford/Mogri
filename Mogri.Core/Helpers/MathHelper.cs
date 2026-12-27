@@ -2,6 +2,9 @@ using System.Globalization;
 
 namespace Mogri.Helpers;
 
+/// <summary>
+/// Provides aspect ratio parsing, formatting, dimension clamping, and locked-ratio resolution math helpers.
+/// </summary>
 public static class MathHelper
 {
     public static (double AspectRatioDouble, string AspectRatioString, int Gcd, int AspectWidth, int AspectHeight) CalculateAspectRatio(double width, double height)

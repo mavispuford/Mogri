@@ -601,11 +601,23 @@ public partial class CanvasPage : BasePage
     }
 
 
+    protected override void OnNavigatedFrom(NavigatedFromEventArgs args)
+    {
+        base.OnNavigatedFrom(args);
+
+        if (args.IsDestinationPageACommunityToolkitPopupPage())
+        {
+            return;
+        }
+
+        resetTextInteractionState(clearSelection: true, clearTapState: true);
+    }
+
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
         resetCanvasMultiTouchState();
-        resetTextInteractionState(clearSelection: true, clearTapState: true);
+        resetTextInteractionState(clearSelection: false, clearTapState: true);
         _currentLine?.Dispose();
         _currentLine = null;
         _segmentationLine?.Dispose();
@@ -613,6 +625,7 @@ public partial class CanvasPage : BasePage
         TemporaryCanvasView.SizeChanged -= TemporaryCanvasView_SizeChanged;
         ActionsContainer.SizeChanged -= ActionsContainer_SizeChanged;
         ZoomContainer.ScaleChanged -= OnZoomScaleChanged;
+        HideSliders(animate: false);
         disposeTimers();
     }
 

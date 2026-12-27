@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Interfaces.ViewModels.Popups;
@@ -31,7 +32,9 @@ public partial class ResultItemPopupViewModel : PopupBaseViewModel, IResultItemP
         if (query.TryGetValue(NavigationParams.ImageResultItems, out var imageResultItemsParam) &&
             imageResultItemsParam is IList<IResultItemViewModel> imageResultItems)
         {
-            _resultItems = imageResultItems;
+            _resultItems = imageResultItems
+                .Where(item => !item.Failed && !string.IsNullOrEmpty(item.InternalUri))
+                .ToList();
         }
 
         if (query.TryGetValue(NavigationParams.ImageResultItem, out var imageResultParam) &&
@@ -68,15 +71,28 @@ public partial class ResultItemPopupViewModel : PopupBaseViewModel, IResultItemP
     [RelayCommand]
     private async Task Save()
     {
-        if (ResultItem == null) return;
+        if (ResultItem == null || string.IsNullOrEmpty(ResultItem.InternalUri))
+        {
+            return;
+        }
 
-        using var stream = await _fileService.GetFileStreamFromInternalStorageAsync(ResultItem.InternalUri);
+        try
+        {
+            using var stream = await _fileService.GetFileStreamFromInternalStorageAsync(ResultItem.InternalUri);
 
-        if (stream == null) return;
+            if (stream == null)
+            {
+                return;
+            }
 
-        await _fileService.WriteImageFileToExternalStorageAsync(Path.GetFileName(ResultItem.InternalUri), stream);
+            await _fileService.WriteImageFileToExternalStorageAsync(Path.GetFileName(ResultItem.InternalUri), stream);
 
-        await _toastService.ShowAsync("Image saved.");
+            await _toastService.ShowAsync("Image saved.");
+        }
+        catch (Exception ex)
+        {
+            await _popupService.DisplayErrorAsync(ex, "Failed to save image. Please try again.");
+        }
     }
 
     [RelayCommand]

@@ -17,10 +17,6 @@ public interface ISelectedLoraItemViewModel : IBaseViewModel
 
     bool HasFolderSubtitle { get; }
 
-    double SliderMinimum { get; }
-
-    double SliderMaximum { get; }
-
     double Strength { get; set; }
 
     string StrengthText { get; set; }

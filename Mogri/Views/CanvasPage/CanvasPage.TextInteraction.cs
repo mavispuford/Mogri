@@ -249,9 +249,10 @@ public partial class CanvasPage
         setSelectedTextElement(tappedTextElement);
 
         var now = DateTime.UtcNow;
+        var maxTapMovement = MaxTapMovementInViewPixels / Math.Max(1f, (float)MaskGrid.Scale);
         var isDoubleTap = _textInteraction.LastTapElementId == tappedTextElement.Id
             && (now - _textInteraction.LastTapTimestampUtc).TotalMilliseconds <= DoubleTapThresholdMilliseconds
-            && getPointDistance(_textInteraction.LastTapViewLocation, viewLocation) <= MaxTapMovementInViewPixels;
+            && getPointDistance(_textInteraction.LastTapViewLocation, viewLocation) <= maxTapMovement;
 
         if (isDoubleTap)
         {
@@ -283,7 +284,8 @@ public partial class CanvasPage
             return false;
         }
 
-        return getPointDistance(startPoint, viewLocation) <= MaxTapMovementInViewPixels;
+        var maxTapMovement = MaxTapMovementInViewPixels / Math.Max(1f, (float)MaskGrid.Scale);
+        return getPointDistance(startPoint, viewLocation) <= maxTapMovement;
     }
 
     private bool tryGetActiveTransformPoints(out SKPoint firstPoint, out SKPoint secondPoint)

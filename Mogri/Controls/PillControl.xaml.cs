@@ -71,7 +71,17 @@ public partial class PillControl : ContentView
             {
                 if (!token.IsCancellationRequested && Handler != null)
                 {
-                    await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
+                    try
+                    {
+                        await this.ScaleToAsync(1, 250u, Easing.CubicInOut);
+                    }
+                    finally
+                    {
+                        if (!token.IsCancellationRequested && Handler != null && Scale < 1)
+                        {
+                            Scale = 1;
+                        }
+                    }
                 }
             });
         }

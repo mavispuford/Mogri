@@ -11,8 +11,6 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
 {
     ModelType SelectedModelType { get; set; }
 
-    List<ModelType> AvailableModelTypes { get; set; }
-
     List<ModelTypeOption> AvailableModelTypeOptions { get; }
 
     ModelTypeOption? SelectedModelTypeOption { get; set; }
@@ -94,8 +92,6 @@ public interface IGenerationSettingsPageViewModel : IPageViewModel
     string? Height { get; set; }
 
     string? Seed { get; set; }
-
-    string? SeedPlaceholder { get; set; }
 
     bool IsSeedLocked { get; }
 

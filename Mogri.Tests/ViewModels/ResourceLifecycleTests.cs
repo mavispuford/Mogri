@@ -583,8 +583,8 @@ public class ResourceLifecycleTests
             .Setup(service => service.PickSinglePhotoAsync())
             .ReturnsAsync(new FileResult("test.png"));
         popupService
-            .Setup(service => service.DisplayAlertAsync("Error", "Failed to load image", "OK"))
-            .Returns(Task.CompletedTask);
+            .Setup(service => service.DisplayAlertAsync("Error", "Failed to load image. Please try again.", "Details", "OK"))
+            .ReturnsAsync(false);
 
         var fileService = new Mock<IFileService>();
         fileService

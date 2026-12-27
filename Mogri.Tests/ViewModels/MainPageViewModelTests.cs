@@ -436,6 +436,187 @@ public class MainPageViewModelTests
         Assert.True(viewModel.ShowDisconnectedBanner);
     }
 
+    [Fact]
+    public async Task OnGenerationCompleted_WhenCancelled_RemovesPendingLoadingPlaceholdersWithoutMarkingFailed()
+    {
+        // Arrange
+        var (viewModel, _, _, generationTaskCoordinator, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true);
+        var pendingItem = new Mock<IResultItemViewModel>();
+        pendingItem.SetupAllProperties();
+        pendingItem.Object.IsLoading = true;
+        pendingItem.Object.Failed = false;
+        viewModel.Results.Add(pendingItem.Object);
+
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        generationTaskCoordinator.Raise(
+            c => c.Completed += null,
+            generationTaskCoordinator.Object,
+            new GenerationTaskResult { Success = false, ErrorMessage = "Generation cancelled." });
+
+        // Assert
+        Assert.Empty(viewModel.Results);
+        Assert.False(pendingItem.Object.Failed);
+    }
+
+    [Fact]
+    public async Task Create_WhenStartAsyncThrows_MarksLoadingPlaceholdersAsFailed()
+    {
+        // Arrange
+        var (viewModel, _, _, generationTaskCoordinator, _) = CreateMainPageViewModel(
+            Constants.BackendNames.SdForgeNeo,
+            hasConfiguredConnection: true);
+        generationTaskCoordinator
+            .Setup(c => c.StartAsync(It.IsAny<GenerationTaskRequest>()))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+
+        // Act
+        await viewModel.CreateCommand.ExecuteAsync(null);
+
+        // Assert
+        var tile = Assert.Single(viewModel.Results);
+        Assert.False(tile.IsLoading);
+        Assert.True(tile.Failed);
+        Assert.False(viewModel.IsGenerating);
+    }
+
+    [Fact]
+    public async Task Create_AfterCanvasSnip_MarksResultItemsWithCanvasSnipProvenanceAndPopupForwardsOnlyForCanvas()
+    {
+        // Arrange
+        var createdItems = new List<IResultItemViewModel>();
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider
+            .Setup(sp => sp.GetService(typeof(IResultItemViewModel)))
+            .Returns(() =>
+            {
+                var item = new Mock<IResultItemViewModel>();
+                item.SetupAllProperties();
+                createdItems.Add(item.Object);
+                return item.Object;
+            });
+
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true);
+        imageGenerationCoordinator.Setup(c => c.CheckServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        imageGenerationCoordinator.SetupGet(c => c.Capabilities).Returns(BackendCapabilities.None);
+
+        var connectionSettingsService = new Mock<IBackendConnectionSettingsService>();
+        connectionSettingsService
+            .Setup(s => s.GetSelectedBackend(Constants.BackendNames.SdForgeNeo))
+            .Returns(Constants.BackendNames.SdForgeNeo);
+        connectionSettingsService
+            .Setup(s => s.HasConfiguredConnectionAsync(Constants.BackendNames.SdForgeNeo, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var deviceDisplay = new Mock<IDeviceDisplay>();
+        deviceDisplay.SetupProperty(d => d.KeepScreenOn);
+
+        var mainViewModel = new MainPageViewModel(
+            new Mock<IFileService>().Object,
+            imageGenerationCoordinator.Object,
+            new Mock<IGenerationTaskCoordinator>().Object,
+            serviceProvider.Object,
+            new Mock<IImageService>().Object,
+            new Mock<IPopupService>().Object,
+            new Mock<ICheckpointSettingsService>().Object,
+            new Mock<IAnimationService>().Object,
+            new Mock<IToastService>().Object,
+            new Mock<IHapticsService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            connectionSettingsService.Object,
+            deviceDisplay.Object);
+
+        mainViewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.InitImgString, "data:image/png;base64,AQID" },
+            { NavigationParams.IsBoundingBoxSnip, true }
+        });
+
+        await mainViewModel.CreateCommand.ExecuteAsync(null);
+        var resultItem = Assert.Single(createdItems);
+        resultItem.InternalUri = "snip-result.png";
+
+        var popupService = new Mock<IPopupService>();
+        var forwarded = new List<IDictionary<string, object>>();
+        popupService
+            .Setup(p => p.ClosePopupAsync(It.IsAny<Mogri.Interfaces.ViewModels.Popups.IPopupBaseViewModel>(), It.IsAny<object?>()))
+            .Callback<Mogri.Interfaces.ViewModels.Popups.IPopupBaseViewModel, object?>((_, param) =>
+            {
+                if (param is IDictionary<string, object> dict)
+                {
+                    forwarded.Add(dict);
+                }
+            })
+            .Returns(Task.CompletedTask);
+
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.GetFileStreamFromInternalStorageAsync("snip-result.png"))
+            .ReturnsAsync(() => new MemoryStream([1, 2, 3]));
+
+        var popupViewModel = new ResultItemPopupViewModel(popupService.Object, fileService.Object, new Mock<IToastService>().Object)
+        {
+            ResultItem = resultItem
+        };
+
+        // Act
+        await popupViewModel.SendToCanvasCommand.ExecuteAsync(null);
+        await popupViewModel.ImageToImageCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.True(resultItem.IsFromCanvasSnip);
+        Assert.Equal(2, forwarded.Count);
+        Assert.True(Assert.IsType<bool>(forwarded[0][NavigationParams.IsBoundingBoxSnip]));
+        Assert.False(forwarded[1].ContainsKey(NavigationParams.IsBoundingBoxSnip));
+    }
+
+    [Fact]
+    public async Task ResultItemPopupViewModel_SwipeAndSave_SkipsFailedItemsAndGuardsNullUri()
+    {
+        // Arrange
+        var validFirst = new Mock<IResultItemViewModel>();
+        validFirst.SetupAllProperties();
+        validFirst.Object.InternalUri = "first.png";
+        validFirst.Object.Failed = false;
+
+        var failedMiddle = new Mock<IResultItemViewModel>();
+        failedMiddle.SetupAllProperties();
+        failedMiddle.Object.InternalUri = null!;
+        failedMiddle.Object.Failed = true;
+
+        var validLast = new Mock<IResultItemViewModel>();
+        validLast.SetupAllProperties();
+        validLast.Object.InternalUri = "last.png";
+        validLast.Object.Failed = false;
+
+        var fileService = new Mock<IFileService>();
+        var popupViewModel = new ResultItemPopupViewModel(
+            new Mock<IPopupService>().Object,
+            fileService.Object,
+            new Mock<IToastService>().Object);
+
+        popupViewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.ImageResultItems, new List<IResultItemViewModel> { validFirst.Object, failedMiddle.Object, validLast.Object } },
+            { NavigationParams.ImageResultItem, validFirst.Object }
+        });
+
+        // Act
+        await popupViewModel.SwipeLeftCommand.ExecuteAsync(null);
+        var afterSwipe = popupViewModel.ResultItem;
+        popupViewModel.ResultItem = failedMiddle.Object;
+        await popupViewModel.SaveCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Same(validLast.Object, afterSwipe);
+        fileService.Verify(f => f.GetFileStreamFromInternalStorageAsync(It.IsAny<string>()), Times.Never);
+    }
+
     private static (
         MainPageViewModel ViewModel,
         Mock<IPopupService> PopupService,
@@ -467,7 +648,13 @@ public class MainPageViewModelTests
         var serviceProvider = new Mock<IServiceProvider>();
         serviceProvider
             .Setup(sp => sp.GetService(typeof(IResultItemViewModel)))
-            .Returns(() => new Mock<IResultItemViewModel>().Object);
+            .Returns(() =>
+            {
+                var item = new Mock<IResultItemViewModel>();
+                item.SetupAllProperties();
+                item.Object.IsLoading = true;
+                return item.Object;
+            });
 
         var imageService = new Mock<IImageService>();
 
