@@ -111,6 +111,8 @@ public class ImageGenerationCoordinator : IImageGenerationCoordinator
 
     public Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default) => ActiveBackend.GetCurrentModelTypeAsync(cancellationToken);
 
+    public Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default) => ActiveBackend.DetectModelTypeAsync(model, cancellationToken);
+
     public Task SaveSettingsAsync(PromptSettings settings, CancellationToken cancellationToken = default)
     {
         var backend = ActiveBackend;

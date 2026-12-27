@@ -44,6 +44,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILoraMetadataCacheService _loraMetadataCacheService;
+    private readonly IModelMetadataCacheService _modelMetadataCacheService;
     private readonly IBackendConnectionSettingsService _connectionSettingsService;
     private readonly IPreferences _preferences;
     private ComfyUiClient? _client;
@@ -76,6 +77,8 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
 
     private const int MaxConcurrentLoraMetadataRequests = 6;
     private static readonly TimeSpan LoraMetadataRequestTimeout = TimeSpan.FromSeconds(5);
+    private const int MaxConcurrentModelMetadataRequests = 6;
+    private static readonly TimeSpan ModelMetadataRequestTimeout = TimeSpan.FromSeconds(5);
 
     private readonly object _loraMetadataSync = new();
     private List<CachedLora> _loras = new();
@@ -83,6 +86,13 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
     private string? _cachedLoraServerUrl;
     private CancellationTokenSource? _loraMetadataCts;
     private int _loraSnapshotVersion;
+
+    private readonly object _modelMetadataSync = new();
+    private Dictionary<string, ModelType?> _cachedModelTypes = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)> _modelSources = new(StringComparer.OrdinalIgnoreCase);
+    private string? _cachedModelServerUrl;
+    private CancellationTokenSource? _modelMetadataCts;
+    private int _modelSnapshotVersion;
 
     private readonly object _softMaskCacheSync = new();
     private readonly SemaphoreSlim _softMaskProcessingGate = new(1, 1);
@@ -96,6 +106,8 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
     protected virtual bool UsesComfyCloudApiKey => false;
 
     protected virtual bool SupportsLoraMetadataEndpoint => true;
+
+    protected virtual bool SupportsModelMetadataEndpoint => true;
 
     public bool Initialized { get; private set; }
     
@@ -124,12 +136,14 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
         ILoraMetadataCacheService loraMetadataCacheService,
+        IModelMetadataCacheService modelMetadataCacheService,
         IBackendConnectionSettingsService connectionSettingsService,
         IPreferences preferences)
     {
         _httpClientFactory = httpClientFactory;
         _serviceProvider = serviceProvider;
         _loraMetadataCacheService = loraMetadataCacheService ?? throw new ArgumentNullException(nameof(loraMetadataCacheService));
+        _modelMetadataCacheService = modelMetadataCacheService ?? throw new ArgumentNullException(nameof(modelMetadataCacheService));
         _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
     }
@@ -144,6 +158,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         _authHeaderValue = null;
         _targetedObjectInfoUnsupported = false;
         resetLoraMetadataState();
+        resetModelMetadataState();
         disposeClients();
 
         try
@@ -215,6 +230,13 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
                 _cachedLoraServerUrl = _baseUrl;
             }
 
+            var loadedModelCache = await _modelMetadataCacheService.LoadAsync(_baseUrl, cancellationToken);
+            lock (_modelMetadataSync)
+            {
+                _cachedModelTypes = new Dictionary<string, ModelType?>(loadedModelCache, StringComparer.OrdinalIgnoreCase);
+                _cachedModelServerUrl = _baseUrl;
+            }
+
             // 2. Create Kiota Client
             // Since we need custom headers/base url, we can use the HttpClientAdapter
             var authProvider = new AnonymousAuthenticationProvider(); // We handle auth in HttpClient or manual headers
@@ -244,6 +266,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         if (httpClient == null) return;
 
         cancelLoraMetadataPrefetch();
+        cancelModelMetadataPrefetch();
 
         try
         {
@@ -263,11 +286,21 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             var newModels = new List<IModelViewModel>(
                 parsedResources.CheckpointModels.Count + parsedResources.DiffusionModels.Count);
             var seenModelKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var newModelSources = new Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)>(StringComparer.OrdinalIgnoreCase);
 
             var newCheckpointModels = new List<string>(parsedResources.CheckpointModels.Count);
             foreach (var name in parsedResources.CheckpointModels)
             {
                 newCheckpointModels.Add(name);
+                if (newModelSources.TryGetValue(name, out var existingSource))
+                {
+                    newModelSources[name] = (true, existingSource.IsDiffusionModel);
+                }
+                else
+                {
+                    newModelSources[name] = (true, false);
+                }
+
                 if (seenModelKeys.Add(name))
                 {
                     newModels.Add(new ModelViewModel
@@ -282,6 +315,15 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             foreach (var name in parsedResources.DiffusionModels)
             {
                 newDiffusionModels.Add(name);
+                if (newModelSources.TryGetValue(name, out var existingSource))
+                {
+                    newModelSources[name] = (existingSource.IsCheckpoint, true);
+                }
+                else
+                {
+                    newModelSources[name] = (false, true);
+                }
+
                 if (seenModelKeys.Add(name))
                 {
                     newModels.Add(new ModelViewModel
@@ -316,6 +358,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             }
 
             scheduleLoraMetadataPrefetch(new List<string>(parsedResources.LoraNames));
+            scheduleModelMetadataPrefetch(newModels, newModelSources);
         }
         catch (Exception ex)
         {
@@ -1267,7 +1310,16 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
     {
         lock (_resourcesSync)
         {
-            return Task.FromResult(new List<IModelViewModel>(_models));
+            var snapshot = _models
+                .Select(m => (IModelViewModel)new ModelViewModel
+                {
+                    DisplayName = m.DisplayName,
+                    Key = m.Key,
+                    DetectedModelType = m.DetectedModelType
+                })
+                .ToList();
+
+            return Task.FromResult(snapshot);
         }
     }
 
@@ -1606,6 +1658,370 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
             or HttpStatusCode.NotImplemented;
     }
 
+    private void resetModelMetadataState()
+    {
+        CancellationTokenSource? previousCts;
+
+        lock (_modelMetadataSync)
+        {
+            _modelSnapshotVersion++;
+            previousCts = _modelMetadataCts;
+            _modelMetadataCts = null;
+            _cachedModelTypes.Clear();
+            _modelSources.Clear();
+            _cachedModelServerUrl = null;
+        }
+
+        cancelCtsSafely(previousCts);
+    }
+
+    private void cancelModelMetadataPrefetch()
+    {
+        CancellationTokenSource? previousCts;
+
+        lock (_modelMetadataSync)
+        {
+            _modelSnapshotVersion++;
+            previousCts = _modelMetadataCts;
+            _modelMetadataCts = null;
+        }
+
+        cancelCtsSafely(previousCts);
+    }
+
+    private void scheduleModelMetadataPrefetch(
+        List<IModelViewModel> discoveredModels,
+        Dictionary<string, (bool IsCheckpoint, bool IsDiffusionModel)> modelSources)
+    {
+        var uncachedModels = new List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)>();
+        var currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, ModelType?>? prunedCacheSnapshot = null;
+        CancellationTokenSource? previousCts;
+        CancellationTokenSource? newCts = null;
+        CancellationToken snapshotToken = default;
+        HttpClient? httpClient = null;
+        string? serverUrl;
+        int snapshotVersion;
+        bool cachePruned;
+
+        lock (_modelMetadataSync)
+        {
+            _modelSources = modelSources;
+
+            foreach (var model in discoveredModels)
+            {
+                var key = model.Key;
+                currentKeys.Add(key);
+
+                if (_cachedModelTypes.TryGetValue(key, out var cachedModelType))
+                {
+                    model.DetectedModelType = cachedModelType;
+                }
+                else
+                {
+                    model.DetectedModelType = ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred)
+                        ? inferred
+                        : null;
+
+                    if (!string.IsNullOrWhiteSpace(key))
+                    {
+                        var source = modelSources.TryGetValue(key, out var entry)
+                            ? entry
+                            : (IsCheckpoint: true, IsDiffusionModel: false);
+                        uncachedModels.Add((key, source.IsCheckpoint, source.IsDiffusionModel));
+                    }
+                }
+            }
+
+            var removedKeys = _cachedModelTypes.Keys
+                .Where(key => !currentKeys.Contains(key))
+                .ToList();
+            cachePruned = removedKeys.Count > 0;
+            foreach (var removedKey in removedKeys)
+            {
+                _cachedModelTypes.Remove(removedKey);
+            }
+
+            _modelSnapshotVersion++;
+            snapshotVersion = _modelSnapshotVersion;
+            previousCts = _modelMetadataCts;
+            _modelMetadataCts = null;
+            serverUrl = _cachedModelServerUrl ?? _baseUrl;
+
+            if (SupportsModelMetadataEndpoint && uncachedModels.Count > 0 && _httpClient != null)
+            {
+                newCts = new CancellationTokenSource();
+                snapshotToken = newCts.Token;
+                _modelMetadataCts = newCts;
+                httpClient = _httpClient;
+            }
+            else if (cachePruned && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                prunedCacheSnapshot = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        cancelCtsSafely(previousCts);
+
+        if (newCts != null && httpClient != null)
+        {
+            _ = prefetchModelMetadataAsync(httpClient, serverUrl, uncachedModels, snapshotVersion, cachePruned, newCts, snapshotToken);
+        }
+        else if (prunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(serverUrl))
+        {
+            _ = saveModelMetadataCacheSafelyAsync(serverUrl, prunedCacheSnapshot);
+        }
+    }
+
+    private async Task prefetchModelMetadataAsync(
+        HttpClient httpClient,
+        string? serverUrl,
+        List<(string Key, bool IsCheckpoint, bool IsDiffusionModel)> uncachedModels,
+        int snapshotVersion,
+        bool cachePruned,
+        CancellationTokenSource snapshotCts,
+        CancellationToken snapshotToken)
+    {
+        var resolvedResults = new (bool HasResolved, ModelType? ModelType)[uncachedModels.Count];
+        var endpointUnsupported = 0;
+
+        try
+        {
+            using var semaphore = new SemaphoreSlim(MaxConcurrentModelMetadataRequests, MaxConcurrentModelMetadataRequests);
+            var tasks = new Task[uncachedModels.Count];
+
+            for (var i = 0; i < uncachedModels.Count; i++)
+            {
+                var resultIndex = i;
+                var modelEntry = uncachedModels[i];
+                tasks[i] = fetchSingleModelMetadataAsync(
+                    httpClient,
+                    modelEntry.Key,
+                    modelEntry.IsCheckpoint,
+                    modelEntry.IsDiffusionModel,
+                    resultIndex,
+                    resolvedResults,
+                    semaphore,
+                    snapshotToken,
+                    () => Volatile.Read(ref endpointUnsupported) != 0,
+                    () => Interlocked.Exchange(ref endpointUnsupported, 1));
+            }
+
+            await Task.WhenAll(tasks);
+        }
+        catch
+        {
+            // Keep existing fallback classifications when background prefetching fails unexpectedly.
+        }
+        finally
+        {
+            var updatedTypes = new List<(string Key, ModelType? ModelType)>();
+            Dictionary<string, ModelType?>? snapshotToPersist = null;
+
+            lock (_modelMetadataSync)
+            {
+                if (snapshotVersion == _modelSnapshotVersion && !snapshotToken.IsCancellationRequested)
+                {
+                    var hasResolvedEntries = false;
+                    for (var i = 0; i < uncachedModels.Count; i++)
+                    {
+                        if (!resolvedResults[i].HasResolved)
+                        {
+                            continue;
+                        }
+
+                        var modelKey = uncachedModels[i].Key;
+                        var resolvedType = resolvedResults[i].ModelType;
+                        _cachedModelTypes[modelKey] = resolvedType;
+                        updatedTypes.Add((modelKey, resolvedType));
+                        hasResolvedEntries = true;
+                    }
+
+                    if ((hasResolvedEntries || cachePruned) && !string.IsNullOrWhiteSpace(serverUrl))
+                    {
+                        snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (ReferenceEquals(_modelMetadataCts, snapshotCts))
+                {
+                    _modelMetadataCts = null;
+                }
+            }
+
+            snapshotCts.Dispose();
+
+            var anyModelTypeChanged = false;
+            if (updatedTypes.Count > 0)
+            {
+                lock (_resourcesSync)
+                {
+                    foreach (var (modelKey, resolvedType) in updatedTypes)
+                    {
+                        var existing = _models.FirstOrDefault(m => string.Equals(m.Key, modelKey, StringComparison.OrdinalIgnoreCase));
+                        if (existing != null && existing.DetectedModelType != resolvedType)
+                        {
+                            existing.DetectedModelType = resolvedType;
+                            anyModelTypeChanged = true;
+                        }
+                    }
+                }
+            }
+
+            if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                await saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+            }
+
+            if (anyModelTypeChanged)
+            {
+                try
+                {
+                    WeakReferenceMessenger.Default.Send(new ModelMetadataUpdatedMessage(Name));
+                }
+                catch
+                {
+                    // Messenger subscriber exceptions must not fault background prefetching.
+                }
+            }
+        }
+    }
+
+    private async Task saveModelMetadataCacheSafelyAsync(
+        string serverUrl,
+        IReadOnlyDictionary<string, ModelType?> snapshot)
+    {
+        try
+        {
+            await _modelMetadataCacheService.SaveAsync(serverUrl, snapshot);
+        }
+        catch
+        {
+            // Cache persistence failures should not disrupt active resource loading.
+        }
+    }
+
+    private static async Task fetchSingleModelMetadataAsync(
+        HttpClient httpClient,
+        string modelKey,
+        bool isCheckpoint,
+        bool isDiffusionModel,
+        int index,
+        (bool HasResolved, ModelType? ModelType)[] resolvedResults,
+        SemaphoreSlim semaphore,
+        CancellationToken snapshotToken,
+        Func<bool> isEndpointUnsupported,
+        Action markEndpointUnsupported)
+    {
+        if (string.IsNullOrWhiteSpace(modelKey) || isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var acquired = false;
+        try
+        {
+            await semaphore.WaitAsync(snapshotToken);
+            acquired = true;
+
+            if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var outcome = await queryModelMetadataAsync(httpClient, modelKey, isCheckpoint, isDiffusionModel, snapshotToken);
+            if (outcome.EndpointUnsupported)
+            {
+                markEndpointUnsupported();
+                return;
+            }
+
+            if (outcome.HasResolved)
+            {
+                resolvedResults[index] = (true, outcome.ModelType);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+        {
+            // Keep existing filename fallback on per-file errors or cancellation.
+        }
+        finally
+        {
+            if (acquired)
+            {
+                semaphore.Release();
+            }
+        }
+    }
+
+    private static async Task<(bool HasResolved, ModelType? ModelType, bool EndpointUnsupported)> queryModelMetadataAsync(
+        HttpClient httpClient,
+        string modelKey,
+        bool isCheckpoint,
+        bool isDiffusionModel,
+        CancellationToken cancellationToken)
+    {
+        var folders = new List<string>(2);
+        if (isCheckpoint)
+        {
+            folders.Add("checkpoints");
+        }
+
+        if (isDiffusionModel)
+        {
+            folders.Add("diffusion_models");
+        }
+
+        if (folders.Count == 0)
+        {
+            folders.Add("checkpoints");
+        }
+
+        var sawNotFound = false;
+
+        foreach (var folder in folders)
+        {
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCts.CancelAfter(ModelMetadataRequestTimeout);
+
+            var endpoint = ComfyUiResourceHelper.BuildModelMetadataEndpoint(folder, modelKey);
+            using var response = await httpClient.GetAsync(endpoint, requestCts.Token);
+
+            if (isUnsupportedMetadataStatus(response.StatusCode))
+            {
+                return (false, null, true);
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                sawNotFound = true;
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return (false, null, false);
+            }
+
+            var metadataJson = await response.Content.ReadAsStringAsync(requestCts.Token);
+            if (ComfyUiResourceHelper.TryParseModelType(metadataJson, modelKey, out var parsedType))
+            {
+                return (true, parsedType, false);
+            }
+        }
+
+        if (sawNotFound)
+        {
+            // File has no safetensors __metadata__ header; cache filename fallback so it isn't re-queried on every launch.
+            ModelType? fallbackType = ModelTypeHelper.TryInferFromModelIdentity(modelKey, modelKey, out var inferred)
+                ? inferred
+                : null;
+            return (true, fallbackType, false);
+        }
+
+        return (false, null, false);
+    }
+
     public Task<List<IUpscalerViewModel>> GetUpscalersAsync(CancellationToken cancellationToken = default)
     {
         lock (_resourcesSync)
@@ -1649,9 +2065,113 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         return Task.FromResult(models.FirstOrDefault());
     }
 
-    public Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default)
+    public async Task<ModelType> GetCurrentModelTypeAsync(CancellationToken cancellationToken = default)
     {
-        return Task.FromResult((ModelType)_preferences.Get(GetModelTypePreferenceKey(), (int)ModelType.SDXL));
+        var selectedModel = await GetSelectedModelAsync(cancellationToken);
+        var savedModelKey = _preferences.Get(GetSelectedModelPreferenceKey(), string.Empty);
+
+        if (_preferences.ContainsKey(GetModelTypePreferenceKey()) &&
+            !string.IsNullOrWhiteSpace(savedModelKey) &&
+            selectedModel != null &&
+            string.Equals(savedModelKey, selectedModel.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            return (ModelType)_preferences.Get(GetModelTypePreferenceKey(), (int)ModelType.SDXL);
+        }
+
+        if (selectedModel != null)
+        {
+            var detected = selectedModel.DetectedModelType ?? await DetectModelTypeAsync(selectedModel, cancellationToken);
+            if (detected.HasValue)
+            {
+                return detected.Value;
+            }
+        }
+
+        return ModelType.SDXL;
+    }
+
+    public async Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default)
+    {
+        if (model == null || string.IsNullOrWhiteSpace(model.Key))
+        {
+            return null;
+        }
+
+        HttpClient? httpClient;
+        string? serverUrl;
+        bool isCheckpoint;
+        bool isDiffusionModel;
+
+        lock (_modelMetadataSync)
+        {
+            if (_cachedModelTypes.TryGetValue(model.Key, out var cached))
+            {
+                model.DetectedModelType = cached;
+                return cached;
+            }
+
+            if (_modelSources.TryGetValue(model.Key, out var source))
+            {
+                isCheckpoint = source.IsCheckpoint;
+                isDiffusionModel = source.IsDiffusionModel;
+            }
+            else
+            {
+                isCheckpoint = true;
+                isDiffusionModel = true;
+            }
+
+            httpClient = _httpClient;
+            serverUrl = _cachedModelServerUrl ?? _baseUrl;
+        }
+
+        if (SupportsModelMetadataEndpoint && httpClient != null)
+        {
+            try
+            {
+                var outcome = await queryModelMetadataAsync(httpClient, model.Key, isCheckpoint, isDiffusionModel, cancellationToken);
+                if (outcome.HasResolved)
+                {
+                    Dictionary<string, ModelType?>? snapshotToPersist = null;
+                    lock (_modelMetadataSync)
+                    {
+                        _cachedModelTypes[model.Key] = outcome.ModelType;
+                        if (!string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    lock (_resourcesSync)
+                    {
+                        var existing = _models.FirstOrDefault(m => string.Equals(m.Key, model.Key, StringComparison.OrdinalIgnoreCase));
+                        if (existing != null)
+                        {
+                            existing.DetectedModelType = outcome.ModelType;
+                        }
+                    }
+
+                    model.DetectedModelType = outcome.ModelType;
+
+                    if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                    {
+                        _ = saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                    }
+
+                    return outcome.ModelType;
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+            {
+                // Fall back to filename/identity inference below.
+            }
+        }
+
+        ModelType? inferredType = ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred)
+            ? inferred
+            : null;
+        model.DetectedModelType = inferredType;
+        return inferredType;
     }
 
     public Task SaveSettingsAsync(PromptSettings settings, CancellationToken cancellationToken = default)
@@ -1698,6 +2218,7 @@ public class ComfyUiService : IImageGenerationBackend, IDisposable
         }
 
         resetLoraMetadataState();
+        resetModelMetadataState();
         disposeClients();
         _softMaskProcessingGate.Dispose();
     }

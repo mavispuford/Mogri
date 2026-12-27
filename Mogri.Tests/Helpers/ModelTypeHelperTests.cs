@@ -182,6 +182,9 @@ public class ModelTypeHelperTests
     [InlineData("flux/flux1-krea-dev.safetensors", ModelType.Flux)]
     [InlineData("krea2-turbo.safetensors", ModelType.Krea2Turbo)]
     [InlineData("krea2-raw.safetensors", ModelType.Krea2Raw)]
+    [InlineData("Krea2Raw.safetensors", ModelType.Krea2Raw)]
+    [InlineData("krea2_draw_v1.safetensors", ModelType.Krea2Turbo)]
+    [InlineData("krea2_crawl_merge.safetensors", ModelType.Krea2Turbo)]
     public void TryInferFromModelIdentity_KreaVariants_DistinguishesFluxKreaFromKrea2(string key, ModelType expected)
     {
         // Arrange
@@ -193,5 +196,147 @@ public class ModelTypeHelperTests
         // Assert
         Assert.True(matched);
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_BigLustModelSpec_ReturnsSdxl()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "modelspec.title": "bigLust1.6 1",
+              "modelspec.sai_model_spec": "1.0.0",
+              "modelspec.architecture": "stable-diffusion-xl-v1-base"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(metadata, out var modelType, "bigLust_v16.safetensors", "bigLust_v16.safetensors");
+
+        // Assert
+        Assert.True(detected);
+        Assert.Equal(ModelType.SDXL, modelType);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_PrimeLustKrea2WithXlInTitle_ReturnsKrea2Turbo()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "modelspec.sai_model_spec": "1.0.0",
+              "modelspec.title": "PrimeLustXL_v1_Krea2_NSFWmax_Turbo_fp16_mine",
+              "modelspec.architecture": "krea-2",
+              "merge_engine": "swarm-exact-krea2-turbo-bf16-nsfw-native-lazy-namespace-audit-preserve-failures"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(
+            metadata,
+            out var modelType,
+            "primeLust_krea2V10MaxNsfw_fp16.safetensors",
+            "primeLust_krea2V10MaxNsfw_fp16.safetensors");
+
+        // Assert
+        Assert.True(detected);
+        Assert.Equal(ModelType.Krea2Turbo, modelType);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_FinepornEmbeddedComfyPrompt_ReturnsKrea2Turbo()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "prompt": "{\"1\": {\"inputs\": {\"unet_name\": \"Krea 2\\\\INT8\\\\Krea2_Turbo_convrot_int8mixed.safetensors\", \"weight_dtype\": \"default\"}, \"class_type\": \"UNETLoader\"}, \"2\": {\"inputs\": {\"model_type\": \"auto\", \"model\": [\"9\", 0]}, \"class_type\": \"INT8ModelAdapter\"}, \"3\": {\"inputs\": {\"filename_prefix\": \"INT8/Krea2_FinePorn_INT8+Convrot_TURBO\", \"model\": [\"2\", 0]}, \"class_type\": \"INT8ModelSave\"}, \"9\": {\"inputs\": {\"lora_1\": \"Krea 2\\\\realism_engine_krea2_v2.safetensors\", \"strength_1\": 0.9, \"model\": [\"1\", 0]}, \"class_type\": \"INT8GroupedLora\"}}",
+              "workflow": "{}"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(
+            metadata,
+            out var modelType,
+            "finepornV6TurboNSFW_v10.safetensors",
+            "finepornV6TurboNSFW_v10.safetensors");
+
+        // Assert
+        Assert.True(detected);
+        Assert.Equal(ModelType.Krea2Turbo, modelType);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_EmbeddedPromptCheckpointLoader_ReturnsSdxl()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "prompt": "{\"41\": {\"inputs\": {\"ckpt_name\": \"lustifySDXLNSFWSFW_v40.safetensors\"}, \"class_type\": \"CheckpointLoaderSimple\"}}"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(metadata, out var modelType, "opaque.safetensors", "opaque.safetensors");
+
+        // Assert
+        Assert.True(detected);
+        Assert.Equal(ModelType.SDXL, modelType);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_EmbeddedPromptLoraOnly_ReturnsKrea2Turbo()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "prompt": "{\"9\": {\"inputs\": {\"lora_1\": \"Krea 2\\\\realism_engine_krea2_v2.safetensors\", \"strength_1\": 0.9}, \"class_type\": \"INT8GroupedLora\"}}"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(metadata, out var modelType, "opaque.safetensors", "opaque.safetensors");
+
+        // Assert
+        Assert.True(detected);
+        Assert.Equal(ModelType.Krea2Turbo, modelType);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_WorkflowNotesAndTextEncodeMentions_DoNotTriggerFalsePositive()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "prompt": "{\"6\": {\"inputs\": {\"text\": \"flux krea2 turbo style portrait\"}, \"class_type\": \"CLIPTextEncode\"}, \"1\": {\"inputs\": {\"unet_name\": \"mystery_model.safetensors\"}, \"class_type\": \"UNETLoader\"}}",
+              "workflow": "{\"nodes\": [{\"type\": \"Note\", \"widgets_values\": [\"Use with flux or krea2\"]}]}",
+              "model_type": "auto"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(metadata, out _, "mystery_model.safetensors", "mystery_model.safetensors");
+
+        // Assert
+        Assert.False(detected);
+    }
+
+    [Fact]
+    public void TryDetectFromMetadataJson_Krea2ArchitectureWithRawFallbackTitle_ReturnsKrea2Raw()
+    {
+        // Arrange
+        const string metadata = """
+            {
+              "modelspec.architecture": "krea-2",
+              "modelspec.title": "Custom Krea 2 Raw Build"
+            }
+            """;
+
+        // Act
+        var detected = ModelTypeHelper.TryDetectFromMetadataJson(metadata, out var modelType, "custom.safetensors", "custom.safetensors");
+
+        // Assert
+        Assert.True(detected);
+        Assert.Equal(ModelType.Krea2Raw, modelType);
     }
 }

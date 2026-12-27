@@ -12,16 +12,19 @@ public class ComfyCloudService : ComfyUiService
 
     protected override bool UsesComfyCloudApiKey => true;
 
-    // Comfy Cloud does not expose the local /api/view_metadata/loras endpoint.
+    // Comfy Cloud does not expose the local /api/view_metadata/* endpoints.
     protected override bool SupportsLoraMetadataEndpoint => false;
+
+    protected override bool SupportsModelMetadataEndpoint => false;
 
     public ComfyCloudService(
         IHttpClientFactory httpClientFactory,
         IServiceProvider serviceProvider,
         ILoraMetadataCacheService loraMetadataCacheService,
+        IModelMetadataCacheService modelMetadataCacheService,
         IBackendConnectionSettingsService connectionSettingsService,
         IPreferences preferences)
-        : base(httpClientFactory, serviceProvider, loraMetadataCacheService, connectionSettingsService, preferences)
+        : base(httpClientFactory, serviceProvider, loraMetadataCacheService, modelMetadataCacheService, connectionSettingsService, preferences)
     {
     }
 }

@@ -28,9 +28,9 @@ public static class ServiceRegistrations
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(20),
 
             // Keep around for local HTTP capture when debugging
-// #if DEBUG
-//                 Proxy = new WebProxy() { Address = new Uri("http://192.168.68.52:9000") }
-// #endif
+#if DEBUG
+                Proxy = new WebProxy() { Address = new Uri("http://192.168.68.52:9000") }
+#endif
         });
 
         builder.Services.AddHttpClient(Helpers.BackendConnectionHelper.ConnectionTestHttpClientName)
@@ -51,6 +51,7 @@ public static class ServiceRegistrations
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyUiService>();
         builder.Services.AddSingleton<IImageGenerationBackend, ComfyCloudService>();
         builder.Services.AddSingleton<ILoraMetadataCacheService, LoraMetadataCacheService>();
+        builder.Services.AddSingleton<IModelMetadataCacheService, ModelMetadataCacheService>();
         builder.Services.AddSingleton<IBackendRegistry, BackendRegistry>();
         builder.Services.AddSingleton<IAnimationService, AnimationService>();
         builder.Services.AddSingleton<INavigationService, NavigationService>();

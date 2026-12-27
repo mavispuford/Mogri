@@ -438,6 +438,117 @@ public class GenerationWorkflowCoordinatorTests
         Assert.Empty(missing);
     }
 
+    [Fact]
+    public async Task InitializeBackendAsync_WithDetectedKrea2AndStaleNonOverrideCheckpoint_HealsToKrea2Defaults()
+    {
+        // Arrange
+        var selectedModel = CreateModel("finepornV6TurboNSFW_v10.safetensors", "finepornV6TurboNSFW_v10.safetensors");
+        selectedModel.DetectedModelType = ModelType.Krea2Turbo;
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(false);
+        imageGenerationCoordinator
+            .Setup(c => c.InitializeAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true))
+            .Returns(Task.CompletedTask);
+        imageGenerationCoordinator.Setup(c => c.GetCurrentModelTypeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelType.SDXL);
+        imageGenerationCoordinator.Setup(c => c.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(selectedModel);
+        imageGenerationCoordinator.Setup(c => c.GetSamplersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, string> { { "euler", "Euler" } });
+        imageGenerationCoordinator.Setup(c => c.GetSchedulersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["simple"]);
+        imageGenerationCoordinator.Setup(c => c.GetVaesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["qwen_image_vae.safetensors"]);
+        imageGenerationCoordinator.Setup(c => c.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["Qwen3-VL-4B.safetensors"]);
+
+        var checkpointSettingsService = new Mock<ICheckpointSettingsService>();
+        checkpointSettingsService
+            .Setup(s => s.Load(selectedModel.Key))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.SDXL,
+                IsModelTypeUserOverride = false,
+                Steps = 30,
+                GuidanceScale = 7.0
+            });
+
+        var coordinator = CreateCoordinator(
+            imageGenerationCoordinator: imageGenerationCoordinator,
+            checkpointSettingsService: checkpointSettingsService);
+        var settings = new PromptSettings();
+
+        // Act
+        await coordinator.InitializeBackendAsync(new BackendInitializationRequest
+        {
+            Settings = settings,
+            PreviousBackendName = Constants.BackendNames.ComfyUi
+        });
+
+        // Assert
+        var kreaProfile = GenerationProfile.GetDefault(ModelType.Krea2Turbo);
+        Assert.Equal(ModelType.Krea2Turbo, settings.ModelType);
+        Assert.False(settings.IsModelTypeUserOverride);
+        Assert.Equal(kreaProfile.DefaultSteps, settings.Steps);
+        Assert.Equal("qwen_image_vae.safetensors", settings.Vae);
+        Assert.Equal("Qwen3-VL-4B.safetensors", settings.TextEncoder);
+    }
+
+    [Fact]
+    public async Task InitializeBackendAsync_WithUserOverrideCheckpoint_PreservesUserOverride()
+    {
+        // Arrange
+        var selectedModel = CreateModel("finepornV6TurboNSFW_v10.safetensors", "finepornV6TurboNSFW_v10.safetensors");
+        selectedModel.DetectedModelType = ModelType.Krea2Turbo;
+        var imageGenerationCoordinator = new Mock<IImageGenerationCoordinator>();
+        imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(false);
+        imageGenerationCoordinator
+            .Setup(c => c.InitializeAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => imageGenerationCoordinator.SetupGet(c => c.Initialized).Returns(true))
+            .Returns(Task.CompletedTask);
+        imageGenerationCoordinator.Setup(c => c.GetCurrentModelTypeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelType.Krea2Turbo);
+        imageGenerationCoordinator.Setup(c => c.GetSelectedModelAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(selectedModel);
+        imageGenerationCoordinator.Setup(c => c.GetSamplersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, string> { { "euler", "Euler" } });
+        imageGenerationCoordinator.Setup(c => c.GetSchedulersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["simple"]);
+        imageGenerationCoordinator.Setup(c => c.GetVaesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["qwen_image_vae.safetensors"]);
+        imageGenerationCoordinator.Setup(c => c.GetTextEncodersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["Qwen3-VL-4B.safetensors"]);
+
+        var checkpointSettingsService = new Mock<ICheckpointSettingsService>();
+        checkpointSettingsService
+            .Setup(s => s.Load(selectedModel.Key))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.Krea2Raw,
+                IsModelTypeUserOverride = true,
+                Steps = 48,
+                GuidanceScale = 4.0
+            });
+
+        var coordinator = CreateCoordinator(
+            imageGenerationCoordinator: imageGenerationCoordinator,
+            checkpointSettingsService: checkpointSettingsService);
+        var settings = new PromptSettings();
+
+        // Act
+        await coordinator.InitializeBackendAsync(new BackendInitializationRequest
+        {
+            Settings = settings,
+            PreviousBackendName = Constants.BackendNames.ComfyUi
+        });
+
+        // Assert
+        Assert.Equal(ModelType.Krea2Raw, settings.ModelType);
+        Assert.True(settings.IsModelTypeUserOverride);
+        Assert.Equal(48, settings.Steps);
+    }
+
     private static GenerationWorkflowCoordinator CreateCoordinator(
         Mock<IImageGenerationCoordinator>? imageGenerationCoordinator = null,
         Mock<IBackendConnectionSettingsService>? connectionSettingsService = null,
@@ -474,6 +585,7 @@ public class GenerationWorkflowCoordinatorTests
         var model = new Mock<IModelViewModel>();
         model.SetupProperty(m => m.Key, key);
         model.SetupProperty(m => m.DisplayName, displayName);
+        model.SetupProperty(m => m.DetectedModelType, null);
         return model.Object;
     }
 }

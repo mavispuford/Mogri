@@ -61,6 +61,16 @@ When Mogri refreshes ComfyUI resources, it requests targeted per-node definition
 
 Mogri matches persisted resource selections case-insensitively where possible and normalizes them to the exact name returned by ComfyUI before building a workflow. Refresh resources after changing ComfyUI's model paths or installing new resources.
 
+### Model Type Detection
+
+To automatically choose the right model profile even when filenames are opaque (for example, merged or quantized checkpoints), Mogri runs a background metadata prefetch after resource discovery finishes and performs on-demand lookups when you select a model whose metadata is not cached yet.
+
+- For local ComfyUI servers, Mogri queries `/api/view_metadata/checkpoints?filename=...` and/or `/api/view_metadata/diffusion_models?filename=...` based on which loader(s) expose the model.
+- It inspects metadata in strict priority order: authoritative spec keys (`modelspec.architecture`, `ss_base_model_version`, `base_model`, `model_type`), structured embedded ComfyUI `prompt` node inputs (`unet_name`, `ckpt_name`, `checkpoint_name`, model saver `filename_prefix`, and LoRA loader filenames), secondary metadata keys (`modelspec.title`, `merge_engine`, `ss_sd_model_name`, `modelspec.sai_model_spec`), and finally filename/path heuristics. Freeform `workflow` notes and prompt text are intentionally ignored to avoid false positives.
+- Resolved model types (including `null` when a file returns `404` because it has no safetensors metadata header) are cached per server URL in `model_metadata_cache.json` with bounded concurrency (up to 6 requests) and a 5-second per-request timeout. Endpoint-level errors (`401`, `403`, `405`, `501`) short-circuit prefetching for that refresh cycle and degrade cleanly to filename detection.
+- Comfy Cloud skips `/api/view_metadata/*` requests and relies on filename/path detection plus manual overrides.
+- Manual overrides chosen in **Generation Settings → Advanced → Model Type** are persisted per checkpoint with an override flag so they take precedence over auto-detection, while older non-override saved defaults can self-heal when metadata or filename detection succeeds.
+
 ### LoRAs
 
 Selected LoRAs are inserted into the generated workflow in the order configured in Mogri. Standard checkpoint workflows use `LoraLoader`. Model families with dedicated text encoder loaders use `LoraLoaderModelOnly` so the LoRA is applied to the model without trying to alter the separately loaded text encoder.

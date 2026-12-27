@@ -11,6 +11,9 @@ using Microsoft.Kiota.Http.HttpClientLibrary;
 using Microsoft.Kiota.Abstractions.Authentication;
 using Microsoft.Kiota.Abstractions.Serialization;
 using System.Globalization;
+using System.Net;
+using CommunityToolkit.Mvvm.Messaging;
+using Mogri.Messages;
 
 namespace Mogri.Services
 {
@@ -23,10 +26,19 @@ namespace Mogri.Services
         public string Name => Constants.BackendNames.SdForgeNeo;
         public BackendCapabilities Capabilities => BackendCapabilities.Full;
         
+        private const int MaxConcurrentModelMetadataRequests = 6;
+        private static readonly TimeSpan ModelMetadataRequestTimeout = TimeSpan.FromSeconds(5);
+
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IServiceProvider _serviceProvider;
         private readonly IBackendConnectionSettingsService _connectionSettingsService;
+        private readonly IModelMetadataCacheService _modelMetadataCacheService;
         private readonly SemaphoreSlim _initializeLock = new(1, 1);
+        private readonly object _modelMetadataSync = new();
+        private Dictionary<string, ModelType?> _cachedModelTypes = new(StringComparer.OrdinalIgnoreCase);
+        private string? _cachedModelServerUrl;
+        private CancellationTokenSource? _modelMetadataCts;
+        private int _modelSnapshotVersion;
         private SdForgeNeoClient? _client;
         private SdForgeNeoClient? _progressClient;
         private HttpClient? _httpClient;
@@ -55,11 +67,13 @@ namespace Mogri.Services
         public SdForgeNeoService(
             IHttpClientFactory httpClientFactory,
             IServiceProvider serviceProvider,
-            IBackendConnectionSettingsService connectionSettingsService)
+            IBackendConnectionSettingsService connectionSettingsService,
+            IModelMetadataCacheService modelMetadataCacheService)
         {
             _httpClientFactory = httpClientFactory;
             _serviceProvider = serviceProvider;
             _connectionSettingsService = connectionSettingsService ?? throw new ArgumentNullException(nameof(connectionSettingsService));
+            _modelMetadataCacheService = modelMetadataCacheService ?? throw new ArgumentNullException(nameof(modelMetadataCacheService));
         }
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -94,6 +108,7 @@ namespace Mogri.Services
             _baseUri = null;
             _authHeaderName = null;
             _authHeaderValue = null;
+            resetModelMetadataState();
             disposeClients();
 
             var connectionSettings = await _connectionSettingsService.GetSettingsAsync(Name);
@@ -138,6 +153,13 @@ namespace Mogri.Services
             progressAdapter.BaseUrl = _baseUrl;
             _progressRequestAdapter = progressAdapter;
             _progressClient = new SdForgeNeoClient(progressAdapter);
+
+            var loadedModelCache = await _modelMetadataCacheService.LoadAsync(_baseUrl);
+            lock (_modelMetadataSync)
+            {
+                _cachedModelTypes = new Dictionary<string, ModelType?>(loadedModelCache, StringComparer.OrdinalIgnoreCase);
+                _cachedModelServerUrl = _baseUrl;
+            }
 
             await RefreshResourcesAsync();
 
@@ -893,6 +915,10 @@ namespace Mogri.Services
         private async Task fetchModelsAsync(CancellationToken cancellationToken)
         {
             _models = await _client!.Sdapi.V1.SdModels.GetAsync(cancellationToken: cancellationToken);
+            if (_models != null)
+            {
+                scheduleModelMetadataPrefetch(_models);
+            }
         }
 
         private async Task fetchModulesAsync(Uri baseUri, CancellationToken cancellationToken)
@@ -1345,6 +1371,7 @@ namespace Mogri.Services
 
             var activeCts = Interlocked.Exchange(ref _mainRequestCancellationSource, null);
             cancelCtsSafely(activeCts);
+            resetModelMetadataState();
             disposeClients();
             _initializeLock.Dispose();
         }
@@ -1392,7 +1419,378 @@ namespace Mogri.Services
             viewModel.DisplayName = ModelIdentityHelper.GetDisplayName(model.ModelName, model.Title);
             viewModel.Key = model.Title ?? string.Empty;
 
+            ModelType? cachedType = null;
+            var hasCached = false;
+            lock (_modelMetadataSync)
+            {
+                if (!string.IsNullOrEmpty(viewModel.Key) && _cachedModelTypes.TryGetValue(viewModel.Key, out cachedType))
+                {
+                    hasCached = true;
+                }
+            }
+
+            viewModel.DetectedModelType = hasCached && cachedType.HasValue
+                ? cachedType
+                : detectForgeModelTypeFromOptionsAndIdentity(model);
+
             return viewModel;
+        }
+
+        private ModelType? detectForgeModelTypeFromOptionsAndIdentity(SDModelItem model)
+        {
+            var normalizedTitle = StripModelHash(model.Title) ?? string.Empty;
+            var fromOptions = detectForgeModelTypeFromOptions(normalizedTitle);
+            if (fromOptions.HasValue)
+            {
+                return fromOptions.Value;
+            }
+
+            var relativePath = SdForgeResponseHelper.ExtractRelativeModelPathHint(model.Filename);
+            return ModelTypeHelper.TryInferFromModelIdentity(out var inferred, normalizedTitle, model.ModelName, relativePath)
+                ? inferred
+                : null;
+        }
+
+        private ModelType? detectForgeModelTypeFromOptions(string normalizedModel)
+        {
+            if (_options == null || string.IsNullOrEmpty(normalizedModel))
+            {
+                return null;
+            }
+
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointSd)))
+            {
+                return ModelType.SD15;
+            }
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointXl)))
+            {
+                return ModelType.SDXL;
+            }
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointZit)))
+            {
+                return ModelType.ZImageTurbo;
+            }
+            if (normalizedModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointFlux)))
+            {
+                return ModelType.Flux;
+            }
+
+            var kreaCheckpoint = StripModelHash(GetOptionValue(_options.ForgeCheckpointKrea));
+            if (normalizedModel == kreaCheckpoint)
+            {
+                return ModelTypeHelper.TryInferFromModelIdentity(normalizedModel, normalizedModel, out var kreaVariant) &&
+                       kreaVariant is ModelType.Krea2Raw or ModelType.Krea2Turbo
+                    ? kreaVariant
+                    : ModelType.Krea2Turbo;
+            }
+
+            return null;
+        }
+
+        private void resetModelMetadataState()
+        {
+            CancellationTokenSource? previousCts;
+
+            lock (_modelMetadataSync)
+            {
+                _modelSnapshotVersion++;
+                previousCts = _modelMetadataCts;
+                _modelMetadataCts = null;
+                _cachedModelTypes.Clear();
+                _cachedModelServerUrl = null;
+            }
+
+            cancelCtsSafely(previousCts);
+        }
+
+        private void scheduleModelMetadataPrefetch(List<SDModelItem> discoveredModels)
+        {
+            var uncachedModels = new List<SDModelItem>();
+            var currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, ModelType?>? prunedCacheSnapshot = null;
+            CancellationTokenSource? previousCts;
+            CancellationTokenSource? newCts = null;
+            CancellationToken snapshotToken = default;
+            HttpClient? httpClient = null;
+            string? serverUrl;
+            int snapshotVersion;
+            bool cachePruned;
+
+            lock (_modelMetadataSync)
+            {
+                foreach (var model in discoveredModels)
+                {
+                    var key = model.Title ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(key))
+                    {
+                        continue;
+                    }
+
+                    currentKeys.Add(key);
+                    if (!_cachedModelTypes.ContainsKey(key))
+                    {
+                        uncachedModels.Add(model);
+                    }
+                }
+
+                var removedKeys = _cachedModelTypes.Keys
+                    .Where(key => !currentKeys.Contains(key))
+                    .ToList();
+                cachePruned = removedKeys.Count > 0;
+                foreach (var removedKey in removedKeys)
+                {
+                    _cachedModelTypes.Remove(removedKey);
+                }
+
+                _modelSnapshotVersion++;
+                snapshotVersion = _modelSnapshotVersion;
+                previousCts = _modelMetadataCts;
+                _modelMetadataCts = null;
+                serverUrl = _cachedModelServerUrl ?? _baseUrl;
+
+                if (uncachedModels.Count > 0 && _httpClient != null)
+                {
+                    newCts = new CancellationTokenSource();
+                    snapshotToken = newCts.Token;
+                    _modelMetadataCts = newCts;
+                    httpClient = _httpClient;
+                }
+                else if (cachePruned && !string.IsNullOrWhiteSpace(serverUrl))
+                {
+                    prunedCacheSnapshot = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+
+            cancelCtsSafely(previousCts);
+
+            if (newCts != null && httpClient != null)
+            {
+                _ = prefetchModelMetadataAsync(httpClient, serverUrl, uncachedModels, snapshotVersion, cachePruned, newCts, snapshotToken);
+            }
+            else if (prunedCacheSnapshot != null && !string.IsNullOrWhiteSpace(serverUrl))
+            {
+                _ = saveModelMetadataCacheSafelyAsync(serverUrl, prunedCacheSnapshot);
+            }
+        }
+
+        private async Task prefetchModelMetadataAsync(
+            HttpClient httpClient,
+            string? serverUrl,
+            List<SDModelItem> uncachedModels,
+            int snapshotVersion,
+            bool cachePruned,
+            CancellationTokenSource snapshotCts,
+            CancellationToken snapshotToken)
+        {
+            var resolvedResults = new (bool HasResolved, ModelType? ModelType)[uncachedModels.Count];
+            var endpointUnsupported = 0;
+
+            try
+            {
+                using var semaphore = new SemaphoreSlim(MaxConcurrentModelMetadataRequests, MaxConcurrentModelMetadataRequests);
+                var tasks = new Task[uncachedModels.Count];
+
+                for (var i = 0; i < uncachedModels.Count; i++)
+                {
+                    var resultIndex = i;
+                    var model = uncachedModels[i];
+                    tasks[i] = fetchSingleModelMetadataAsync(
+                        httpClient,
+                        model,
+                        resultIndex,
+                        resolvedResults,
+                        semaphore,
+                        snapshotToken,
+                        () => Volatile.Read(ref endpointUnsupported) != 0,
+                        () => Interlocked.Exchange(ref endpointUnsupported, 1));
+                }
+
+                await Task.WhenAll(tasks);
+            }
+            catch
+            {
+                // Keep existing fallback classifications when background prefetching fails unexpectedly.
+            }
+            finally
+            {
+                var anyChanged = false;
+                Dictionary<string, ModelType?>? snapshotToPersist = null;
+
+                lock (_modelMetadataSync)
+                {
+                    if (snapshotVersion == _modelSnapshotVersion && !snapshotToken.IsCancellationRequested)
+                    {
+                        var hasResolvedEntries = false;
+                        for (var i = 0; i < uncachedModels.Count; i++)
+                        {
+                            if (!resolvedResults[i].HasResolved)
+                            {
+                                continue;
+                            }
+
+                            var key = uncachedModels[i].Title ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(key))
+                            {
+                                continue;
+                            }
+
+                            var resolvedType = resolvedResults[i].ModelType;
+                            var previous = _cachedModelTypes.TryGetValue(key, out var existing) ? existing : null;
+                            _cachedModelTypes[key] = resolvedType;
+                            hasResolvedEntries = true;
+                            if (previous != resolvedType)
+                            {
+                                anyChanged = true;
+                            }
+                        }
+
+                        if ((hasResolvedEntries || cachePruned) && !string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    if (ReferenceEquals(_modelMetadataCts, snapshotCts))
+                    {
+                        _modelMetadataCts = null;
+                    }
+                }
+
+                snapshotCts.Dispose();
+
+                if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                {
+                    await saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                }
+
+                if (anyChanged)
+                {
+                    try
+                    {
+                        WeakReferenceMessenger.Default.Send(new ModelMetadataUpdatedMessage(Name));
+                    }
+                    catch
+                    {
+                        // Messenger subscriber exceptions must not fault background prefetching.
+                    }
+                }
+            }
+        }
+
+        private async Task saveModelMetadataCacheSafelyAsync(
+            string serverUrl,
+            IReadOnlyDictionary<string, ModelType?> snapshot)
+        {
+            try
+            {
+                await _modelMetadataCacheService.SaveAsync(serverUrl, snapshot);
+            }
+            catch
+            {
+                // Cache persistence failures should not disrupt active resource loading.
+            }
+        }
+
+        private async Task fetchSingleModelMetadataAsync(
+            HttpClient httpClient,
+            SDModelItem model,
+            int index,
+            (bool HasResolved, ModelType? ModelType)[] resolvedResults,
+            SemaphoreSlim semaphore,
+            CancellationToken snapshotToken,
+            Func<bool> isEndpointUnsupported,
+            Action markEndpointUnsupported)
+        {
+            if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var acquired = false;
+            try
+            {
+                await semaphore.WaitAsync(snapshotToken);
+                acquired = true;
+
+                if (isEndpointUnsupported() || snapshotToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var outcome = await queryCheckpointMetadataAsync(httpClient, model, snapshotToken);
+                if (outcome.EndpointUnsupported)
+                {
+                    markEndpointUnsupported();
+                    return;
+                }
+
+                if (outcome.HasResolved)
+                {
+                    resolvedResults[index] = (true, outcome.ModelType);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+            {
+                // Keep existing fallback classifications on per-model errors or cancellation.
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    semaphore.Release();
+                }
+            }
+        }
+
+        private async Task<(bool HasResolved, ModelType? ModelType, bool EndpointUnsupported)> queryCheckpointMetadataAsync(
+            HttpClient httpClient,
+            SDModelItem model,
+            CancellationToken cancellationToken)
+        {
+            var itemName = !string.IsNullOrWhiteSpace(model.ModelName)
+                ? model.ModelName
+                : StripModelHash(model.Title);
+
+            if (string.IsNullOrWhiteSpace(itemName))
+            {
+                return (false, null, false);
+            }
+
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCts.CancelAfter(ModelMetadataRequestTimeout);
+
+            var endpoint = "sd_extra_networks/metadata?page=checkpoints&item=" + Uri.EscapeDataString(itemName);
+            using var response = await httpClient.GetAsync(endpoint, requestCts.Token);
+
+            if (response.StatusCode is HttpStatusCode.Unauthorized
+                or HttpStatusCode.Forbidden
+                or HttpStatusCode.MethodNotAllowed
+                or HttpStatusCode.NotImplemented)
+            {
+                return (false, null, true);
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return (true, detectForgeModelTypeFromOptionsAndIdentity(model), false);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return (false, null, false);
+            }
+
+            var responseJson = await response.Content.ReadAsStringAsync(requestCts.Token);
+            var relativePath = SdForgeResponseHelper.ExtractRelativeModelPathHint(model.Filename);
+            var displayName = ModelIdentityHelper.GetDisplayName(model.ModelName, model.Title);
+            if (SdForgeResponseHelper.TryParseCheckpointMetadataModelType(responseJson, model.Title, displayName, out var parsed))
+            {
+                var fallback = parsed ?? detectForgeModelTypeFromOptions(StripModelHash(model.Title) ?? string.Empty)
+                    ?? (ModelTypeHelper.TryInferFromModelIdentity(out var inferred, relativePath) ? inferred : (ModelType?)null);
+                return (true, fallback, false);
+            }
+
+            return (false, null, false);
         }
 
         private string? GetOptionValue(UntypedNode? node)
@@ -1448,37 +1846,99 @@ namespace Mogri.Services
             }
 
             var normalizedCurrentModel = StripModelHash(currentModel) ?? string.Empty;
-
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointSd)))
+            var fromOptions = detectForgeModelTypeFromOptions(normalizedCurrentModel);
+            if (fromOptions.HasValue)
             {
-                return Task.FromResult(ModelType.SD15);
-            }
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointXl)))
-            {
-                return Task.FromResult(ModelType.SDXL);
-            }
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointZit)))
-            {
-                return Task.FromResult(ModelType.ZImageTurbo);
-            }
-            if (normalizedCurrentModel == StripModelHash(GetOptionValue(_options.ForgeCheckpointFlux)))
-            {
-                return Task.FromResult(ModelType.Flux);
+                return Task.FromResult(fromOptions.Value);
             }
 
-            var kreaCheckpoint = StripModelHash(GetOptionValue(_options.ForgeCheckpointKrea));
-            if (normalizedCurrentModel == kreaCheckpoint ||
-                normalizedCurrentModel.Contains("krea", StringComparison.OrdinalIgnoreCase))
+            lock (_modelMetadataSync)
             {
-                if (normalizedCurrentModel.Contains("raw", StringComparison.OrdinalIgnoreCase))
+                if (_cachedModelTypes.TryGetValue(currentModel, out var cachedExact) && cachedExact.HasValue)
                 {
-                    return Task.FromResult(ModelType.Krea2Raw);
+                    return Task.FromResult(cachedExact.Value);
                 }
 
-                return Task.FromResult(ModelType.Krea2Turbo);
+                if (_cachedModelTypes.TryGetValue(normalizedCurrentModel, out var cachedNormalized) && cachedNormalized.HasValue)
+                {
+                    return Task.FromResult(cachedNormalized.Value);
+                }
+            }
+
+            if (ModelTypeHelper.TryInferFromModelIdentity(currentModel, normalizedCurrentModel, out var inferred))
+            {
+                return Task.FromResult(inferred);
             }
 
             return Task.FromResult(ModelType.SDXL);
+        }
+
+        public async Task<ModelType?> DetectModelTypeAsync(IModelViewModel model, CancellationToken cancellationToken = default)
+        {
+            if (model == null || string.IsNullOrWhiteSpace(model.Key))
+            {
+                return null;
+            }
+
+            HttpClient? httpClient;
+            string? serverUrl;
+            lock (_modelMetadataSync)
+            {
+                if (_cachedModelTypes.TryGetValue(model.Key, out var cached))
+                {
+                    model.DetectedModelType = cached;
+                    return cached;
+                }
+
+                httpClient = _httpClient;
+                serverUrl = _cachedModelServerUrl ?? _baseUrl;
+            }
+
+            var matchingModel = _models?.FirstOrDefault(m => string.Equals(m.Title, model.Key, StringComparison.OrdinalIgnoreCase));
+            var fromOptionsAndIdentity = matchingModel != null
+                ? detectForgeModelTypeFromOptionsAndIdentity(matchingModel)
+                : (ModelTypeHelper.TryInferFromModelIdentity(model.Key, model.DisplayName, out var inferred) ? inferred : (ModelType?)null);
+
+            if (fromOptionsAndIdentity.HasValue)
+            {
+                model.DetectedModelType = fromOptionsAndIdentity.Value;
+                return fromOptionsAndIdentity.Value;
+            }
+
+            if (matchingModel != null && httpClient != null)
+            {
+                try
+                {
+                    var outcome = await queryCheckpointMetadataAsync(httpClient, matchingModel, cancellationToken);
+                    if (outcome.HasResolved)
+                    {
+                        Dictionary<string, ModelType?>? snapshotToPersist = null;
+                        lock (_modelMetadataSync)
+                        {
+                            _cachedModelTypes[model.Key] = outcome.ModelType;
+                            if (!string.IsNullOrWhiteSpace(serverUrl))
+                            {
+                                snapshotToPersist = new Dictionary<string, ModelType?>(_cachedModelTypes, StringComparer.OrdinalIgnoreCase);
+                            }
+                        }
+
+                        model.DetectedModelType = outcome.ModelType;
+                        if (snapshotToPersist != null && !string.IsNullOrWhiteSpace(serverUrl))
+                        {
+                            _ = saveModelMetadataCacheSafelyAsync(serverUrl, snapshotToPersist);
+                        }
+
+                        return outcome.ModelType;
+                    }
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or ObjectDisposedException)
+                {
+                    // Fall back to null below.
+                }
+            }
+
+            model.DetectedModelType = null;
+            return null;
         }
     }
 }

@@ -1363,6 +1363,163 @@ public class GenerationSettingsPageViewModelTests
         Assert.Equal("qwen_3_4b.safetensors", viewModel.TextEncoder);
     }
 
+    [Fact]
+    public async Task ModelChanged_WithDetectedTypeAndStaleNonOverrideCheckpoint_HealsToDetectedTypeAndDefaults()
+    {
+        // Arrange
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var kreaModel = CreateModel("finepornV6TurboNSFW_v10.safetensors", ModelType.Krea2Turbo);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+        checkpointService
+            .Setup(s => s.Load(kreaModel.Key))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.SDXL,
+                IsModelTypeUserOverride = false,
+                Steps = 30,
+                GuidanceScale = 7.0,
+                Width = 1024,
+                Height = 1024
+            });
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL },
+            BackendCapabilities.Full,
+            [initialModel, kreaModel],
+            checkpointSettingsService: checkpointService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = kreaModel;
+
+        // Assert
+        var kreaProfile = GenerationProfile.GetDefault(ModelType.Krea2Turbo);
+        Assert.Equal(ModelType.Krea2Turbo, viewModel.SelectedModelType);
+        Assert.Equal("Krea 2 Turbo", viewModel.SelectedModelTypeDisplayText);
+        Assert.False(viewModel.IsModelTypeUnverified);
+        Assert.Equal(kreaProfile.DefaultSteps.ToString(), viewModel.Steps);
+    }
+
+    [Fact]
+    public async Task ModelChanged_WithUserOverrideCheckpoint_PreservesOverriddenTypeOverDetectedType()
+    {
+        // Arrange
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var kreaModel = CreateModel("finepornV6TurboNSFW_v10.safetensors", ModelType.Krea2Turbo);
+        var checkpointService = new Mock<ICheckpointSettingsService>();
+        checkpointService
+            .Setup(s => s.Load(kreaModel.Key))
+            .Returns(new CheckpointSettings
+            {
+                ModelType = ModelType.Krea2Raw,
+                IsModelTypeUserOverride = true,
+                Steps = 44,
+                GuidanceScale = 4.0,
+                Width = 1024,
+                Height = 1024,
+                BatchCount = 1,
+                BatchSize = 1
+            });
+        var viewModel = CreateViewModel(
+            new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL },
+            BackendCapabilities.Full,
+            [initialModel, kreaModel],
+            checkpointSettingsService: checkpointService);
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        viewModel.Model = kreaModel;
+
+        // Assert
+        Assert.Equal(ModelType.Krea2Raw, viewModel.SelectedModelType);
+        Assert.Equal("44", viewModel.Steps);
+        Assert.False(viewModel.IsModelTypeUnverified);
+    }
+
+    [Fact]
+    public async Task ModelChanged_UnknownModelWithoutOverride_MarksUnverifiedAndManualChangeSetsOverride()
+    {
+        // Arrange
+        PromptSettings? savedSettings = null;
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var unknownModel = CreateModel("mystery_merge_v1.safetensors");
+        var backend = CreateBackendMock(
+            BackendCapabilities.Full with { ReloadsGlobalCheckpointOnModelChange = false },
+            [initialModel, unknownModel],
+            initialModel);
+        backend
+            .Setup(s => s.SaveSettingsAsync(It.IsAny<PromptSettings>(), It.IsAny<CancellationToken>()))
+            .Callback<PromptSettings, CancellationToken>((settings, _) => savedSettings = settings)
+            .Returns(Task.CompletedTask);
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            new Mock<IPopupService>().Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act: switch to unrecognized model
+        viewModel.Model = unknownModel;
+
+        // Assert: flagged unverified, ExpandAdvanced opens section
+        Assert.True(viewModel.IsModelTypeUnverified);
+        viewModel.ExpandAdvancedCommand.Execute(null);
+        Assert.True(viewModel.IsAdvancedExpanded);
+
+        // Act: manually override model type and save
+        viewModel.SelectedModelType = ModelType.Krea2Turbo;
+        await viewModel.ConfirmSettingsCommand.ExecuteAsync(null);
+
+        // Assert: user override persisted and unverified banner cleared
+        Assert.False(viewModel.IsModelTypeUnverified);
+        Assert.NotNull(savedSettings);
+        Assert.Equal(ModelType.Krea2Turbo, savedSettings!.ModelType);
+        Assert.True(savedSettings.IsModelTypeUserOverride);
+    }
+
+    [Fact]
+    public async Task SelectModelCommand_WhenModelHasNoDetectedType_RunsOnDemandDetection()
+    {
+        // Arrange
+        var initialModel = CreateModel("sd_xl_base_1.0.safetensors");
+        var opaqueKreaModel = CreateModel("finepornV6TurboNSFW_v10.safetensors");
+        var popupService = new Mock<IPopupService>();
+        popupService
+            .Setup(s => s.ShowPopupForResultAsync("SearchableOptionPopup", It.IsAny<IDictionary<string, object>>()))
+            .ReturnsAsync(opaqueKreaModel.Key);
+        var backend = CreateBackendMock(BackendCapabilities.Full, [initialModel, opaqueKreaModel], initialModel);
+        backend
+            .Setup(s => s.DetectModelTypeAsync(opaqueKreaModel, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelType.Krea2Turbo);
+        var viewModel = new GenerationSettingsPageViewModel(
+            backend.Object,
+            popupService.Object,
+            new Mock<INavigationService>().Object,
+            new Mock<ILoadingCoordinator>().Object,
+            Mock.Of<IPresetService>(),
+            Mock.Of<ICheckpointSettingsService>(),
+            new InMemoryPreferences());
+        viewModel.ApplyQueryAttributes(new Dictionary<string, object>
+        {
+            { NavigationParams.PromptSettings, new PromptSettings { Model = initialModel, ModelType = ModelType.SDXL } }
+        });
+        await viewModel.OnNavigatedToAsync();
+
+        // Act
+        await viewModel.SelectModelCommand.ExecuteAsync(null);
+
+        // Assert
+        Assert.Equal(ModelType.Krea2Turbo, viewModel.SelectedModelType);
+        Assert.False(viewModel.IsModelTypeUnverified);
+        backend.Verify(s => s.DetectModelTypeAsync(opaqueKreaModel, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static GenerationSettingsPageViewModel CreateViewModel(
         PromptSettings settings,
         BackendCapabilities capabilities,
@@ -1429,11 +1586,12 @@ public class GenerationSettingsPageViewModelTests
         return backend;
     }
 
-    private static IModelViewModel CreateModel(string key)
+    private static IModelViewModel CreateModel(string key, ModelType? detectedModelType = null)
     {
         var model = new Mock<IModelViewModel>();
         model.SetupProperty(value => value.Key, key);
         model.SetupProperty(value => value.DisplayName, key);
+        model.SetupProperty(value => value.DetectedModelType, detectedModelType);
         return model.Object;
     }
 

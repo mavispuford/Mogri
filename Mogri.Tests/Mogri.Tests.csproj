@@ -84,6 +84,7 @@
     <Compile Include="..\Mogri\Services\HistoryService.cs" Link="Shared\Services\HistoryService.cs" />
     <Compile Include="..\Mogri\Services\ImageService.cs" Link="Shared\Services\ImageService.cs" />
     <Compile Include="..\Mogri\Services\LoraMetadataCacheService.cs" Link="Shared\Services\LoraMetadataCacheService.cs" />
+    <Compile Include="..\Mogri\Services\ModelMetadataCacheService.cs" Link="Shared\Services\ModelMetadataCacheService.cs" />
     <Compile Include="..\Mogri\Services\PresetService.cs" Link="Shared\Services\PresetService.cs" />
     <Compile Include="..\Mogri\Services\PromptStyleService.cs" Link="Shared\Services\PromptStyleService.cs" />
     <Compile Include="..\Mogri\Coordinators\CanvasWorkflowCoordinator.cs" Link="Shared\Coordinators\CanvasWorkflowCoordinator.cs" />
@@ -113,6 +114,7 @@
     <Compile Include="..\Mogri\Messages\AppLifecycleMessage.cs" Link="Shared\Messages\AppLifecycleMessage.cs" />
     <Compile Include="..\Mogri\Messages\AppStoppedMessage.cs" Link="Shared\Messages\AppStoppedMessage.cs" />
     <Compile Include="..\Mogri\Messages\LoraMetadataUpdatedMessage.cs" Link="Shared\Messages\LoraMetadataUpdatedMessage.cs" />
+    <Compile Include="..\Mogri\Messages\ModelMetadataUpdatedMessage.cs" Link="Shared\Messages\ModelMetadataUpdatedMessage.cs" />
     <Compile Include="..\Mogri\Messages\MaskSliderDragMessage.cs" Link="Shared\Messages\MaskSliderDragMessage.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\ICanvasHistoryItemViewModel.cs" Link="Shared\Interfaces\ICanvasHistoryItemViewModel.cs" />
     <Compile Include="..\Mogri\Interfaces\ViewModels\IHistoryItemViewModel.cs" Link="Shared\Interfaces\IHistoryItemViewModel.cs" />

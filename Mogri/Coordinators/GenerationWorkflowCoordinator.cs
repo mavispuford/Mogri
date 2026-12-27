@@ -342,11 +342,22 @@ public class GenerationWorkflowCoordinator : IGenerationWorkflowCoordinator
     private async Task applyBackendDefaultsAndResourcesAsync(PromptSettings settings, CancellationToken cancellationToken)
     {
         var currentModelType = await _imageGenerationCoordinator.GetCurrentModelTypeAsync(cancellationToken);
-        settings.ModelType = currentModelType;
-        var profile = GenerationProfile.GetDefault(currentModelType);
-
         var selectedModel = await _imageGenerationCoordinator.GetSelectedModelAsync(cancellationToken);
         settings.Model = selectedModel;
+
+        if (selectedModel != null && selectedModel.DetectedModelType == null)
+        {
+            var detected = await _imageGenerationCoordinator.DetectModelTypeAsync(selectedModel, cancellationToken);
+            if (detected.HasValue)
+            {
+                selectedModel.DetectedModelType = detected.Value;
+            }
+        }
+
+        ModelType? detectedModelType = selectedModel?.DetectedModelType
+            ?? (selectedModel != null && ModelTypeHelper.TryInferFromModelIdentity(selectedModel.Key, selectedModel.DisplayName, out var inferred)
+                ? inferred
+                : null);
 
         CheckpointSettings? persistedSettings = null;
         if (selectedModel != null && !string.IsNullOrEmpty(selectedModel.Key))
@@ -354,23 +365,44 @@ public class GenerationWorkflowCoordinator : IGenerationWorkflowCoordinator
             persistedSettings = _checkpointSettingsService.Load(selectedModel.Key);
         }
 
-        if (persistedSettings != null)
+        if (persistedSettings?.IsModelTypeUserOverride == true && persistedSettings.ModelType.HasValue)
         {
             persistedSettings.ApplyTo(settings);
+            settings.ModelType = persistedSettings.ModelType.Value;
+            settings.IsModelTypeUserOverride = true;
+        }
+        else if (detectedModelType.HasValue)
+        {
+            var detectedType = detectedModelType.Value;
+            if (persistedSettings != null &&
+                (!persistedSettings.ModelType.HasValue || persistedSettings.ModelType.Value == detectedType))
+            {
+                persistedSettings.ApplyTo(settings);
+            }
+            else
+            {
+                applyProfileDefaults(settings, GenerationProfile.GetDefault(detectedType));
+            }
+
+            settings.ModelType = detectedType;
+            settings.IsModelTypeUserOverride = false;
         }
         else
         {
-            settings.Steps = profile.DefaultSteps;
-            settings.GuidanceScale = profile.DefaultCfg;
-            settings.DistilledCfgScale = profile.DefaultDistilledCfg;
-            settings.Width = profile.DefaultWidth;
-            settings.Height = profile.DefaultHeight;
-            settings.Sampler = profile.DefaultSampler;
-            settings.Scheduler = profile.DefaultScheduler;
-            settings.Vae = profile.DefaultVae;
-            settings.TextEncoder = profile.DefaultTextEncoder;
-            settings.TextEncoderSecondary = profile.DefaultTextEncoderSecondary;
+            settings.ModelType = currentModelType;
+            settings.IsModelTypeUserOverride = false;
+
+            if (persistedSettings != null)
+            {
+                persistedSettings.ApplyTo(settings);
+            }
+            else
+            {
+                applyProfileDefaults(settings, GenerationProfile.GetDefault(currentModelType));
+            }
         }
+
+        var profile = GenerationProfile.GetDefault(settings.ModelType);
 
         var samplers = await _imageGenerationCoordinator.GetSamplersAsync(cancellationToken);
         var currentSampler = settings.Sampler;
@@ -461,6 +493,20 @@ public class GenerationWorkflowCoordinator : IGenerationWorkflowCoordinator
                 settings.TextEncoder = textEncoders.FirstOrDefault();
             }
         }
+    }
+
+    private static void applyProfileDefaults(PromptSettings settings, GenerationProfile profile)
+    {
+        settings.Steps = profile.DefaultSteps;
+        settings.GuidanceScale = profile.DefaultCfg;
+        settings.DistilledCfgScale = profile.DefaultDistilledCfg;
+        settings.Width = profile.DefaultWidth;
+        settings.Height = profile.DefaultHeight;
+        settings.Sampler = profile.DefaultSampler;
+        settings.Scheduler = profile.DefaultScheduler;
+        settings.Vae = profile.DefaultVae;
+        settings.TextEncoder = profile.DefaultTextEncoder;
+        settings.TextEncoderSecondary = profile.DefaultTextEncoderSecondary;
     }
 
     private Task<(string ImageString, int ActualWidth, int ActualHeight)> getResizedImageStringFromSettingsAsync(

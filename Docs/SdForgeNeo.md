@@ -78,6 +78,10 @@ Some resource endpoints are optional for compatibility with Forge installations 
 
 When saving settings, Mogri can update Forge's active checkpoint, VAE selection, additional modules, and the UNet storage setting used by some newer model families, then refreshes only Forge's options state rather than reloading all resource lists. The server remains the source of truth for the final resource names.
 
+### Model Type Detection
+
+Mogri determines each checkpoint's model family using Forge's configured checkpoint options (`forge_checkpoint_sd`, `forge_checkpoint_xl`, `forge_checkpoint_zit`, `forge_checkpoint_flux`, `forge_checkpoint_krea`), optional background/on-demand metadata lookups against `/sd_extra_networks/metadata?page=checkpoints&item=...`, and identity/relative-path heuristics. Resolved results are cached per server URL in `model_metadata_cache.json`. Manual overrides set in **Generation Settings → Advanced → Model Type** are persisted per checkpoint and take precedence over auto-detection.
+
 ## Hires Fix and Upscaling
 
 Forge's upscaling behavior differs by workflow.

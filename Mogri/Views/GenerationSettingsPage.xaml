@@ -94,13 +94,31 @@
 
                         <!-- Model -->
                         <VerticalStackLayout Spacing="6">
-                            <Grid ColumnDefinitions="28, *" ColumnSpacing="12">
+                            <Grid ColumnDefinitions="28, *, Auto" ColumnSpacing="12">
                                 <Image Grid.Column="0" WidthRequest="28" HeightRequest="28" VerticalOptions="Center">
                                     <Image.Source>
                                         <FontImageSource Glyph="&#xf720;" FontFamily="{StaticResource IconFontRegular}" Size="26" Color="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}" />
                                     </Image.Source>
                                 </Image>
                                 <Label Grid.Column="1" Text="Model:" Style="{StaticResource SettingLabel}" />
+                                <Border Grid.Column="2"
+                                        IsVisible="{Binding HasSelectedModel}"
+                                        StrokeShape="RoundRectangle 10"
+                                        StrokeThickness="1"
+                                        Stroke="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                        BackgroundColor="{AppThemeBinding Light={StaticResource Gray100}, Dark={StaticResource Gray950}}"
+                                        Padding="10,4"
+                                        VerticalOptions="Center"
+                                        SemanticProperties.Description="Active model type">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ExpandAdvancedCommand}" />
+                                    </Border.GestureRecognizers>
+                                    <Label Text="{Binding SelectedModelTypeDisplayText}"
+                                           FontSize="12"
+                                           FontAttributes="Bold"
+                                           TextColor="{AppThemeBinding Light={StaticResource Tertiary}, Dark={StaticResource Secondary}}"
+                                           VerticalTextAlignment="Center" />
+                                </Border>
                             </Grid>
                             <Border Style="{StaticResource SelectorField}"
                                     SemanticProperties.Description="Select model">
@@ -132,6 +150,14 @@
                                     </Image>
                                 </Grid>
                             </Border>
+                            <Label Text="Model type wasn't detected automatically. Tap to verify in Advanced."
+                                   IsVisible="{Binding IsModelTypeUnverified}"
+                                   Style="{StaticResource SettingSubtitle}"
+                                   Padding="4,0">
+                                <Label.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding ExpandAdvancedCommand}" />
+                                </Label.GestureRecognizers>
+                            </Label>
                         </VerticalStackLayout>
 
                         <!-- Size / Aspect Ratio -->

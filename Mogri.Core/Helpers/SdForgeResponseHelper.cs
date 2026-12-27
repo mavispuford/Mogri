@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Mogri.Enums;
 
 namespace Mogri.Helpers;
 
@@ -8,6 +9,16 @@ namespace Mogri.Helpers;
 /// </summary>
 public static class SdForgeResponseHelper
 {
+    private static readonly string[] ModelFolderMarkers =
+    [
+        "models/Stable-diffusion/",
+        "models\\Stable-diffusion\\",
+        "models/checkpoints/",
+        "models\\checkpoints\\",
+        "models/diffusion_models/",
+        "models\\diffusion_models\\"
+    ];
+
     /// <summary>
     /// Extracts generation seeds from a Forge <c>info</c> JSON string or raw numeric seed fallback.
     /// </summary>
@@ -128,6 +139,119 @@ public static class SdForgeResponseHelper
         }
 
         return (vaes, textEncoders);
+    }
+
+    /// <summary>
+    /// Extracts a model-relative path hint from a Forge checkpoint filename without exposing unrelated ancestor OS folders.
+    /// </summary>
+    public static string? ExtractRelativeModelPathHint(string? filename)
+    {
+        if (string.IsNullOrWhiteSpace(filename))
+        {
+            return null;
+        }
+
+        foreach (var marker in ModelFolderMarkers)
+        {
+            var markerIndex = filename.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (markerIndex >= 0)
+            {
+                var relative = filename[(markerIndex + marker.Length)..];
+                return string.IsNullOrWhiteSpace(relative) ? null : relative;
+            }
+        }
+
+        var lastSeparator = filename.LastIndexOfAny(['/', '\\']);
+        return lastSeparator >= 0 ? filename[(lastSeparator + 1)..] : filename;
+    }
+
+    /// <summary>
+    /// Parses a Forge <c>/sd_extra_networks/metadata?page=checkpoints&amp;item=...</c> response to detect <see cref="ModelType"/>,
+    /// falling back to <paramref name="key"/> and <paramref name="displayName"/> identity hints.
+    /// </summary>
+    public static bool TryParseCheckpointMetadataModelType(
+        string? responseJson,
+        string? key,
+        string? displayName,
+        out ModelType? modelType)
+    {
+        if (string.IsNullOrWhiteSpace(responseJson))
+        {
+            modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
+                ? fallback
+                : null;
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(responseJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
+                    ? fallback
+                    : null;
+                return false;
+            }
+
+            if (root.TryGetProperty("metadata", out var metadataProperty))
+            {
+                switch (metadataProperty.ValueKind)
+                {
+                    case JsonValueKind.String:
+                    {
+                        var innerJson = metadataProperty.GetString();
+                        if (ModelTypeHelper.TryDetectFromMetadataJson(innerJson, out var innerDetected, key, displayName))
+                        {
+                            modelType = innerDetected;
+                            return true;
+                        }
+
+                        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var innerFallback)
+                            ? innerFallback
+                            : null;
+                        return true;
+                    }
+                    case JsonValueKind.Object:
+                    {
+                        if (ModelTypeHelper.TryDetectFromMetadataElement(metadataProperty, out var objectDetected, key, displayName))
+                        {
+                            modelType = objectDetected;
+                            return true;
+                        }
+
+                        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var objectFallback)
+                            ? objectFallback
+                            : null;
+                        return true;
+                    }
+                    case JsonValueKind.Null:
+                        modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var nullFallback)
+                            ? nullFallback
+                            : null;
+                        return true;
+                }
+            }
+
+            if (ModelTypeHelper.TryDetectFromMetadataElement(root, out var rootDetected, key, displayName))
+            {
+                modelType = rootDetected;
+                return true;
+            }
+
+            modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var inferred)
+                ? inferred
+                : null;
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            modelType = ModelTypeHelper.TryInferFromModelIdentity(key, displayName, out var fallback)
+                ? fallback
+                : null;
+            return false;
+        }
     }
 
     private static bool tryReadInt64(JsonElement element, out long value)

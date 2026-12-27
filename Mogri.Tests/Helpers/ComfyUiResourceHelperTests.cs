@@ -531,4 +531,60 @@ public class ComfyUiResourceHelperTests
         // Assert
         Assert.Equal(expected, result);
     }
+
+    [Theory]
+    [InlineData("checkpoints", "finepornV6TurboNSFW_v10.safetensors", "/api/view_metadata/checkpoints?filename=finepornV6TurboNSFW_v10.safetensors")]
+    [InlineData("diffusion_models", "Krea 2/model.safetensors", "/api/view_metadata/diffusion_models?filename=Krea%202%2Fmodel.safetensors")]
+    public void BuildModelMetadataEndpoint_EscapesFolderAndFilename(string folder, string modelName, string expected)
+    {
+        // Arrange
+
+        // Act
+        var result = ComfyUiResourceHelper.BuildModelMetadataEndpoint(folder, modelName);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void TryParseModelType_WithMetadata_ReturnsDetectedModelType()
+    {
+        // Arrange
+        const string json = """{"modelspec.architecture":"krea-2","modelspec.title":"Custom Turbo"}""";
+
+        // Act
+        var parsed = ComfyUiResourceHelper.TryParseModelType(json, "opaque_file.safetensors", out var modelType);
+
+        // Assert
+        Assert.True(parsed);
+        Assert.Equal(ModelType.Krea2Turbo, modelType);
+    }
+
+    [Fact]
+    public void TryParseModelType_WithEmptyObject_FallsBackToFilename()
+    {
+        // Arrange
+        const string json = "{}";
+
+        // Act
+        var parsed = ComfyUiResourceHelper.TryParseModelType(json, "Krea2Turbo.safetensors", out var modelType);
+
+        // Assert
+        Assert.True(parsed);
+        Assert.Equal(ModelType.Krea2Turbo, modelType);
+    }
+
+    [Fact]
+    public void TryParseModelType_WithMalformedJson_ReturnsFalseWithFilenameFallback()
+    {
+        // Arrange
+        const string json = "{invalid";
+
+        // Act
+        var parsed = ComfyUiResourceHelper.TryParseModelType(json, "juggernautXL.safetensors", out var modelType);
+
+        // Assert
+        Assert.False(parsed);
+        Assert.Equal(ModelType.SDXL, modelType);
+    }
 }

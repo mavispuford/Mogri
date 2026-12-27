@@ -196,6 +196,15 @@ public static class ComfyUiResourceHelper
     }
 
     /// <summary>
+    /// Builds the ComfyUI metadata endpoint URL for the specified model folder and filename.
+    /// </summary>
+    public static string BuildModelMetadataEndpoint(string folderName, string modelName)
+    {
+        return "/api/view_metadata/" + Uri.EscapeDataString(folderName ?? string.Empty) +
+               "?filename=" + Uri.EscapeDataString(modelName ?? string.Empty);
+    }
+
+    /// <summary>
     /// Builds a properly URL-encoded ComfyUI <c>/api/view</c> endpoint URL for an output image.
     /// </summary>
     public static string BuildViewImageEndpoint(string filename, string? subfolder = null, string? type = null)
@@ -267,6 +276,51 @@ public static class ComfyUiResourceHelper
             ? fromMetadata
             : LoraBaseModelHelper.DetectFromPathOrName(loraName);
         return true;
+    }
+
+    /// <summary>
+    /// Attempts to parse a <see cref="ModelType"/> from ComfyUI model metadata JSON, falling back to filename/path hints.
+    /// Returns <see langword="false"/> when <paramref name="metadataJson"/> is blank, malformed, or not a JSON object.
+    /// </summary>
+    public static bool TryParseModelType(string? metadataJson, string modelName, out ModelType? modelType)
+    {
+        if (string.IsNullOrWhiteSpace(metadataJson))
+        {
+            modelType = ModelTypeHelper.TryInferFromModelIdentity(modelName, modelName, out var fallback)
+                ? fallback
+                : null;
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(metadataJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                modelType = ModelTypeHelper.TryInferFromModelIdentity(modelName, modelName, out var fallback)
+                    ? fallback
+                    : null;
+                return false;
+            }
+
+            if (ModelTypeHelper.TryDetectFromMetadataElement(document.RootElement, out var detected, modelName, modelName))
+            {
+                modelType = detected;
+                return true;
+            }
+
+            modelType = ModelTypeHelper.TryInferFromModelIdentity(modelName, modelName, out var inferred)
+                ? inferred
+                : null;
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            modelType = ModelTypeHelper.TryInferFromModelIdentity(modelName, modelName, out var fallback)
+                ? fallback
+                : null;
+            return false;
+        }
     }
 
     private static void addNames(JsonElement values, ICollection<string> names, ISet<string> seenNames)

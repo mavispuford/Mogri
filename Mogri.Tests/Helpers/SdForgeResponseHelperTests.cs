@@ -1,4 +1,5 @@
 using System.Text;
+using Mogri.Enums;
 using Mogri.Helpers;
 using Xunit;
 
@@ -100,5 +101,64 @@ public class SdForgeResponseHelperTests
         // Assert
         Assert.Empty(vaes);
         Assert.Empty(textEncoders);
+    }
+
+    [Theory]
+    [InlineData("/Users/me/flux-work/sd-webui-forge-neo/models/Stable-diffusion/Krea2/custom.safetensors", "Krea2/custom.safetensors")]
+    [InlineData("C:\\flux\\models\\checkpoints\\SDXL\\merge.safetensors", "SDXL\\merge.safetensors")]
+    [InlineData("/Users/me/flux-dir/custom_model.safetensors", "custom_model.safetensors")]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void ExtractRelativeModelPathHint_StripsAncestorOsDirectories(string? filename, string? expected)
+    {
+        // Arrange
+
+        // Act
+        var result = SdForgeResponseHelper.ExtractRelativeModelPathHint(filename);
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void TryParseCheckpointMetadataModelType_WithStringifiedMetadataProperty_ReturnsDetectedType()
+    {
+        // Arrange
+        const string json = """{"metadata":"{\"modelspec.architecture\":\"krea-2\",\"modelspec.title\":\"FinePorn Turbo\"}"}""";
+
+        // Act
+        var parsed = SdForgeResponseHelper.TryParseCheckpointMetadataModelType(json, "opaque.safetensors", "opaque", out var modelType);
+
+        // Assert
+        Assert.True(parsed);
+        Assert.Equal(ModelType.Krea2Turbo, modelType);
+    }
+
+    [Fact]
+    public void TryParseCheckpointMetadataModelType_WithObjectMetadataProperty_ReturnsDetectedType()
+    {
+        // Arrange
+        const string json = """{"metadata":{"modelspec.architecture":"stable-diffusion-xl-v1-base"}}""";
+
+        // Act
+        var parsed = SdForgeResponseHelper.TryParseCheckpointMetadataModelType(json, "opaque.safetensors", "opaque", out var modelType);
+
+        // Assert
+        Assert.True(parsed);
+        Assert.Equal(ModelType.SDXL, modelType);
+    }
+
+    [Fact]
+    public void TryParseCheckpointMetadataModelType_WithNullMetadata_FallsBackToIdentity()
+    {
+        // Arrange
+        const string json = """{"metadata":null}""";
+
+        // Act
+        var parsed = SdForgeResponseHelper.TryParseCheckpointMetadataModelType(json, "flux1-dev.safetensors", "flux1-dev", out var modelType);
+
+        // Assert
+        Assert.True(parsed);
+        Assert.Equal(ModelType.Flux, modelType);
     }
 }
