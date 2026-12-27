@@ -800,8 +800,8 @@ public class ViewModelFrameworkAdapterTests
         historyItem.SetupProperty(item => item.Entity, CreateHistoryEntity(fileName));
         historyItem.SetupProperty(item => item.IsSelected);
         historyItem
-            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>()))
-            .Returns<HistoryEntity, IFileService, IImageService>((entity, _, _) =>
+            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>(), It.IsAny<CancellationToken>()))
+            .Returns<HistoryEntity, IFileService, IImageService, CancellationToken>((entity, _, _, _) =>
             {
                 historyItem.Object.Entity = entity;
                 historyItem.Object.FileName = entity.ImageFileName;

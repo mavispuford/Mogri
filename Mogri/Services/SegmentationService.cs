@@ -17,6 +17,8 @@ public class SegmentationService : ISegmentationService, IDisposable
 
     private InferenceSession? _encoderSession;
     private InferenceSession? _decoderSession;
+    private float[]? _encoderInputBuffer;
+    private bool _legacyModelsCleaned;
 
     private int _imageWidth;
     private int _imageHeight;
@@ -31,10 +33,6 @@ public class SegmentationService : ISegmentationService, IDisposable
     public SegmentationService(IImageService imageService)
     {
         _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
-
-        _ = InitAsync().ContinueWith(
-            static t => Debug.WriteLine($"[SegmentationService] Background initialization failed: {t.Exception?.GetBaseException()}"),
-            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     public void Dispose()
@@ -103,6 +101,8 @@ public class SegmentationService : ISegmentationService, IDisposable
         {
             _decoderSession = null;
         }
+
+        _encoderInputBuffer = null;
     }
 
     private void clearEmbeddingsLocked()
@@ -116,57 +116,51 @@ public class SegmentationService : ISegmentationService, IDisposable
         _scaleY = 0;
     }
 
-    private Task InitAsync()
+    private static SessionOptions createSessionOptions()
     {
-        return Task.Run(async () =>
+        var sessionOptions = new SessionOptions();
+
+#if ANDROID
+        try
         {
-            await _sessionLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await EnsureInitializedLockedAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            finally
-            {
-                _sessionLock.Release();
-            }
-        });
+            sessionOptions.AppendExecutionProvider_Nnapi();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[SegmentationService] Warning: Failed to append NNAPI provider, falling back to CPU: {ex.Message}");
+        }
+#elif IOS
+        try
+        {
+            sessionOptions.AppendExecutionProvider_CoreML();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[SegmentationService] Warning: Failed to append CoreML provider, falling back to CPU: {ex.Message}");
+        }
+#endif
+
+        return sessionOptions;
     }
 
-    private async Task EnsureInitializedLockedAsync(CancellationToken cancellationToken)
+    private async Task EnsureEncoderInitializedLockedAsync(CancellationToken cancellationToken)
     {
-        if (_encoderSession != null && _decoderSession != null)
+        if (_encoderSession != null)
         {
             return;
         }
 
         InferenceSession? encoderSession = null;
-        InferenceSession? decoderSession = null;
 
         try
         {
-            using var sessionOptions = new SessionOptions();
+            using var sessionOptions = createSessionOptions();
 
-#if ANDROID
-            try
+            if (!_legacyModelsCleaned)
             {
-                sessionOptions.AppendExecutionProvider_Nnapi();
+                cleanUpLegacyModels();
+                _legacyModelsCleaned = true;
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[SegmentationService] Warning: Failed to append NNAPI provider, falling back to CPU: {ex.Message}");
-            }
-#elif IOS
-            try
-            {
-                sessionOptions.AppendExecutionProvider_CoreML();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[SegmentationService] Warning: Failed to append CoreML provider, falling back to CPU: {ex.Message}");
-            }
-#endif
-
-            cleanUpLegacyModels();
 
             var encoderPath = Path.Combine(FileSystem.CacheDirectory, "edge_sam_3x_encoder.onnx");
             await AtomicFileHelper.EnsureFileExtractedAsync(
@@ -176,6 +170,39 @@ public class SegmentationService : ISegmentationService, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             encoderSession = new InferenceSession(encoderPath, sessionOptions);
 
+            _encoderSession = encoderSession;
+            encoderSession = null;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Error initializing SegmentationService encoder: {ex}");
+            throw;
+        }
+        finally
+        {
+            encoderSession?.Dispose();
+        }
+    }
+
+    private async Task EnsureDecoderInitializedLockedAsync(CancellationToken cancellationToken)
+    {
+        if (_decoderSession != null)
+        {
+            return;
+        }
+
+        InferenceSession? decoderSession = null;
+
+        try
+        {
+            using var sessionOptions = createSessionOptions();
+
+            if (!_legacyModelsCleaned)
+            {
+                cleanUpLegacyModels();
+                _legacyModelsCleaned = true;
+            }
+
             var decoderPath = Path.Combine(FileSystem.CacheDirectory, "edge_sam_3x_decoder.onnx");
             await AtomicFileHelper.EnsureFileExtractedAsync(
                 decoderPath,
@@ -184,19 +211,16 @@ public class SegmentationService : ISegmentationService, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             decoderSession = new InferenceSession(decoderPath, sessionOptions);
 
-            _encoderSession = encoderSession;
             _decoderSession = decoderSession;
-            encoderSession = null;
             decoderSession = null;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Error initializing SegmentationService: {ex}");
+            Debug.WriteLine($"Error initializing SegmentationService decoder: {ex}");
             throw;
         }
         finally
         {
-            encoderSession?.Dispose();
             decoderSession?.Dispose();
         }
     }
@@ -240,7 +264,7 @@ public class SegmentationService : ISegmentationService, IDisposable
                 await _sessionLock.WaitAsync(token).ConfigureAwait(false);
                 lockAcquired = true;
 
-                await EnsureInitializedLockedAsync(token).ConfigureAwait(false);
+                await EnsureEncoderInitializedLockedAsync(token).ConfigureAwait(false);
 
                 Console.WriteLine("** SegmentationService.SetImage() STARTED **");
 
@@ -348,7 +372,7 @@ public class SegmentationService : ISegmentationService, IDisposable
                     return null;
                 }
 
-                await EnsureInitializedLockedAsync(CancellationToken.None).ConfigureAwait(false);
+                await EnsureDecoderInitializedLockedAsync(CancellationToken.None).ConfigureAwait(false);
 
                 if (_decoderSession == null)
                 {
@@ -499,8 +523,9 @@ public class SegmentationService : ISegmentationService, IDisposable
         const float stdG = 57.12f;
         const float stdB = 57.375f;
 
-        // Allocate 1x3x1024x1024 array (initialized to 0.0f for padding)
-        float[] chwArray = new float[3 * channelSize];
+        // Reuse a single 1x3x1024x1024 buffer under _sessionLock and clear padding so stale pixels never bleed across aspect ratios.
+        var chwArray = _encoderInputBuffer ??= new float[3 * channelSize];
+        Array.Clear(chwArray);
 
         byte* pixels = (byte*)image.GetPixels().ToPointer();
         int pixelStride = image.RowBytes;

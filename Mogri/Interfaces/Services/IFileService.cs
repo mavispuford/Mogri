@@ -11,6 +11,8 @@ public interface IFileService
 
     Task<bool> FileExistsInInternalStorageAsync(string filePath);
 
+    Task<string?> TryGetExistingInternalFilePathAsync(string fileName);
+
     Task<Stream?> GetFileStreamUsingExactUriAsync(string uriString);
 
     Task<Stream?> GetFileStreamFromExternalStorageAsync(string fileName);

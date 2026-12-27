@@ -4,6 +4,7 @@ using Moq;
 using Mogri.Enums;
 using Mogri.Interfaces.Coordinators;
 using Mogri.Interfaces.Services;
+using Mogri.Messages;
 using Mogri.Models;
 using Mogri.ViewModels;
 using SkiaSharp;
@@ -752,6 +753,131 @@ public class CanvasPageViewModelTests
         Assert.Equal((byte)255, tintedPixel.Alpha);
         Assert.Equal((byte)0, emptyPixel.Alpha);
         Assert.Equal(IntPtr.Zero, maskBitmap.Handle);
+    }
+
+    [Fact]
+    public void Constructor_WithDefaultPaintBrushTool_DoesNotStartSegmentationOnBlankCanvas()
+    {
+        // Arrange & Act
+        using var ctx = CreateViewModel();
+
+        // Assert
+        Assert.Equal(ToolType.PaintBrush, ctx.ViewModel.CurrentTool.Type);
+        ctx.SegmentationCoordinator.Verify(c => c.SetImageAsync(It.IsAny<SKBitmap>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SelectTool_MagicWandOnBlankCanvas_TriggersSetImage()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var setImageCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.SetImageAsync(It.IsAny<SKBitmap>()))
+            .Callback(() => setImageCalled.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+        var magicWandTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.MagicWand);
+
+        // Act
+        ctx.ViewModel.SelectToolCommand.Execute(magicWandTool);
+        await setImageCalled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.SetImageAsync(It.IsAny<SKBitmap>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SelectTool_SwitchAwayAndBackWithoutBitmapChange_DoesNotReEncode()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var setImageCalled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.SetImageAsync(It.IsAny<SKBitmap>()))
+            .Returns(() =>
+            {
+                ctx.SegmentationCoordinator.Raise(
+                    c => c.ImageStateChanged += null,
+                    new CanvasSegmentationImageStateChangedEventArgs(isSettingImage: false, hasSegmentationImage: true));
+                setImageCalled.TrySetResult(true);
+                return Task.CompletedTask;
+            });
+
+        var magicWandTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.MagicWand);
+        var brushTool = ctx.ViewModel.AvailableTools.First(t => t.Type == ToolType.PaintBrush);
+
+        // Act
+        ctx.ViewModel.SelectToolCommand.Execute(magicWandTool);
+        await setImageCalled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        ctx.ViewModel.SelectToolCommand.Execute(brushTool);
+        ctx.ViewModel.SelectToolCommand.Execute(magicWandTool);
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.SetImageAsync(It.IsAny<SKBitmap>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OnNavigatedFromAsync_UnloadsSegmentationCoordinator()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        ctx.SegmentationCoordinator
+            .Setup(c => c.UnloadAsync())
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await ctx.ViewModel.OnNavigatedFromAsync();
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.UnloadAsync(), Times.Once);
+    }
+
+    [Fact]
+    public void AppLifecycleMessage_WhenBackgrounded_UnloadsSegmentationCoordinator()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        ctx.SegmentationCoordinator
+            .Setup(c => c.UnloadAsync())
+            .Returns(Task.CompletedTask);
+
+        // Act
+        WeakReferenceMessenger.Default.Send(new AppLifecycleMessage(false));
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.UnloadAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task DoSegmentationCommand_WhileSettingImage_WaitsAndSegmentsWithoutAlert()
+    {
+        // Arrange
+        using var ctx = CreateViewModel();
+        var isReady = false;
+        ctx.ViewModel.SettingSegmentationImage = true;
+        ctx.SegmentationCoordinator
+            .SetupGet(c => c.HasSegmentationImage)
+            .Returns(() => isReady);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                isReady = true;
+                ctx.ViewModel.HasSegmentationImage = true;
+                ctx.ViewModel.SettingSegmentationImage = false;
+            })
+            .Returns(Task.CompletedTask);
+        ctx.SegmentationCoordinator
+            .Setup(c => c.DoSegmentationAsync(It.IsAny<CanvasSegmentationRequest>()))
+            .ReturnsAsync(new CanvasSegmentationMaskUpdateResult(CreateBitmap(SKColors.Red)));
+
+        // Act
+        await ctx.ViewModel.DoSegmentationCommand.ExecuteAsync([new SKPoint(5, 5)]);
+
+        // Assert
+        ctx.SegmentationCoordinator.Verify(c => c.WaitForPendingSetImageAsync(It.IsAny<CancellationToken>()), Times.Once);
+        ctx.SegmentationCoordinator.Verify(c => c.DoSegmentationAsync(It.IsAny<CanvasSegmentationRequest>()), Times.Once);
+        ctx.PopupService.Verify(p => p.DisplayAlertAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 
     private sealed class TestContext(

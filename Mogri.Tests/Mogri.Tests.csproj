@@ -99,6 +99,7 @@
     <Compile Include="..\Mogri\Models\CanvasWorkflowNavigationResult.cs" Link="Shared\Models\CanvasWorkflowNavigationResult.cs" />
     <Compile Include="..\Mogri\Models\CanvasWorkflowRequest.cs" Link="Shared\Models\CanvasWorkflowRequest.cs" />
     <Compile Include="..\Mogri\Models\ColorJsonConverter.cs" Link="Shared\Models\ColorJsonConverter.cs" />
+    <Compile Include="..\Mogri\Messages\AppLifecycleMessage.cs" Link="Shared\Messages\AppLifecycleMessage.cs" />
     <Compile Include="..\Mogri\Messages\AppStoppedMessage.cs" Link="Shared\Messages\AppStoppedMessage.cs" />
     <Compile Include="..\Mogri\Messages\LoraMetadataUpdatedMessage.cs" Link="Shared\Messages\LoraMetadataUpdatedMessage.cs" />
     <Compile Include="..\Mogri\Messages\MaskSliderDragMessage.cs" Link="Shared\Messages\MaskSliderDragMessage.cs" />
@@ -145,6 +146,7 @@
     <Compile Include="..\Mogri\ViewModels\Pages\LoraSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\LoraSelectionPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PromptPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptPageViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\Pages\PromptStyleSelectionPageViewModel.cs" Link="Shared\ViewModels\Pages\PromptStyleSelectionPageViewModel.cs" />
+    <Compile Include="..\Mogri\ViewModels\HistoryItemViewModel.cs" Link="Shared\ViewModels\HistoryItemViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\LoraCatalogItemViewModel.cs" Link="Shared\ViewModels\LoraCatalogItemViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\MaskViewModel.cs" Link="Shared\ViewModels\MaskViewModel.cs" />
     <Compile Include="..\Mogri\ViewModels\PaintingToolViewModel.cs" Link="Shared\ViewModels\PaintingToolViewModel.cs" />

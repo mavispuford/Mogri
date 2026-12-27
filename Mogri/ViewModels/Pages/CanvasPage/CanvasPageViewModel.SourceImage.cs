@@ -12,6 +12,24 @@ namespace Mogri.ViewModels;
 /// </summary>
 public partial class CanvasPageViewModel
 {
+    public override async Task OnNavigatedToAsync()
+    {
+        await base.OnNavigatedToAsync();
+
+        _isPageActive = true;
+        if (CurrentTool?.Type == ToolType.MagicWand)
+        {
+            ensureSegmentationImageForCurrentSourceBitmap();
+        }
+    }
+
+    public override async Task OnNavigatedFromAsync()
+    {
+        _isPageActive = false;
+        _ = _canvasSegmentationCoordinator.UnloadAsync();
+        await base.OnNavigatedFromAsync();
+    }
+
     public override async Task OnDisappearingAsync()
     {
         await autoSaveOrDeleteMaskAsync();
@@ -21,10 +39,12 @@ public partial class CanvasPageViewModel
     partial void OnSourceBitmapChanged(SKBitmap? value)
     {
         _sourceBitmapVersion++;
+        _segmentationBitmapVersion = -1;
         _colorPalette = new List<Color>();
 
         if (value == null)
         {
+            _canvasSegmentationCoordinator.InvalidateImage();
             return;
         }
 
@@ -45,17 +65,13 @@ public partial class CanvasPageViewModel
             BoundingBoxSize = resolvedSize;
         }
 
-        // Copy synchronously so background workers never touch the live SourceBitmap if it is replaced/disposed.
-        var segmentationBitmap = value.Copy();
-        if (segmentationBitmap != null)
+        if (CurrentTool?.Type == ToolType.MagicWand)
         {
-            _ = Task.Run(async () =>
-            {
-                using (segmentationBitmap)
-                {
-                    await updateSegmentationImageAsync(segmentationBitmap);
-                }
-            });
+            ensureSegmentationImageForCurrentSourceBitmap();
+        }
+        else
+        {
+            _canvasSegmentationCoordinator.InvalidateImage();
         }
     }
 

@@ -57,7 +57,8 @@ public static class GenerationTaskResultHelper
         GenerationTaskResult result,
         int startingImageNumber,
         IImageService imageService,
-        IFileService fileService)
+        IFileService fileService,
+        IHistoryService? historyService = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(response);
@@ -91,7 +92,8 @@ public static class GenerationTaskResultHelper
                     responseImageIndex,
                     imageNumber,
                     imageService,
-                    fileService);
+                    fileService,
+                    historyService);
 
                 imageNumber++;
             }
@@ -113,7 +115,8 @@ public static class GenerationTaskResultHelper
                 responseImageIndex,
                 imageNumber,
                 imageService,
-                fileService);
+                fileService,
+                historyService);
 
             imageNumber++;
         }
@@ -131,7 +134,8 @@ public static class GenerationTaskResultHelper
         int responseImageIndex,
         int imageNumber,
         IImageService imageService,
-        IFileService fileService)
+        IFileService fileService,
+        IHistoryService? historyService)
     {
         var imageSettings = request.Settings.Clone();
         imageSettings.Seed = ResolveImageSeed(
@@ -151,6 +155,45 @@ public static class GenerationTaskResultHelper
         var fileName = $"{sanitizedPrompt}-{imageSettings.Seed}-{DateTime.Now.Ticks}-{imageNumber}.png";
         using var pngStream = PngMetadataHelper.CreateStreamWithSettings(imageBytes, imageSettings);
         var internalUri = await fileService.WriteFileToInternalStorageAsync(fileName, pngStream);
+
+        var thumbnailFileName = HistoryThumbnailHelper.GetJpegThumbnailFileName(fileName);
+        if (!string.IsNullOrEmpty(internalUri) && !string.IsNullOrEmpty(thumbnailFileName))
+        {
+            try
+            {
+                using var thumbnailSourceStream = new MemoryStream(imageBytes);
+                var thumbnailBytes = imageService.CreateJpegThumbnailBytes(thumbnailSourceStream);
+                if (thumbnailBytes is { Length: > 0 })
+                {
+                    await fileService.WriteFileToInternalStorageAsync(thumbnailFileName, thumbnailBytes);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[GenerationTaskResultHelper] Failed to save thumbnail for {fileName}: {ex.Message}");
+            }
+
+            if (historyService != null)
+            {
+                try
+                {
+                    var (combinedPrompt, combinedNegativePrompt) = imageSettings.GetCombinedPromptAndPromptStyles();
+                    await historyService.AddItemAsync(new HistoryEntity
+                    {
+                        ImageFileName = fileName,
+                        ThumbnailFileName = thumbnailFileName,
+                        UserPrompt = combinedPrompt ?? string.Empty,
+                        NegativePrompt = combinedNegativePrompt ?? string.Empty,
+                        CreatedAt = DateTime.Now,
+                        IsHidden = false
+                    });
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[GenerationTaskResultHelper] Failed to record history entry for {fileName}: {ex.Message}");
+                }
+            }
+        }
 
         result.Images.Add(new GenerationResultImage
         {

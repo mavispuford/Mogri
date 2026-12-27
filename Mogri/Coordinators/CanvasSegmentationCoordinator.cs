@@ -16,14 +16,27 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
     private CancellationTokenSource? _setSegmentationImageCancellationTokenSource;
     private TaskCompletionSource<bool>? _setImageIdleTcs;
+    private Task _pendingUnloadTask = Task.CompletedTask;
     private int _setSegmentationImageRequestCount;
     private int _setSegmentationImageVersion;
+    private int _lifecycleVersion;
     private int _doingSegmentation;
     private int _maskGeneration;
     private bool _hasSegmentationImage;
     private bool _disposed;
     private readonly object _rawMaskLock = new();
     private SKBitmap? _rawSegmentationBitmap;
+
+    public bool HasSegmentationImage
+    {
+        get
+        {
+            lock (_setSegmentationImageLock)
+            {
+                return _hasSegmentationImage;
+            }
+        }
+    }
 
     public CanvasSegmentationCoordinator(ICanvasBitmapService canvasBitmapService, ISegmentationService segmentationService)
     {
@@ -40,6 +53,7 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
         CancellationTokenSource? previousSetSegmentationImageCancellationTokenSource;
         CancellationTokenSource currentSetSegmentationImageCancellationTokenSource;
         CancellationToken currentSetSegmentationImageToken;
+        Task pendingUnload;
         int currentSetSegmentationImageVersion;
 
         lock (_setSegmentationImageLock)
@@ -54,6 +68,8 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                 _setImageIdleTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             }
 
+            _lifecycleVersion++;
+            pendingUnload = _pendingUnloadTask;
             _setSegmentationImageRequestCount++;
             _setSegmentationImageVersion++;
             currentSetSegmentationImageVersion = _setSegmentationImageVersion;
@@ -87,6 +103,12 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         try
         {
+            if (!pendingUnload.IsCompleted)
+            {
+                await pendingUnload;
+            }
+
+            currentSetSegmentationImageToken.ThrowIfCancellationRequested();
             hasSegmentationImage = await _segmentationService.SetImage(bitmap, currentSetSegmentationImageToken);
         }
         catch (OperationCanceledException)
@@ -126,8 +148,6 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
                 }
             }
 
-            idleTcsToComplete?.TrySetResult(true);
-
             if (shouldDisposeCurrentSetSegmentationImageCancellationTokenSource)
             {
                 currentSetSegmentationImageCancellationTokenSource.Dispose();
@@ -137,7 +157,117 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
             {
                 RaiseImageStateChanged(isSettingImage, publishedHasSegmentationImage);
             }
+
+            // Complete waiters after publishing state so callers immediately observe the final HasSegmentationImage.
+            idleTcsToComplete?.TrySetResult(true);
         }
+    }
+
+    public void InvalidateImage()
+    {
+        CancellationTokenSource? ctsToCancel;
+        bool isSettingImage;
+
+        lock (_setSegmentationImageLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _setSegmentationImageVersion++;
+            _hasSegmentationImage = false;
+            ctsToCancel = _setSegmentationImageCancellationTokenSource;
+            _setSegmentationImageCancellationTokenSource = null;
+            isSettingImage = _setSegmentationImageRequestCount > 0;
+
+            lock (_rawMaskLock)
+            {
+                _maskGeneration++;
+                _rawSegmentationBitmap?.Dispose();
+                _rawSegmentationBitmap = null;
+            }
+        }
+
+        if (ctsToCancel != null)
+        {
+            if (!ctsToCancel.IsCancellationRequested)
+            {
+                ctsToCancel.Cancel();
+            }
+
+            ctsToCancel.Dispose();
+        }
+
+        RaiseImageStateChanged(isSettingImage, hasSegmentationImage: false);
+    }
+
+    public async Task UnloadAsync()
+    {
+        CancellationTokenSource? ctsToCancel;
+        Task? pendingSetImageTask;
+        int unloadLifecycleVersion;
+
+        lock (_setSegmentationImageLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            unloadLifecycleVersion = ++_lifecycleVersion;
+            pendingSetImageTask = _setImageIdleTcs?.Task;
+            ctsToCancel = _setSegmentationImageCancellationTokenSource;
+            _setSegmentationImageCancellationTokenSource = null;
+
+            if (ctsToCancel != null)
+            {
+                _setSegmentationImageVersion++;
+                _hasSegmentationImage = false;
+            }
+        }
+
+        if (ctsToCancel != null)
+        {
+            if (!ctsToCancel.IsCancellationRequested)
+            {
+                ctsToCancel.Cancel();
+            }
+
+            ctsToCancel.Dispose();
+        }
+
+        if (pendingSetImageTask != null && !pendingSetImageTask.IsCompleted)
+        {
+            await pendingSetImageTask;
+        }
+
+        Task unloadTaskToAwait;
+        lock (_setSegmentationImageLock)
+        {
+            if (_disposed || _lifecycleVersion != unloadLifecycleVersion)
+            {
+                return;
+            }
+
+            var previousUnload = _pendingUnloadTask;
+            unloadTaskToAwait = Task.Run(async () =>
+            {
+                await previousUnload.ConfigureAwait(false);
+                lock (_setSegmentationImageLock)
+                {
+                    if (_disposed || _lifecycleVersion != unloadLifecycleVersion)
+                    {
+                        return;
+                    }
+                }
+
+                _segmentationService.UnloadModel();
+            });
+            _pendingUnloadTask = unloadTaskToAwait;
+        }
+
+        await unloadTaskToAwait;
     }
 
     public Task WaitForPendingSetImageAsync(CancellationToken cancellationToken = default)
@@ -172,6 +302,18 @@ public sealed class CanvasSegmentationCoordinator : ICanvasSegmentationCoordinat
 
         try
         {
+            Task pendingUnload;
+            lock (_setSegmentationImageLock)
+            {
+                _lifecycleVersion++;
+                pendingUnload = _pendingUnloadTask;
+            }
+
+            if (!pendingUnload.IsCompleted)
+            {
+                await pendingUnload;
+            }
+
             int generation;
             lock (_rawMaskLock)
             {

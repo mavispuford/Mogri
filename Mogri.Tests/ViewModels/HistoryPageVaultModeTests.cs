@@ -394,6 +394,81 @@ public class HistoryPageVaultModeTests
         context.HistoryService.Verify(service => service.DeleteItemsAsync(It.IsAny<IEnumerable<HistoryEntity>>()), Times.Never);
     }
 
+    [Fact]
+    public async Task LoadItems_WithCachedThumbnail_InitializesSynchronouslyWithoutCallingInitWith()
+    {
+        // Arrange
+        var loadCompleted = CreateCompletionSource();
+        var context = CreateContext(loadCompleted);
+        var entity = CreateHistoryEntity("cached.png");
+        var cachedThumbPath = "/cache/t.cached.jpg";
+        var item = CreateHistoryItem(entity);
+
+        context.HistoryService
+            .Setup(service => service.InitializeAsync())
+            .ReturnsAsync(false);
+        context.HistoryService
+            .Setup(service => service.SearchAsync(string.Empty, 0, 48, false))
+            .ReturnsAsync([entity]);
+        context.FileService
+            .Setup(service => service.TryGetExistingInternalFilePathAsync("t.cached.jpg"))
+            .ReturnsAsync(cachedThumbPath);
+        context.ServiceProvider
+            .Setup(provider => provider.GetService(typeof(IHistoryItemViewModel)))
+            .Returns(item.Object);
+
+        // Act
+        await context.ViewModel.OnNavigatedToAsync();
+        await loadCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Assert
+        item.Verify(x => x.InitWithCachedThumbnail(entity, cachedThumbPath), Times.Once);
+        item.Verify(x => x.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OnNavigatedFromAsync_WithPendingThumbnailLoad_CancelsToken()
+    {
+        // Arrange
+        var loadCompleted = CreateCompletionSource();
+        var initStarted = CreateCompletionSource();
+        var capturedToken = CancellationToken.None;
+        var context = CreateContext(loadCompleted);
+        var entity = CreateHistoryEntity("missing.png");
+        var item = new Mock<IHistoryItemViewModel>();
+        item.SetupProperty(x => x.FileName, entity.ImageFileName);
+        item.SetupProperty(x => x.ThumbnailFileName, string.Empty);
+        item.SetupProperty(x => x.Entity, entity);
+        item.SetupProperty(x => x.IsSelected);
+        item.Setup(x => x.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>(), It.IsAny<CancellationToken>()))
+            .Returns<HistoryEntity, IFileService, IImageService, CancellationToken>(async (_, _, _, ct) =>
+            {
+                capturedToken = ct;
+                initStarted.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, ct);
+            });
+
+        context.HistoryService
+            .Setup(service => service.InitializeAsync())
+            .ReturnsAsync(false);
+        context.HistoryService
+            .Setup(service => service.SearchAsync(string.Empty, 0, 48, false))
+            .ReturnsAsync([entity]);
+        context.ServiceProvider
+            .Setup(provider => provider.GetService(typeof(IHistoryItemViewModel)))
+            .Returns(item.Object);
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await loadCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await initStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // Act
+        await context.ViewModel.OnNavigatedFromAsync();
+
+        // Assert
+        Assert.True(capturedToken.IsCancellationRequested);
+    }
+
     private static TestContext CreateContext(TaskCompletionSource<bool>? mainThreadInvocation = null)
     {
         var fileService = new Mock<IFileService>();
@@ -473,8 +548,8 @@ public class HistoryPageVaultModeTests
         historyItem.SetupProperty(item => item.Entity, entity);
         historyItem.SetupProperty(item => item.IsSelected);
         historyItem
-            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>()))
-            .Returns<HistoryEntity, IFileService, IImageService>((loadedEntity, _, _) =>
+            .Setup(item => item.InitWith(It.IsAny<HistoryEntity>(), It.IsAny<IFileService>(), It.IsAny<IImageService>(), It.IsAny<CancellationToken>()))
+            .Returns<HistoryEntity, IFileService, IImageService, CancellationToken>((loadedEntity, _, _, _) =>
             {
                 historyItem.Object.Entity = loadedEntity;
                 historyItem.Object.FileName = loadedEntity.ImageFileName;

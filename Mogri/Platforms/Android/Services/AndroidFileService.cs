@@ -525,6 +525,19 @@ public class AndroidFileService : IFileService
         return Task.FromResult(File.Exists(fullPath));
     }
 
+    public Task<string?> TryGetExistingInternalFilePathAsync(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        var fullPath = fileName.Contains(FileSystem.CacheDirectory)
+            ? fileName
+            : Path.Combine(FileSystem.CacheDirectory, Path.GetFileName(fileName));
+        return Task.FromResult(File.Exists(fullPath) ? fullPath : null);
+    }
+
     public Task<bool> DeleteFileFromInternalStorageAsync(string filePath)
     {
         var fullPath = filePath.Contains(FileSystem.CacheDirectory) ? filePath : Path.Combine(FileSystem.CacheDirectory, filePath);

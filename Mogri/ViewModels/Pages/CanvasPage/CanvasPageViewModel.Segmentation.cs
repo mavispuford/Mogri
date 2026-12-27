@@ -76,6 +76,64 @@ public partial class CanvasPageViewModel
         }
     }
 
+    private void onAppLifecycleChanged(bool isForeground)
+    {
+        if (!isForeground)
+        {
+            _ = _canvasSegmentationCoordinator.UnloadAsync();
+            return;
+        }
+
+        if (_isPageActive &&
+            CurrentTool?.Type == ToolType.MagicWand &&
+            SourceBitmap != null &&
+            !HasSegmentationImage &&
+            !SettingSegmentationImage)
+        {
+            ensureSegmentationImageForCurrentSourceBitmap();
+        }
+    }
+
+    private void ensureSegmentationImageForCurrentSourceBitmap()
+    {
+        var sourceBitmap = SourceBitmap;
+        if (sourceBitmap == null)
+        {
+            return;
+        }
+
+        if (_segmentationBitmapVersion == _sourceBitmapVersion &&
+            (HasSegmentationImage || SettingSegmentationImage))
+        {
+            return;
+        }
+
+        // Copy synchronously so background workers never touch the live SourceBitmap if it is replaced/disposed.
+        var segmentationBitmap = sourceBitmap.Copy();
+        if (segmentationBitmap == null)
+        {
+            return;
+        }
+
+        _segmentationBitmapVersion = _sourceBitmapVersion;
+        _ = startSegmentationImageUpdateAsync(segmentationBitmap);
+    }
+
+    private async Task startSegmentationImageUpdateAsync(SKBitmap segmentationBitmap)
+    {
+        try
+        {
+            using (segmentationBitmap)
+            {
+                await updateSegmentationImageAsync(segmentationBitmap);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CanvasPageViewModel] Failed to update segmentation image: {ex}");
+        }
+    }
+
     private async Task updateSegmentationImageAsync(SKBitmap bitmap)
     {
         Interlocked.Increment(ref _segmentationSessionId);
@@ -98,18 +156,41 @@ public partial class CanvasPageViewModel
             return;
         }
 
-        if (!HasSegmentationImage)
+        if (!HasSegmentationImage && !_canvasSegmentationCoordinator.HasSegmentationImage)
         {
-            if (SettingSegmentationImage)
+            if (!SettingSegmentationImage)
             {
-                await _popupService.DisplayAlertAsync("Processing...", "The current image is still processing. Please try again.", "OK");
-            }
-            else
-            {
-                await _popupService.DisplayAlertAsync("Problem", "There was a problem processing the current image. Please add an image and try again.", "OK");
+                ensureSegmentationImageForCurrentSourceBitmap();
             }
 
-            return;
+            try
+            {
+                IsBusy = true;
+                using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await _canvasSegmentationCoordinator.WaitForPendingSetImageAsync(waitCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Bounded wait expired; fall through to status alert below.
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+
+            if (!HasSegmentationImage && !_canvasSegmentationCoordinator.HasSegmentationImage)
+            {
+                if (SettingSegmentationImage)
+                {
+                    await _popupService.DisplayAlertAsync("Processing...", "The current image is still processing. Please try again.", "OK");
+                }
+                else
+                {
+                    await _popupService.DisplayAlertAsync("Problem", "There was a problem processing the current image. Please add an image and try again.", "OK");
+                }
+
+                return;
+            }
         }
 
         try
@@ -241,6 +322,11 @@ public partial class CanvasPageViewModel
         {
             HasSegmentationImage = e.HasSegmentationImage;
             SettingSegmentationImage = e.IsSettingImage;
+
+            if (!e.IsSettingImage && !e.HasSegmentationImage)
+            {
+                _segmentationBitmapVersion = -1;
+            }
 
             var magicWandTool = AvailableTools.FirstOrDefault(t => t.Type == ToolType.MagicWand);
             if (magicWandTool != null)

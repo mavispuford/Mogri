@@ -218,6 +218,50 @@ public class ImageService : IImageService
         return (null, 0, 0);
     }
 
+    public byte[]? CreateJpegThumbnailBytes(
+        Stream? stream,
+        int width = HistoryThumbnailHelper.DefaultThumbnailSize,
+        int height = HistoryThumbnailHelper.DefaultThumbnailSize,
+        int quality = HistoryThumbnailHelper.DefaultJpegQuality)
+    {
+        try
+        {
+            if (stream == null)
+            {
+                return null;
+            }
+
+            if (stream.CanSeek && stream.Position != 0)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+            }
+
+            using var bitmap = GetSkBitmapFromStream(stream);
+            if (bitmap == null)
+            {
+                return null;
+            }
+
+            var resizedBitmap = GetResizedSKBitmap(bitmap, width, height, forceExactSize: false, filterImage: true, onlyIfLarger: true);
+            using var ownedResizedBitmap = resizedBitmap != null && !ReferenceEquals(resizedBitmap, bitmap)
+                ? resizedBitmap
+                : null;
+
+            if (resizedBitmap == null)
+            {
+                return null;
+            }
+
+            using var data = resizedBitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
+            return data?.ToArray();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to create JPEG thumbnail bytes");
+            return null;
+        }
+    }
+
     public string? GetThumbnailString(Stream? stream, string contentType, int width = 256, int height = 256)
     {
         try

@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Mogri.Helpers;
 using Mogri.Interfaces.Services;
 using Mogri.Interfaces.ViewModels;
 using Mogri.Models;
@@ -32,32 +33,66 @@ public partial class HistoryItemViewModel : BaseViewModel, IHistoryItemViewModel
         _mainThreadService = mainThreadService ?? throw new ArgumentNullException(nameof(mainThreadService));
     }
 
-    public async Task InitWith(HistoryEntity entity, IFileService fileService, IImageService imageService)
+    public void InitWithCachedThumbnail(HistoryEntity entity, string thumbnailFilePath)
     {
+        Entity = entity;
+        FileName = entity.ImageFileName;
+        ThumbnailFileName = thumbnailFilePath;
+        ThumbnailImageSource = ImageSource.FromFile(thumbnailFilePath);
+    }
+
+    public async Task InitWith(HistoryEntity entity, IFileService fileService, IImageService imageService, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var fileName = entity.ImageFileName;
-
         var filenameNoPath = Path.GetFileName(fileName);
-        // On iOS the internal path changes per debug session, so always use the current CacheDirectory
-        var thumbnailFilename = $"{Constants.ThumbnailPrefix}{filenameNoPath}";
-        var thumbnailFilePath = Path.Combine(FileSystem.CacheDirectory, thumbnailFilename);
+        var jpegThumbnailFileName = HistoryThumbnailHelper.GetJpegThumbnailFileName(filenameNoPath);
+        var legacyPngThumbnailFileName = HistoryThumbnailHelper.GetLegacyPngThumbnailFileName(filenameNoPath);
 
-        if (!await fileService.FileExistsInInternalStorageAsync(thumbnailFilePath))
+        var thumbnailFilePath = await fileService.TryGetExistingInternalFilePathAsync(jpegThumbnailFileName);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrEmpty(thumbnailFilePath) && !string.IsNullOrEmpty(legacyPngThumbnailFileName))
+        {
+            thumbnailFilePath = await fileService.TryGetExistingInternalFilePathAsync(legacyPngThumbnailFileName);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if (string.IsNullOrEmpty(thumbnailFilePath) && !string.IsNullOrEmpty(jpegThumbnailFileName))
         {
             using var fileStream = await fileService.GetFileStreamFromInternalStorageAsync(filenameNoPath);
-            var resized = imageService.GetResizedImageStreamBytes(fileStream, 256, 256, filterImage: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            if (resized.Bytes != null)
+            if (fileStream != null)
             {
-                await fileService.WriteFileToInternalStorageAsync(thumbnailFilePath, resized.Bytes);
+                var thumbnailBytes = imageService.CreateJpegThumbnailBytes(fileStream);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (thumbnailBytes is { Length: > 0 })
+                {
+                    thumbnailFilePath = await fileService.WriteFileToInternalStorageAsync(jpegThumbnailFileName, thumbnailBytes);
+                }
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         await _mainThreadService.InvokeOnMainThreadAsync(() =>
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
             Entity = entity;
             FileName = fileName;
-            ThumbnailFileName = thumbnailFilePath;
-            ThumbnailImageSource = ImageSource.FromFile(thumbnailFilePath);
+
+            if (!string.IsNullOrEmpty(thumbnailFilePath))
+            {
+                ThumbnailFileName = thumbnailFilePath;
+                ThumbnailImageSource = ImageSource.FromFile(thumbnailFilePath);
+            }
         });
     }
 }

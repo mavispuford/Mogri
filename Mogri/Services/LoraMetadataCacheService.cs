@@ -15,6 +15,7 @@ public class LoraMetadataCacheService : ILoraMetadataCacheService
 
     private readonly string _filePath;
     private readonly SemaphoreSlim _fileGate = new(1, 1);
+    private Dictionary<string, Dictionary<string, LoraBaseModel>>? _cachedEntries;
 
     public LoraMetadataCacheService(string? filePath = null)
     {
@@ -33,7 +34,7 @@ public class LoraMetadataCacheService : ILoraMetadataCacheService
         await _fileGate.WaitAsync(cancellationToken);
         try
         {
-            var allEntries = await readAllAsync(cancellationToken);
+            var allEntries = await getOrLoadAllLockedAsync(cancellationToken);
             if (allEntries.TryGetValue(normalizedServerKey, out var serverEntries) && serverEntries != null)
             {
                 return new Dictionary<string, LoraBaseModel>(serverEntries, StringComparer.OrdinalIgnoreCase);
@@ -64,8 +65,12 @@ public class LoraMetadataCacheService : ILoraMetadataCacheService
         await _fileGate.WaitAsync(cancellationToken);
         try
         {
-            var allEntries = await readAllAsync(cancellationToken);
-            allEntries[normalizedServerKey] = new Dictionary<string, LoraBaseModel>(entries, StringComparer.OrdinalIgnoreCase);
+            var allEntries = await getOrLoadAllLockedAsync(cancellationToken);
+            var updatedServerEntries = new Dictionary<string, LoraBaseModel>(entries, StringComparer.OrdinalIgnoreCase);
+            var serversToWrite = new Dictionary<string, Dictionary<string, LoraBaseModel>>(allEntries, StringComparer.OrdinalIgnoreCase)
+            {
+                [normalizedServerKey] = updatedServerEntries
+            };
 
             var directory = Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrWhiteSpace(directory))
@@ -77,7 +82,7 @@ public class LoraMetadataCacheService : ILoraMetadataCacheService
             var document = new LoraMetadataCacheDocument
             {
                 Version = LoraMetadataCacheDocument.CurrentVersion,
-                Servers = allEntries
+                Servers = serversToWrite
             };
 
             try
@@ -92,6 +97,7 @@ public class LoraMetadataCacheService : ILoraMetadataCacheService
                 }
 
                 File.Move(tempPath, _filePath, overwrite: true);
+                allEntries[normalizedServerKey] = updatedServerEntries;
             }
             catch
             {
@@ -114,6 +120,17 @@ public class LoraMetadataCacheService : ILoraMetadataCacheService
         {
             _fileGate.Release();
         }
+    }
+
+    private async Task<Dictionary<string, Dictionary<string, LoraBaseModel>>> getOrLoadAllLockedAsync(CancellationToken cancellationToken)
+    {
+        if (_cachedEntries != null)
+        {
+            return _cachedEntries;
+        }
+
+        _cachedEntries = await readAllAsync(cancellationToken);
+        return _cachedEntries;
     }
 
     private async Task<Dictionary<string, Dictionary<string, LoraBaseModel>>> readAllAsync(CancellationToken cancellationToken)

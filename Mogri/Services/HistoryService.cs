@@ -24,6 +24,8 @@ public class HistoryService : IHistoryService, IDisposable
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private LiteDatabase? _database;
     private bool _indexesEnsured;
+    private volatile bool _hasReconciled;
+    private int _hasPendingChanges;
     private const string CollectionName = "history";
 
     public HistoryService(IFileService fileService, string? dbPath = null, string? cacheDirectory = null)
@@ -84,31 +86,58 @@ public class HistoryService : IHistoryService, IDisposable
         await _initLock.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (_hasReconciled)
+            {
+                return Interlocked.Exchange(ref _hasPendingChanges, 0) != 0;
+            }
+
             // Phase 0: Scan cache directory outside the DB lock.
-            var (cacheDir, diskFilesMap) = await Task.Run(() =>
+            var (cacheDir, diskFilesMap, jpegThumbnails, legacyPngThumbnails) = await Task.Run(() =>
             {
                 var resolvedCacheDir = _cacheDirectory ?? FileSystem.CacheDirectory;
                 if (!Directory.Exists(resolvedCacheDir))
                 {
-                    return (resolvedCacheDir, (Dictionary<string, FileInfo>?)null);
+                    return (
+                        resolvedCacheDir,
+                        (Dictionary<string, FileInfo>?)null,
+                        new HashSet<string>(StringComparer.Ordinal),
+                        new HashSet<string>(StringComparer.Ordinal));
                 }
 
                 var filesMap = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
-                foreach (var filePath in Directory.EnumerateFiles(resolvedCacheDir, "*.png"))
+                var jpegThumbs = new HashSet<string>(StringComparer.Ordinal);
+                var legacyThumbs = new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (var filePath in Directory.EnumerateFiles(resolvedCacheDir))
                 {
                     var fileName = Path.GetFileName(filePath);
-                    if (!fileName.StartsWith(Constants.ThumbnailPrefix, StringComparison.Ordinal))
+                    if (fileName.StartsWith(Constants.ThumbnailPrefix, StringComparison.Ordinal))
+                    {
+                        if (fileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+                        {
+                            jpegThumbs.Add(fileName);
+                        }
+                        else if (fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                        {
+                            legacyThumbs.Add(fileName);
+                        }
+
+                        continue;
+                    }
+
+                    if (fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
                     {
                         filesMap[fileName] = new FileInfo(filePath);
                     }
                 }
 
-                return (resolvedCacheDir, filesMap);
+                return (resolvedCacheDir, filesMap, jpegThumbs, legacyThumbs);
             }).ConfigureAwait(false);
 
             if (diskFilesMap == null)
             {
-                return false;
+                _hasReconciled = true;
+                return Interlocked.Exchange(ref _hasPendingChanges, 0) != 0;
             }
 
             // Phase 1: Reconcile, deduplicate, migrate relative filenames, and prune inside DB lock.
@@ -174,7 +203,7 @@ public class HistoryService : IHistoryService, IDisposable
                     knownFileNames.Add(normalizedName);
                     // Fail closed: if any duplicate entry was hidden in Vault, keep it hidden.
                     var effectiveIsHidden = group.Any(entry => entry.IsHidden);
-                    var expectedThumbnailName = Constants.ThumbnailPrefix + normalizedName;
+                    var expectedThumbnailName = resolveExpectedThumbnailFileName(normalizedName, jpegThumbnails, legacyPngThumbnails);
 
                     var survivor = group
                         .OrderByDescending(entry => entry.IsHidden)
@@ -262,7 +291,7 @@ public class HistoryService : IHistoryService, IDisposable
                     {
                         Id = ObjectId.NewObjectId(),
                         ImageFileName = fileName,
-                        ThumbnailFileName = Constants.ThumbnailPrefix + fileName,
+                        ThumbnailFileName = resolveExpectedThumbnailFileName(fileName, jpegThumbnails, legacyPngThumbnails),
                         UserPrompt = positive,
                         NegativePrompt = negative,
                         CreatedAt = fileInfo.CreationTime
@@ -307,12 +336,74 @@ public class HistoryService : IHistoryService, IDisposable
                 hasChanges |= insertedAny;
             }
 
-            return hasChanges;
+            _hasReconciled = true;
+            return hasChanges || (Interlocked.Exchange(ref _hasPendingChanges, 0) != 0);
         }
         finally
         {
             _initLock.Release();
         }
+    }
+
+    public async Task AddItemAsync(HistoryEntity entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        var normalizedImageName = Path.GetFileName(entity.ImageFileName);
+        if (string.IsNullOrWhiteSpace(normalizedImageName))
+        {
+            return;
+        }
+
+        var normalizedThumbnailName = string.IsNullOrWhiteSpace(entity.ThumbnailFileName)
+            ? HistoryThumbnailHelper.GetJpegThumbnailFileName(normalizedImageName)
+            : Path.GetFileName(entity.ThumbnailFileName);
+
+        var inserted = await executeWithDbLockAsync(db =>
+        {
+            var col = getCollectionLocked(db);
+            if (col.Exists(x => x.ImageFileName == normalizedImageName))
+            {
+                return false;
+            }
+
+            col.Insert(new HistoryEntity
+            {
+                Id = entity.Id ?? ObjectId.NewObjectId(),
+                ImageFileName = normalizedImageName,
+                ThumbnailFileName = normalizedThumbnailName,
+                UserPrompt = entity.UserPrompt ?? string.Empty,
+                NegativePrompt = entity.NegativePrompt ?? string.Empty,
+                CreatedAt = entity.CreatedAt == default ? DateTime.Now : entity.CreatedAt,
+                IsHidden = entity.IsHidden
+            });
+            return true;
+        }).ConfigureAwait(false);
+
+        if (inserted)
+        {
+            Interlocked.Exchange(ref _hasPendingChanges, 1);
+        }
+    }
+
+    private static string resolveExpectedThumbnailFileName(
+        string normalizedImageName,
+        HashSet<string> jpegThumbnails,
+        HashSet<string> legacyPngThumbnails)
+    {
+        var jpegThumbnailName = HistoryThumbnailHelper.GetJpegThumbnailFileName(normalizedImageName);
+        if (jpegThumbnails.Contains(jpegThumbnailName))
+        {
+            return jpegThumbnailName;
+        }
+
+        var legacyPngThumbnailName = HistoryThumbnailHelper.GetLegacyPngThumbnailFileName(normalizedImageName);
+        if (legacyPngThumbnails.Contains(legacyPngThumbnailName))
+        {
+            return legacyPngThumbnailName;
+        }
+
+        return jpegThumbnailName;
     }
 
     public Task<IEnumerable<HistoryEntity>> SearchAsync(string query, int skip, int take, bool isHidden = false)
@@ -462,6 +553,25 @@ public class HistoryService : IHistoryService, IDisposable
                 {
                     await _fileService.DeleteFileFromInternalStorageAsync(item.ThumbnailFileName).ConfigureAwait(false);
                 }
+
+                if (!string.IsNullOrWhiteSpace(item.ImageFileName))
+                {
+                    var jpegThumbnail = HistoryThumbnailHelper.GetJpegThumbnailFileName(item.ImageFileName);
+                    if (!string.IsNullOrWhiteSpace(jpegThumbnail) &&
+                        !string.Equals(jpegThumbnail, Path.GetFileName(item.ThumbnailFileName), StringComparison.OrdinalIgnoreCase) &&
+                        await _fileService.FileExistsInInternalStorageAsync(jpegThumbnail).ConfigureAwait(false))
+                    {
+                        await _fileService.DeleteFileFromInternalStorageAsync(jpegThumbnail).ConfigureAwait(false);
+                    }
+
+                    var legacyPngThumbnail = HistoryThumbnailHelper.GetLegacyPngThumbnailFileName(item.ImageFileName);
+                    if (!string.IsNullOrWhiteSpace(legacyPngThumbnail) &&
+                        !string.Equals(legacyPngThumbnail, Path.GetFileName(item.ThumbnailFileName), StringComparison.OrdinalIgnoreCase) &&
+                        await _fileService.FileExistsInInternalStorageAsync(legacyPngThumbnail).ConfigureAwait(false))
+                    {
+                        await _fileService.DeleteFileFromInternalStorageAsync(legacyPngThumbnail).ConfigureAwait(false);
+                    }
+                }
             }
         }
 
@@ -500,6 +610,8 @@ public class HistoryService : IHistoryService, IDisposable
             _database?.Dispose();
             _database = null;
             _indexesEnsured = false;
+            _hasReconciled = false;
+            Interlocked.Exchange(ref _hasPendingChanges, 0);
         }
         finally
         {
@@ -507,43 +619,41 @@ public class HistoryService : IHistoryService, IDisposable
         }
     }
 
-    private bool IsWholeWordMatch(string text, string lowerQuery)
+    private bool IsWholeWordMatch(string text, string query)
     {
-        if (string.IsNullOrEmpty(text)) return false;
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(query)) return false;
 
-        var lowerText = text.ToLower();
-        int index = lowerText.IndexOf(lowerQuery, StringComparison.Ordinal);
+        int index = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
 
         while (index != -1)
         {
-            bool startOk = index == 0 || !char.IsLetterOrDigit(lowerText[index - 1]);
-            bool endOk = (index + lowerQuery.Length == lowerText.Length) || !char.IsLetterOrDigit(lowerText[index + lowerQuery.Length]);
+            bool startOk = index == 0 || !char.IsLetterOrDigit(text[index - 1]);
+            bool endOk = (index + query.Length == text.Length) || !char.IsLetterOrDigit(text[index + query.Length]);
 
             if (startOk && endOk) return true;
 
-            index = lowerText.IndexOf(lowerQuery, index + 1, StringComparison.Ordinal);
+            index = text.IndexOf(query, index + 1, StringComparison.OrdinalIgnoreCase);
         }
         return false;
     }
 
-    private int GetStringScore(string text, string lowerQuery)
+    private int GetStringScore(string text, string query)
     {
-        if (string.IsNullOrEmpty(text)) return 3;
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(query)) return 3;
 
-        if (text.StartsWith(lowerQuery, StringComparison.OrdinalIgnoreCase)) return 0;
+        if (text.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 0;
 
-        var lowerText = text.ToLower();
-        int index = lowerText.IndexOf(lowerQuery, StringComparison.Ordinal);
+        int index = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
 
         if (index == -1) return 3;
 
         while (index != -1)
         {
-            if (index > 0 && !char.IsLetterOrDigit(lowerText[index - 1]))
+            if (index > 0 && !char.IsLetterOrDigit(text[index - 1]))
             {
                 return 1;
             }
-            index = lowerText.IndexOf(lowerQuery, index + 1, StringComparison.Ordinal);
+            index = text.IndexOf(query, index + 1, StringComparison.OrdinalIgnoreCase);
         }
 
         return 2;

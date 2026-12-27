@@ -106,4 +106,30 @@ public class ImageServiceTests
         Assert.NotNull(thumbnail);
         Assert.StartsWith("data:image/png;base64,", thumbnail);
     }
+
+    [Fact]
+    public void CreateJpegThumbnailBytes_WithValidPng_ReturnsResizedJpegBytes()
+    {
+        // Arrange
+        var service = new ImageService(NullLogger<ImageService>.Instance);
+        using var bitmap = new SKBitmap(512, 256);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.CornflowerBlue);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = new MemoryStream(data.ToArray());
+
+        // Act
+        var jpegBytes = service.CreateJpegThumbnailBytes(stream, 256, 256, 85);
+
+        // Assert
+        Assert.NotNull(jpegBytes);
+        Assert.True(jpegBytes!.Length > 2);
+        Assert.Equal(0xFF, jpegBytes[0]);
+        Assert.Equal(0xD8, jpegBytes[1]);
+        using var decoded = SKBitmap.Decode(jpegBytes);
+        Assert.NotNull(decoded);
+        Assert.Equal(256, decoded!.Width);
+        Assert.Equal(128, decoded.Height);
+    }
 }

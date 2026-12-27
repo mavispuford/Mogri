@@ -150,7 +150,7 @@ public class HistoryServiceTests
         Assert.Empty(visibleResults);
         Assert.Single(hiddenResults);
         Assert.Equal("vault-image.png", hiddenResults[0].ImageFileName);
-        Assert.Equal($"{Constants.ThumbnailPrefix}vault-image.png", hiddenResults[0].ThumbnailFileName);
+        Assert.Equal(HistoryThumbnailHelper.GetJpegThumbnailFileName("vault-image.png"), hiddenResults[0].ThumbnailFileName);
         Assert.True(hiddenResults[0].IsHidden);
     }
 
@@ -183,7 +183,7 @@ public class HistoryServiceTests
         Assert.Empty(visibleResults);
         Assert.Single(hiddenResults);
         Assert.Equal("dup.png", hiddenResults[0].ImageFileName);
-        Assert.Equal($"{Constants.ThumbnailPrefix}dup.png", hiddenResults[0].ThumbnailFileName);
+        Assert.Equal(HistoryThumbnailHelper.GetJpegThumbnailFileName("dup.png"), hiddenResults[0].ThumbnailFileName);
         Assert.True(hiddenResults[0].IsHidden);
     }
 
@@ -206,7 +206,7 @@ public class HistoryServiceTests
         Assert.Empty(hiddenResults);
         Assert.Single(visibleResults);
         Assert.Equal("legacy-abs.png", visibleResults[0].ImageFileName);
-        Assert.Equal($"{Constants.ThumbnailPrefix}legacy-abs.png", visibleResults[0].ThumbnailFileName);
+        Assert.Equal(HistoryThumbnailHelper.GetJpegThumbnailFileName("legacy-abs.png"), visibleResults[0].ThumbnailFileName);
         Assert.False(visibleResults[0].IsHidden);
     }
 
@@ -245,6 +245,123 @@ public class HistoryServiceTests
 
         // Assert
         Assert.Null(exception);
+    }
+
+    [Fact]
+    public async Task AddItemAsync_InsertsNormalizedEntityAndMarksPendingChanges()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        await fixture.Service.InitializeAsync();
+        var entity = new HistoryEntity
+        {
+            ImageFileName = "/old/path/generated.png",
+            ThumbnailFileName = string.Empty,
+            UserPrompt = "mountain lake",
+            NegativePrompt = "blurry",
+            CreatedAt = DateTime.UtcNow,
+            IsHidden = false
+        };
+
+        // Act
+        await fixture.Service.AddItemAsync(entity);
+        var hasChanges = await fixture.Service.InitializeAsync();
+        var hasChangesAgain = await fixture.Service.InitializeAsync();
+        var results = (await fixture.Service.SearchAsync(string.Empty, 0, 10)).ToList();
+
+        // Assert
+        Assert.True(hasChanges);
+        Assert.False(hasChangesAgain);
+        var stored = Assert.Single(results);
+        Assert.Equal("generated.png", stored.ImageFileName);
+        Assert.Equal(HistoryThumbnailHelper.GetJpegThumbnailFileName("generated.png"), stored.ThumbnailFileName);
+        Assert.Equal("mountain lake", stored.UserPrompt);
+        Assert.Equal("blurry", stored.NegativePrompt);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_ReconcilesDiskAtMostOncePerLaunch()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        fixture.WritePngFile(fixture.CacheDirectory, "first.png", "first prompt", string.Empty);
+
+        // Act
+        var firstRunChanged = await fixture.Service.InitializeAsync();
+        fixture.WritePngFile(fixture.CacheDirectory, "added-later.png", "later prompt", string.Empty);
+        var secondRunChanged = await fixture.Service.InitializeAsync();
+        var results = (await fixture.Service.SearchAsync(string.Empty, 0, 10)).ToList();
+
+        // Assert
+        Assert.True(firstRunChanged);
+        Assert.False(secondRunChanged);
+        Assert.Single(results);
+        Assert.Equal("first.png", results[0].ImageFileName);
+    }
+
+    [Fact]
+    public async Task SearchAsync_ExactWholeWordAndRelevanceScoring_CaseInsensitive()
+    {
+        // Arrange
+        using var fixture = CreateFixture();
+        var prefixItem = CreateEntity("prefix.png", "Cat playing outside", false);
+        var wordItem = CreateEntity("word.png", "A sleepy CAT resting", false);
+        var substringItem = CreateEntity("sub.png", "application catalog", false);
+        fixture.Insert(substringItem, wordItem, prefixItem);
+
+        // Act
+        var scoredResults = (await fixture.Service.SearchAsync("cat", 0, 10)).ToList();
+        var exactResults = (await fixture.Service.SearchAsync("\"CAT\"", 0, 10)).ToList();
+
+        // Assert
+        Assert.Equal(["prefix.png", "word.png", "sub.png"], scoredResults.Select(x => x.ImageFileName).ToArray());
+        Assert.Equal(["prefix.png", "word.png"], exactResults.Select(x => x.ImageFileName).ToArray());
+    }
+
+    [Fact]
+    public async Task DeleteItemsAsync_DeletesBothPrimaryAndAlternateThumbnails()
+    {
+        // Arrange
+        var deletedFiles = new List<string>();
+        var fileService = new Mock<IFileService>();
+        fileService
+            .Setup(f => f.FileExistsInInternalStorageAsync(HistoryThumbnailHelper.GetLegacyPngThumbnailFileName("pic.png")))
+            .ReturnsAsync(true);
+        fileService
+            .Setup(f => f.DeleteFileFromInternalStorageAsync(It.IsAny<string>()))
+            .Callback<string>(deletedFiles.Add)
+            .ReturnsAsync(true);
+
+        var rootDir = Path.Combine(Path.GetTempPath(), $"mogri-history-del-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(rootDir);
+        try
+        {
+            using var service = new HistoryService(fileService.Object, Path.Combine(rootDir, "history.db"), rootDir);
+            var item = new HistoryEntity
+            {
+                Id = ObjectId.NewObjectId(),
+                ImageFileName = "pic.png",
+                ThumbnailFileName = HistoryThumbnailHelper.GetJpegThumbnailFileName("pic.png"),
+                UserPrompt = "test",
+                CreatedAt = DateTime.UtcNow
+            };
+            await service.AddItemAsync(item);
+
+            // Act
+            await service.DeleteItemsAsync([item]);
+
+            // Assert
+            Assert.Contains("pic.png", deletedFiles);
+            Assert.Contains(HistoryThumbnailHelper.GetJpegThumbnailFileName("pic.png"), deletedFiles);
+            Assert.Contains(HistoryThumbnailHelper.GetLegacyPngThumbnailFileName("pic.png"), deletedFiles);
+        }
+        finally
+        {
+            if (Directory.Exists(rootDir))
+            {
+                Directory.Delete(rootDir, recursive: true);
+            }
+        }
     }
 
     private static Task[] BuildConcurrentOperations(HistoryService service, IReadOnlyList<HistoryEntity> seededItems)

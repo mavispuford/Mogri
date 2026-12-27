@@ -52,6 +52,17 @@ namespace Mogri.Platforms.iOS.Services
             return Task.FromResult(File.Exists(safePath));
         }
 
+        public Task<string?> TryGetExistingInternalFilePathAsync(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return Task.FromResult<string?>(null);
+            }
+
+            var safePath = Path.Combine(FileSystem.CacheDirectory, Path.GetFileName(fileName));
+            return Task.FromResult(File.Exists(safePath) ? safePath : null);
+        }
+
         public Task<Stream?> GetFileStreamUsingExactUriAsync(string uriString)
         {
             try
